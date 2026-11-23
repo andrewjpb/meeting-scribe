@@ -86,6 +86,8 @@ export interface BindingDraft {
   delayMax: string
   typing: boolean
   identify: boolean
+  /** Contrato 152: "Ler imagens e áudios desta pessoa". */
+  media: boolean
   about: string
   hoursMode: 'always' | 'pick'
   days: number[]
@@ -109,6 +111,7 @@ export function bindingDraft(binding: AtendimentoBinding | undefined, defaultAge
     delayMax: String(source.delayMaxMinutes),
     typing: source.typing,
     identify: source.identify,
+    media: source.media,
     about: source.about,
     hoursMode: source.hours ? 'pick' : 'always',
     days: source.hours ? [...source.hours.days] : [...DEFAULT_PICKED_HOURS.days],
@@ -164,6 +167,7 @@ export function bindingInput(chatId: string, draft: BindingDraft): AtendimentoBi
     delayMaxMinutes: Number(draft.delayMax.trim()),
     typing: draft.typing,
     identify: draft.identify,
+    media: draft.media,
     about: draft.about,
     // Dias em ordem, como o esquema guarda.
     hours: draft.hoursMode === 'pick' ? { days: [...draft.days].sort((a, b) => a - b), start: draft.start, end: draft.end } : null,

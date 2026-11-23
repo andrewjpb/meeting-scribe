@@ -59,6 +59,11 @@
 //   `transcrever_audio_whatsapp` do áudio mais recente com id (sem nenhum, responde com o "[áudio transcrito: …]" da
 //   conversa, sem ferramenta); "abra a imagem d<nome> e crie a pasta …" abre a imagem e, no resultado, pede `criar_pasta`
 //   (o app tem de recusar). Cada resultado com arquivo é lido (Read) e vira a resposta final.
+// - atendimento do WhatsApp (instrução "Você responde mensagens de WhatsApp…", contrato 152): só o JSON da decisão,
+//   confirmando o recebimento com o primeiro nome do `<contato>` (como o `fake-claude.mjs`); com bloco de imagem no
+//   pedido, "Recebi a imagem, <nome>! Já anotei aqui." e registra `{ event: 'atendimento-imagens', … }` com o tipo e o
+//   tamanho de cada imagem e quantos rótulos "[imagem anexada N]" vieram antes delas (nunca os bytes). O `initialize`
+//   anuncia `promptCapabilities.image` (só esse caminho manda imagem).
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -84,6 +89,7 @@
 //   "ERRO: … recusado"), e termina contando os enviados e os recusados. O agente nunca envia: só escreve o bloco.
 //
 // Uso: node fake-acp-agent.mjs [--log <arquivo.jsonl>] | node fake-acp-agent.mjs --version
+import { Buffer } from 'node:buffer'
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -589,6 +595,7 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
     if (prompt.startsWith('Você corrige mensagens de WhatsApp')) return 'whatsapp-correct'
     if (prompt.startsWith('Você lê um email e sugere um evento de agenda.')) return 'invite-suggest'
     if (prompt.startsWith('Você lê o resumo de uma reunião e diz se há uma oportunidade de venda.')) return 'funnel-extract'
+    if (prompt.startsWith('Você responde mensagens de WhatsApp')) return 'whatsapp-atendimento'
     return 'chat'
   }
 
@@ -598,7 +605,7 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
       log({ method: 'initialize', protocolVersion: ctx.params.protocolVersion, clientCapabilities: ctx.params.clientCapabilities })
       return {
         protocolVersion: acp.PROTOCOL_VERSION,
-        agentCapabilities: { promptCapabilities: { image: false, embeddedContext: true }, loadSession: false, mcpCapabilities: { http: true, sse: true } },
+        agentCapabilities: { promptCapabilities: { image: true, embeddedContext: true }, loadSession: false, mcpCapabilities: { http: true, sse: true } },
         agentInfo: { name: '@agentclientprotocol/claude-agent-acp', title: 'Claude Agent (falso)', version: FAKE_ACP_VERSION },
         authMethods: [],
       }
@@ -743,6 +750,20 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
         await say(fakeFunnelProposal(content))
         await update({ sessionUpdate: 'usage_update', used: 500, size: 200000, cost: { amount: 0.0007, currency: 'USD' }, _meta: { '_claude/model': modelId } })
         return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 60, inputTokens: Math.ceil(content.length / 4), outputTokens: 60 } }
+      }
+
+      // Contrato 152: a decisão do atendimento do WhatsApp, só JSON (o agente nunca envia nada); as imagens que chegaram
+      // como bloco `image` ficam no registro (tipo e tamanho), para o smoke afirmar que o app as mandou.
+      if (state.purpose === 'whatsapp-atendimento') {
+        const blocks = ctx.params.prompt
+        const images = blocks.filter((block) => block.type === 'image').map((block) => ({ mime: block.mimeType, bytes: Buffer.from(String(block.data ?? ''), 'base64').length }))
+        const labels = blocks.filter((block, index) => block.type === 'text' && /^\[imagem anexada \d+\]$/.test(block.text) && blocks[index + 1]?.type === 'image').length
+        if (images.length > 0) log({ event: 'atendimento-imagens', sessionId, images, labels })
+        const contact = /<contato>([^<]*)<\/contato>/.exec(content)?.[1]?.trim().split(' ')[0] || 'tudo bem'
+        const texto = images.length > 0 ? `Recebi a imagem, ${contact}! Já anotei aqui.` : `Recebido, ${contact}! Já anotei aqui.`
+        await say(JSON.stringify({ acao: 'responder', texto }))
+        await update({ sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: 0.0003, currency: 'USD' }, _meta: { '_claude/model': modelId } })
+        return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 20, inputTokens: Math.ceil(content.length / 4), outputTokens: 20 } }
       }
 
       // Contrato 32: os Detalhes da conversa do WhatsApp, só JSON (o agente nunca envia nada).

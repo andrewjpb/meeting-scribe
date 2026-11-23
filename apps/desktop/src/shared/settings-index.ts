@@ -25,7 +25,7 @@ export const WHATSAPP_AUTO_CORRECT_DESCRIPTION = 'Ao clicar em Enviar, o Claude 
 /** Contrato 151: "A IA pode abrir imagens e transcrever áudios" (`assistant.media`), o nome e a descrição da tela e da busca. */
 export const ASSISTANT_MEDIA_NAME = 'A IA pode abrir imagens e transcrever áudios'
 export const ASSISTANT_MEDIA_DESCRIPTION =
-  'Ao responder, o Assistente abre imagens e PDFs e transcreve áudios das conversas e emails que já pode ler. Imagens e PDFs vão para o Claude; áudios vão para a AssemblyAI e só o texto vai para o Claude.'
+  'Ao responder, o Assistente abre imagens e PDFs e transcreve áudios das conversas e emails que já pode ler. Imagens e PDFs vão para o Claude; áudios vão para a AssemblyAI e só o texto vai para o Claude. Vale também para os agentes de atendimento do WhatsApp nas conversas em que a leitura de mídia estiver ligada.'
 
 /** Descrições das notificações do WhatsApp (contrato 40), as mesmas na tela e na busca. */
 export const WHATSAPP_NOTIFICATIONS_DESCRIPTION = 'Uma notificação do macOS a cada mensagem recebida, menos da conversa que está aberta na frente. Com o app bloqueado, sem o texto.'

@@ -110,7 +110,16 @@ describe('formulário do painel', () => {
     const draft = bindingDraft(undefined, 'a1')
     expect(draft).toMatchObject({ agentId: 'a1', enabled: true, mode: 'draft', delayMin: '2', delayMax: '5', typing: true, identify: false, hoursMode: 'always', maxPerHour: '6', pause: '60' })
     expect(bindingProblems(draft)).toEqual({})
-    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 5, typing: true, identify: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
+    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 5, typing: true, identify: false, media: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
+    expect(draft.media).toBe(false)
+  })
+
+  it('ler imagens e áudios (contrato 152): o salvo volta ligado e vai no pedido; desligar no formulário grava false', () => {
+    const draft = bindingDraft(binding({ media: true }))
+    expect(draft.media).toBe(true)
+    expect(bindingInput(CHAT, draft).media).toBe(true)
+    expect(bindingInput(CHAT, { ...draft, media: false }).media).toBe(false)
+    expect(bindingProblems(draft)).toEqual({})
   })
 
   it('atendimento salvo volta como foi gravado, com os dias em ordem ao salvar', () => {

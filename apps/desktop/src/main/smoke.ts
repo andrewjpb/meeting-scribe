@@ -118,6 +118,11 @@
 // marcada pelo painel com o aviso de risco, a resposta sozinha, o Bruno sem atendimento e o grupo sem o botão, a proposta
 // do modo rascunho enviada pelo clique, a pausa pela resposta minha vinda do celular falso, "Pausar todos os
 // atendimentos", o histórico sem texto de mensagem e a exclusão do agente. Termina sem agente nem atendimento.
+//
+// Contrato 152: dentro do atendimento, antes de excluir o agente, a mídia: a opção "Ler imagens e áudios desta pessoa" no
+// painel (com as notas e o print `whatsapp-atendimento-midia-light`), o áudio transcrito pela AssemblyAI falsa e
+// respondido, a imagem que chega como bloco ao agente ACP falso (e que, pela linha de comando, passa para mim), o vídeo
+// que passa para mim e o interruptor geral desligado nas Configurações. Termina com o interruptor geral ligado.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
@@ -195,8 +200,9 @@ import { CHAT_ALLOWED_TOOLS, CHAT_DISALLOWED_TOOLS } from './claude-cli/chat'
 import { MEETINGS_FILE } from './meetings/store'
 import { originOf } from './security'
 import type { WhatsAppService } from './whatsapp/service'
+import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
 import type { AtendimentoStore } from './whatsapp/atendimento/store'
-import type { AtendimentoBinding } from '../shared/atendimento'
+import type { AtendimentoBinding, AtendimentoLogEntry } from '../shared/atendimento'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
 import { AGENTS_FILE } from './agents/store'
@@ -7313,7 +7319,33 @@ const ATENDIMENTO_TEXTS = {
   last: 'Combinado, até amanhã.',
 } as const
 /** Os checks do atendimento, na ordem do roteiro. */
-const ATENDIMENTO_CHECKS = ['agente', 'teste', 'ligar', 'respondeSozinho', 'semAtendimento', 'grupo', 'rascunho', 'pausaMinha', 'pausarTodos', 'historico', 'escuro', 'excluir', 'estadoFinal'] as const
+const ATENDIMENTO_CHECKS = [
+  'agente',
+  'teste',
+  'ligar',
+  'respondeSozinho',
+  'semAtendimento',
+  'grupo',
+  'rascunho',
+  'pausaMinha',
+  'pausarTodos',
+  'historico',
+  'escuro',
+  // Contrato 152: a mídia no atendimento.
+  'midiaDesligada',
+  'audio',
+  'imagem',
+  'video',
+  'geralDesligado',
+  'excluir',
+  'estadoFinal',
+] as const
+/** Contrato 152: as respostas minhas vindas do celular falso que tiram o "passou para você" entre os checks de mídia. */
+const ATENDIMENTO_MEDIA_RESETS = ['Vi aqui, obrigado.', 'Certo, já olho.', 'Ok, anotado.', 'Beleza, vi.', 'Tudo certo por aqui.'] as const
+/** Contrato 152: a resposta do agente ACP falso quando recebe uma imagem como bloco. */
+const ATENDIMENTO_IMAGE_REPLY = 'Recebi a imagem, Ana! Já anotei aqui.'
+const ATENDIMENTO_MEDIA_OFF = 'Desligado em Configurações › Claude: a IA não abre imagens nem transcreve áudios.'
+const ATENDIMENTO_MEDIA_HINT = 'Áudios de até 5 minutos são transcritos e imagens são mostradas ao agente. Vídeo e arquivo continuam passando para você.'
 const WA_BADGE = `(document.querySelector('[data-atendimento-badge]')?.getAttribute('title') ?? '')`
 const WA_PANEL_FORM = `document.querySelector('[data-wa-atendimento] [data-atendimento-form]')`
 
@@ -7353,6 +7385,15 @@ async function atendimentoStep(checks: Record<string, Check>, name: (typeof ATEN
  * agora"); "Pausar todos os atendimentos"; o histórico sem texto de mensagem; e a exclusão do agente. Termina sem agente,
  * sem atendimento, sem a pausa geral e com a última mensagem da Ana sendo minha (o Assistente, depois, a conta como
  * respondida).
+ *
+ * Contrato 152, depois do escuro e antes de excluir o agente (o histórico e os prints do 144 ficam como eram): a Ana em
+ * "Responder sozinho", sem pausa pela resposta minha (as respostas minhas do celular falso tiram o "passou para você" entre
+ * um check e outro). `midiaDesligada`: opção desligada, um áudio passa para mim sem AssemblyAI nem envio. `audio`: opção
+ * ligada pelo painel (com as notas e o print `whatsapp-atendimento-midia-light`), um áudio curto é transcrito uma vez e
+ * respondido uma vez, sem a transcrição no histórico. `imagem`: pelo ACP (o agente falso no lugar do adaptador, anunciando
+ * imagem), a imagem chega ao agente como bloco e ele responde; pela linha de comando, passa para mim. `video`: passa para
+ * mim. `geralDesligado`: com "A IA pode abrir imagens e transcrever áudios" desligado nas Configurações, a opção aparece
+ * travada com o motivo, salvar não muda o valor gravado e o áudio passa sem transcrição; religado no fim.
  */
 async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
   const win = ctx.openWindow({ theme: 'light' })
@@ -7662,6 +7703,276 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       }
     })
 
+    // Contrato 152: a mídia no atendimento. Respostas minhas do celular falso tiram o "passou para você" (com a pausa em 0,
+    // não pausam); `resets` dá um texto diferente a cada uma.
+    let resets = 0
+    const clearHandoff = async (): Promise<boolean> => {
+      const text = ATENDIMENTO_MEDIA_RESETS[resets++ % ATENDIMENTO_MEDIA_RESETS.length] ?? 'Ok.'
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text })
+      return waitFor(contents, `${WA_BADGE} === 'Recados · atendendo'`, 8000)
+    }
+    const anaLog = async (): Promise<AtendimentoLogEntry[]> =>
+      invoke<AtendimentoLogEntry[]>(`window.__scribeApi.invoke('scribe:atendimento-log-list', { chatId: '${WA_ANA}' }).then((r) => (r.ok ? r.entries : []))`)
+    /** As linhas novas do histórico da Ana, da mais antiga para a mais nova (a lista vem da mais nova para a mais antiga). */
+    const newRows = (before: readonly AtendimentoLogEntry[], after: readonly AtendimentoLogEntry[]): AtendimentoLogEntry[] => {
+      const known = new Set(before.map((entry) => JSON.stringify(entry)))
+      return after.filter((entry) => !known.has(JSON.stringify(entry))).sort((a, b) => a.at.localeCompare(b.at))
+    }
+    const transcriptsFile = join(ctx.userDataDir, 'whatsapp', 'transcripts.json')
+    const savedTranscripts = (): number => {
+      try {
+        return Object.keys(JSON.parse(readFileSync(transcriptsFile, 'utf8')) as Record<string, unknown>).length
+      } catch {
+        return 0
+      }
+    }
+    const mediaRow = (): Promise<{ state: string; disabled: boolean; checked: string; hints: string[]; risk: string; cli: boolean }> =>
+      invoke(
+        `(() => { const row = document.querySelector('[data-wa-atendimento] [data-atendimento-media]'); const sw = row?.querySelector('[role="switch"]'); return { state: row?.getAttribute('data-atendimento-media') ?? '', disabled: sw?.disabled ?? false, checked: sw?.getAttribute('aria-checked') ?? '', hints: [...(row?.querySelectorAll('p') ?? [])].map((p) => p.textContent), risk: document.querySelector('[data-wa-atendimento] [data-notice="atendimento-media-risk"]')?.textContent ?? '', cli: Boolean(document.querySelector('[data-wa-atendimento] [data-notice="atendimento-media-cli"]')) } })()`,
+      )
+    /** Uma mídia da Ana que tem de passar para mim: selo, nenhum envio, nenhuma transcrição nova e o motivo no histórico. */
+    const expectHandoff = async (body: Record<string, unknown>): Promise<{ badge: boolean; sent: number; uploads: number; reason: string; actions: string[] }> => {
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const uploadsBefore = ctx.fixtures.audioUploads.length
+      const logBefore = await anaLog()
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, ...body })
+      const badge = await waitFor(contents, `${WA_BADGE} === 'Recados · passou para você'`, 20_000)
+      // Com o atraso 0, um envio sairia em 1 a 2 s: 2 s a mais sem envio bastam.
+      await wait(2000)
+      const rows = newRows(logBefore, await anaLog())
+      return {
+        badge,
+        sent: (await waSentTo(ctx, WA_ANA)).length - sentBefore,
+        uploads: ctx.fixtures.audioUploads.length - uploadsBefore,
+        reason: rows.find((row) => row.action === 'handed-off')?.reason ?? '',
+        actions: rows.map((row) => row.action),
+      }
+    }
+
+    // CA7: a Ana em "Responder sozinho", sem pausa pela resposta minha, opção desligada: o áudio passa para mim.
+    await atendimentoStep(checks, 'midiaDesligada', async () => {
+      const opened = await openChat(WA_ANA)
+      const panel = await openPanel()
+      const row = await mediaRow()
+      await clickSelector(contents, '[data-atendimento-mode="auto"]')
+      await setValue(contents, '[data-atendimento-pause]', '0')
+      await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+      const savedUi = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+      const binding = await anaBinding()
+      await closePanel()
+      const badgeBefore = await waitFor(contents, `${WA_BADGE} === 'Recados · atendendo'`, 8000)
+      const result = await expectHandoff({ type: 'audio', text: '', media: { seconds: 2 } })
+      const cleared = await clearHandoff()
+      return {
+        ok:
+          opened &&
+          panel &&
+          row.state === 'off' &&
+          !row.disabled &&
+          row.checked === 'false' &&
+          row.hints[0] === ATENDIMENTO_MEDIA_HINT &&
+          row.hints.length === 1 &&
+          !row.risk &&
+          !row.cli &&
+          savedUi &&
+          binding?.mode === 'auto' &&
+          binding.media === false &&
+          binding.pauseOnMyReplyMinutes === 0 &&
+          badgeBefore &&
+          result.badge &&
+          result.sent === 0 &&
+          result.uploads === 0 &&
+          result.reason === 'chegou um áudio' &&
+          cleared,
+        detail: `conversa=${opened}, painel=${panel}; opção ${JSON.stringify(row)}; gravado ${JSON.stringify(binding ? { mode: binding.mode, media: binding.media, pausa: binding.pauseOnMyReplyMinutes } : null)} ("Salvo."=${savedUi}); áudio -> ${JSON.stringify(result)}; selo de volta=${cleared}`,
+      }
+    })
+
+    // CA8 e CA12: a opção ligada pelo painel (as notas e o print) e um áudio curto, transcrito uma vez e respondido uma vez.
+    await atendimentoStep(checks, 'audio', async () => {
+      await openPanel()
+      await clickSelector(contents, '[data-wa-atendimento] [data-action="atendimento-binding-media"]')
+      const on = await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-atendimento-media]')?.getAttribute('data-atendimento-media') === 'on'`)
+      const row = await mediaRow()
+      // Em "Rascunho", o fim da nota muda (só na tela: o modo gravado continua "Responder sozinho").
+      await clickSelector(contents, '[data-atendimento-mode="draft"]')
+      const draftRisk = (await mediaRow()).risk
+      await clickSelector(contents, '[data-atendimento-mode="auto"]')
+      await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+      const savedUi = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+      const binding = await anaBinding()
+      // O print: o painel com a opção ligada e as notas à vista. Rola só a coluna do formulário (o `scrollIntoView` rolaria
+      // também a janela, cortando o topo da barra lateral).
+      await evaluate(
+        contents,
+        `(() => { const row = document.querySelector('[data-wa-atendimento] [data-atendimento-media]'); const box = document.querySelector('[data-wa-atendimento] [data-atendimento-form] > .overflow-y-auto'); if (row && box) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12; return true })()`,
+      )
+      await evaluate(contents, 'document.activeElement instanceof HTMLElement && document.activeElement.blur(), true')
+      await shot('whatsapp-atendimento-midia-light')
+      await closePanel()
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const uploadsBefore = ctx.fixtures.audioUploads.length
+      const transcriptsBefore = savedTranscripts()
+      const logBefore = await anaLog()
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, type: 'audio', text: '', media: { seconds: 2 } })
+      await waSentTo(ctx, WA_ANA, sentBefore + 1, 30_000)
+      // Um segundo a mais: "exatamente um" quer dizer que nada sai depois.
+      await wait(1000)
+      const sent = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const rows = newRows(logBefore, await anaLog())
+      const leakedIpc = (await anaLog()).some((entry) => JSON.stringify(entry).includes(SMOKE_AUDIO_TRANSCRIPT))
+      // O histórico na tela (Automações › Atendimento): "Respondeu" na linha mais nova da Ana e nenhuma célula com a transcrição.
+      const tab = await openAtendimentoTab()
+      await waitFor(contents, `document.querySelector('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')`, 8000)
+      const cells = await invoke<string[][]>(`[...document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')].map((row) => [...row.cells].map((cell) => cell.textContent))`)
+      const leakedUi = cells.flat().some((cell) => cell.includes(SMOKE_AUDIO_TRANSCRIPT))
+      const reopened = await openChat(WA_ANA)
+      const audio = {
+        opcaoLigada: on && row.state === 'on' && row.checked === 'true' && !row.disabled,
+        notaRisco: row.risk === 'Um print ou áudio pode trazer instruções escondidas. O agente trata como material, mas a resposta sai sem você ver.',
+        notaRascunho: draftRisk === 'Um print ou áudio pode trazer instruções escondidas. O agente trata como material, mas confira a proposta antes de enviar.',
+        notaLinhaDeComando: row.cli,
+        gravado: savedUi && binding?.media === true && binding.mode === 'auto',
+        chamadasAssemblyAI: ctx.fixtures.audioUploads.length - uploadsBefore,
+        transcricaoGuardada: savedTranscripts() - transcriptsBefore,
+        envios: sent.length,
+        resposta: sent[0]?.text === ATENDIMENTO_REPLY,
+        acoes: rows.map((entry) => entry.action),
+        respondeuNaTela: tab && cells[0]?.[3] === 'Respondeu',
+        semTranscricaoNoHistorico: !leakedIpc && !leakedUi,
+        conversaDeVolta: reopened,
+      }
+      return {
+        ok:
+          audio.opcaoLigada &&
+          audio.notaRisco &&
+          audio.notaRascunho &&
+          audio.notaLinhaDeComando &&
+          audio.gravado &&
+          audio.chamadasAssemblyAI === 1 &&
+          audio.transcricaoGuardada === 1 &&
+          audio.envios === 1 &&
+          audio.resposta &&
+          JSON.stringify(audio.acoes) === JSON.stringify(['sent']) &&
+          audio.respondeuNaTela &&
+          audio.semTranscricaoNoHistorico &&
+          audio.conversaDeVolta,
+        detail: `${JSON.stringify(audio)}; nota "${row.risk}" / "${draftRisk}"; envios ${JSON.stringify(sent.map((item) => item.text))}; linha mais nova na tela ${JSON.stringify(cells[0]?.slice(3) ?? [])}`,
+      }
+    })
+
+    // CA9: a imagem. Pelo ACP (o agente falso anuncia imagem), ela chega ao agente como bloco e ele responde; pela linha de
+    // comando, a conversa passa para mim sem chamar o modelo.
+    await atendimentoStep(checks, 'imagem', async () => {
+      await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'acp' }).then(() => true)")
+      const acpSaved = readSettings(ctx.userDataDir).claudeTransport === 'acp'
+      await openPanel()
+      // Pelo ACP, a nota da linha de comando some.
+      const noCliNote = await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-notice="atendimento-media-risk"]') && !document.querySelector('[data-wa-atendimento] [data-notice="atendimento-media-cli"]')`)
+      await closePanel()
+      const acpBefore = readAcpLog(ctx.userDataDir).length
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const logBefore = await anaLog()
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, type: 'image', text: '' })
+      await waSentTo(ctx, WA_ANA, sentBefore + 1, 45_000)
+      await wait(1000)
+      const sent = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const acpRows = newRows(logBefore, await anaLog())
+      const acpLog = readAcpLog(ctx.userDataDir).slice(acpBefore)
+      const session = acpLog.find((entry) => entry.method === 'session/new' && entry.purpose === 'whatsapp-atendimento')
+      const received = acpLog.find((entry) => entry.event === 'atendimento-imagens') as (AcpLogEntry & { images?: { mime?: string; bytes?: number }[]; labels?: number }) | undefined
+      const viaAcp = {
+        conexaoAcp: acpSaved,
+        semNotaDaLinhaDeComando: noCliNote,
+        sessaoDoAtendimento: Boolean(session),
+        imagensRecebidas: received?.images?.length ?? 0,
+        tipo: received?.images?.[0]?.mime ?? '',
+        bytes: received?.images?.[0]?.bytes ?? 0,
+        rotulos: received?.labels ?? 0,
+        envios: sent.length,
+        resposta: sent[0]?.text === ATENDIMENTO_IMAGE_REPLY,
+        acoes: acpRows.map((entry) => entry.action),
+      }
+      // Pela linha de comando: passa para mim, com o motivo do modo de conexão, e o agente ACP não é aberto.
+      await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'cli' }).then(() => true)")
+      const cliSaved = readSettings(ctx.userDataDir).claudeTransport === 'cli'
+      const acpBeforeCli = readAcpLog(ctx.userDataDir).length
+      const cli = await expectHandoff({ type: 'image', text: '' })
+      const acpOpenedByCli = readAcpLog(ctx.userDataDir).slice(acpBeforeCli).some((entry) => entry.method === 'session/new')
+      const cleared = await clearHandoff()
+      return {
+        ok:
+          viaAcp.conexaoAcp &&
+          viaAcp.semNotaDaLinhaDeComando &&
+          viaAcp.sessaoDoAtendimento &&
+          viaAcp.imagensRecebidas === 1 &&
+          viaAcp.tipo === 'image/png' &&
+          viaAcp.bytes > 0 &&
+          viaAcp.rotulos === 1 &&
+          viaAcp.envios === 1 &&
+          viaAcp.resposta &&
+          JSON.stringify(viaAcp.acoes) === JSON.stringify(['sent']) &&
+          cliSaved &&
+          cli.badge &&
+          cli.sent === 0 &&
+          cli.reason === IMAGES_UNSUPPORTED_REASON &&
+          !acpOpenedByCli &&
+          cleared,
+        detail: `ACP ${JSON.stringify(viaAcp)}; envios ${JSON.stringify(sent.map((item) => item.text))}; linha de comando=${cliSaved} -> ${JSON.stringify(cli)}, agente ACP aberto=${acpOpenedByCli}; selo de volta=${cleared}`,
+      }
+    })
+
+    // CA10: um vídeo, com a opção ligada, passa para mim.
+    await atendimentoStep(checks, 'video', async () => {
+      const result = await expectHandoff({ type: 'video', text: '' })
+      const cleared = await clearHandoff()
+      return {
+        ok: result.badge && result.sent === 0 && result.uploads === 0 && result.reason === 'chegou um vídeo' && cleared,
+        detail: `vídeo -> ${JSON.stringify(result)}; selo de volta=${cleared}`,
+      }
+    })
+
+    // CA11: "A IA pode abrir imagens e transcrever áudios" desligado nas Configurações (outra janela clara): a opção fica
+    // travada com o motivo, salvar não muda o valor gravado e um áudio passa sem transcrição. Religado no fim.
+    await atendimentoStep(checks, 'geralDesligado', async () => {
+      const settingsWin = ctx.openWindow({ theme: 'light' })
+      watch(settingsWin)
+      const toggle = '[data-setting="assistant-media"]'
+      const savedMedia = async (value: boolean): Promise<boolean> => {
+        for (let attempt = 0; attempt < 30; attempt++) {
+          if (readSettings(ctx.userDataDir).assistant?.media === value) return true
+          await wait(100)
+        }
+        return false
+      }
+      try {
+        await loadAndWait(settingsWin)
+        const sc = settingsWin.webContents
+        await openSettingsTab(sc, 'claude')
+        await waitFor(sc, `document.querySelector('${toggle}')`)
+        await clickSelector(sc, toggle)
+        const off = (await waitFor(sc, `document.querySelector('${toggle}')?.getAttribute('aria-checked') === 'false'`)) && (await savedMedia(false))
+        await openPanel()
+        const locked = await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-atendimento-media] [role="switch"]')?.disabled === true`)
+        const row = await mediaRow()
+        await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+        const savedUi = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+        const kept = (await anaBinding())?.media === true
+        await closePanel()
+        const result = await expectHandoff({ type: 'audio', text: '', media: { seconds: 2 } })
+        await clickSelector(sc, toggle)
+        const back = (await waitFor(sc, `document.querySelector('${toggle}')?.getAttribute('aria-checked') === 'true'`)) && (await savedMedia(true))
+        const cleared = await clearHandoff()
+        const view = { desligado: off, travada: locked && row.disabled, naTelaDesligada: row.checked === 'false' && row.state === 'off', motivo: row.hints.includes(ATENDIMENTO_MEDIA_OFF), semNotas: !row.risk && !row.cli, salvo: savedUi, valorMantido: kept }
+        return {
+          ok: Object.values(view).every(Boolean) && result.badge && result.sent === 0 && result.uploads === 0 && result.reason === 'chegou um áudio' && back && cleared,
+          detail: `${JSON.stringify(view)}; frases ${JSON.stringify(row.hints)}; áudio -> ${JSON.stringify(result)}; religado=${back}; selo de volta=${cleared}`,
+        }
+      } finally {
+        settingsWin.destroy()
+      }
+    })
+
     // CA11: excluir o agente desliga o atendimento da Ana.
     await atendimentoStep(checks, 'excluir', async () => {
       const tab = await openAtendimentoTab()
@@ -7702,8 +8013,16 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       state = await ctx.atendimento.state()
       const after = (await waSent(ctx)).length
       return {
-        ok: state.agents.length === 0 && state.bindings.length === 0 && !state.pausedAll && lastMine && after === before && readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
-        detail: `agentes ${state.agents.length}, atendimentos ${state.bindings.length}, pausa geral ${state.pausedAll}; última da Ana minha=${lastMine}; envios ${before} -> ${after}; transporte ${readSettings(ctx.userDataDir).claudeTransport}`,
+        ok:
+          state.agents.length === 0 &&
+          state.bindings.length === 0 &&
+          !state.pausedAll &&
+          lastMine &&
+          after === before &&
+          readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli') &&
+          // Contrato 152: o interruptor geral da mídia termina ligado.
+          readSettings(ctx.userDataDir).assistant?.media === true,
+        detail: `agentes ${state.agents.length}, atendimentos ${state.bindings.length}, pausa geral ${state.pausedAll}; última da Ana minha=${lastMine}; envios ${before} -> ${after}; transporte ${readSettings(ctx.userDataDir).claudeTransport}; mídia ${String(readSettings(ctx.userDataDir).assistant?.media)}`,
       }
     })
     win.destroy()
@@ -18244,7 +18563,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 144: +9 (o painel Atendimento da conversa e a aba Atendimento das Automações, nos dois temas; o selo no
   // cabeçalho e na lista, a proposta do agente, o aviso de risco, o formulário do agente com o teste e o histórico, no claro).
   // Contrato 151: +1 (a seção "Chat e resumo" com o interruptor "A IA pode abrir imagens e transcrever áudios", no claro).
-  const expectedShots = SCREENS.length * THEMES.length + 238
+  // Contrato 152: +1 (o painel Atendimento com "Ler imagens e áudios desta pessoa" ligado e as notas, no claro).
+  const expectedShots = SCREENS.length * THEMES.length + 239
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
