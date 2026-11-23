@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ASSISTANT_MEDIA_AUDIO_DOWNLOADED_BYTES_MAX } from '../src/shared/assistant'
+import { ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES } from '../src/shared/atendimento'
 import { WHATSAPP_ASSISTANT_MEDIA_KINDS, WHATSAPP_DOWNLOADABLE_KINDS, WHATSAPP_MEDIA_MAX, WHATSAPP_TRANSCRIPT_MAX } from '../src/shared/whatsapp'
 import { createVault } from '../src/main/accounts/vault'
 import type { FetchInit, FetchLike, FetchResponse } from '../src/main/assemblyai/gateway'
@@ -421,6 +422,25 @@ describe('contrato 149: documento e figurinha pelo canal da mídia, e a transcri
       // O "Transcrever" da tela não muda.
       expect(await service.transcribe({ chatId: ANA, messageId: 'grande' })).toEqual({ ok: true, text: 'texto' })
       expect(await service.exportedMedia(root, ANA, 'a1')).toBeNull()
+      await service.dispose()
+    } finally {
+      bridge.server.close()
+    }
+  })
+
+  it('contrato 150: o teto do atendimento (5 MB) vale nos bytes baixados, antes da AssemblyAI; sem ele, o do Assistente segue', async () => {
+    const seis = Buffer.concat([WAV, Buffer.alloc(6 * 1024 * 1024)])
+    const bridge = await fakeBridge({ curto: bytes('audio/ogg', seis) })
+    const root = tempDir()
+    const sent: number[] = []
+    try {
+      const service = await reattached(bridge.port, root, (input) => (sent.push(input.byteLength), Promise.resolve('texto')))
+      expect(await service.assistantTranscribe(ANA, 'curto', ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES)).toEqual({ ok: false, error: 'too-big' })
+      expect(sent).toEqual([])
+      expect(await service.savedTranscript(ANA, 'curto')).toBeNull()
+      // O Assistente (16 MB) não muda.
+      expect(await service.assistantTranscribe(ANA, 'curto')).toEqual({ ok: true, text: 'texto' })
+      expect(sent).toHaveLength(1)
       await service.dispose()
     } finally {
       bridge.server.close()

@@ -83,6 +83,11 @@ export interface AtendimentoBinding {
   hours: AtendimentoHours | null
   maxPerHour: number
   pauseOnMyReplyMinutes: number
+  /**
+   * Contrato 150: "Ler imagens e áudios desta pessoa". Só vale com `settings.assistant.media` ligado; desligado (padrão),
+   * mídia pendente passa a conversa para o dono. Arquivo salvo antes deste campo é lido como `false`.
+   */
+  media: boolean
   /** Gravado só pelo próprio atendimento (`setPausedUntil`); salvar a conversa não muda. */
   pausedUntil: string | null
   updatedAt: string
@@ -103,8 +108,20 @@ export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'ch
   hours: null,
   maxPerHour: 6,
   pauseOnMyReplyMinutes: 60,
+  media: false,
   pausedUntil: null,
 })
+
+// Contrato 150: os limites da mídia que o atendimento lê (opção `media` da conversa).
+/**
+ * Áudio de até 5 minutos; sem a duração informada, até 5 MB declarados. Os bytes baixados também têm o teto de 5 MB,
+ * conferido antes de ir à AssemblyAI (a duração declarada vem de quem mandou).
+ */
+export const ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS = 300
+export const ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES = 5 * 1024 * 1024
+export const ATENDIMENTO_MEDIA_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+/** Mídias pendentes numa resposta só; acima disso, a conversa passa para o dono. */
+export const ATENDIMENTO_MEDIA_MAX_PER_REPLY = 3
 
 export interface AtendimentoState {
   agents: AtendimentoAgent[]

@@ -235,7 +235,7 @@ export interface WhatsAppService {
    * Contrato 149: a transcrição para o Assistente: a guardada, ou o áudio (ou a fala do vídeo) baixado e transcrito na
    * AssemblyAI, e guardado. Só com a função de mídia ligada (quem chama confere).
    */
-  assistantTranscribe(chatId: string, messageId: string): Promise<WhatsAppTranscribeResult>
+  assistantTranscribe(chatId: string, messageId: string, maxBytes?: number): Promise<WhatsAppTranscribeResult>
   /** Resumo e análise: as mensagens do dia da conversa ligada, se a opção estiver ligada. */
   meetingMaterial(meetingId: string): Promise<string[]>
   /** Excluir a reunião: a ligação sai. */
@@ -525,13 +525,15 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
    * Contrato 149: `assistant` também aceita a fala de um vídeo (só o Assistente pede) e confere os bytes do áudio baixado
    * contra o teto dos 30 minutos (a duração e o tamanho declarados vêm de quem mandou): acima, `too-big` sem ir à AssemblyAI.
    */
-  async function transcribeNow(chatId: string, messageId: string, assistant = false): Promise<WhatsAppTranscribeResult> {
+  async function transcribeNow(chatId: string, messageId: string, assistant = false, maxBytes?: number): Promise<WhatsAppTranscribeResult> {
     if (!deps.transcribe) return { ok: false, error: 'failed' }
     const started = generation
     const media = await download(chatId, messageId)
     if (!media.ok) return media
     if (!media.mime.startsWith('audio/') && !(assistant && media.mime.startsWith('video/'))) return { ok: false, error: 'unavailable' }
     if (assistant && media.mime.startsWith('audio/') && media.bytes.byteLength > ASSISTANT_MEDIA_AUDIO_DOWNLOADED_BYTES_MAX) return { ok: false, error: 'too-big' }
+    // Contrato 150: o teto de quem chama (o atendimento, 5 MB), nos bytes baixados e antes da AssemblyAI.
+    if (maxBytes !== undefined && media.bytes.byteLength > maxBytes) return { ok: false, error: 'too-big' }
     let text: string
     try {
       text = await deps.transcribe(media.bytes)
@@ -948,15 +950,15 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       return exportedMedia(exportCache, folder, chatId, messageId)
     },
 
-    async assistantTranscribe(chatId, messageId) {
+    async assistantTranscribe(chatId, messageId, maxBytes) {
       if (!chatIdSchema.safeParse(chatId).success || !messageIdSchema.safeParse(messageId).success) return { ok: false, error: 'unavailable' }
       const saved = await transcripts.get(chatId, messageId)
       if (saved !== null) return { ok: true, text: saved }
       // Chave própria: o teto e o vídeo do Assistente nunca respondem por um "Transcrever" da tela em curso, e vice-versa.
-      const key = `${chatId}\n${messageId}\nassistente`
+      const key = `${chatId}\n${messageId}\nassistente${maxBytes !== undefined ? `\n${maxBytes}` : ''}`
       const running = transcribeRequests.get(key)
       if (running) return running
-      const done = transcribeNow(chatId, messageId, true).finally(() => transcribeRequests.delete(key))
+      const done = transcribeNow(chatId, messageId, true, maxBytes).finally(() => transcribeRequests.delete(key))
       transcribeRequests.set(key, done)
       return done
     },
