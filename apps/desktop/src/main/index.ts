@@ -39,7 +39,7 @@ import { createChatCorpus, type ChatCorpus } from './chat/corpus'
 import { cachedCalendarReads, calendarOverview, createChatActions, extractActions, markEmailBatchCard, type CachedCalendarReads, type ChatActions } from './chat/actions'
 import { createChatEventsStore } from './chat/events-store'
 import { createChatService, type ChatService } from './chat/service'
-import { AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
+import { atendimentoOverview, AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
 import { createFileChatStore } from './chat/store'
 import { createGoogleAccount, type GoogleAccountService } from './google/account'
 import { createMicrosoftAccount, type MicrosoftAccountService } from './microsoft/account'
@@ -1533,6 +1533,9 @@ function createAppServices(userData: string): AppServices {
       clickSend: (senderId, request, onText) => whatsapp.send(senderId, request, onText),
       ownerName: () => whatsapp.status().me?.name ?? null,
       transcript: (chatId, messageId) => whatsapp.savedTranscript(chatId, messageId),
+      // Contrato 150: só com a opção da conversa e a função de mídia ligadas (o serviço confere antes de chamar).
+      media: (chatId, messageId) => whatsapp.media({ chatId, messageId }),
+      transcribe: (chatId, messageId, maxBytes) => whatsapp.assistantTranscribe(chatId, messageId, maxBytes),
     },
     authority: createAgentSendAuthority(),
     reply: async (input, signal) => {
@@ -1558,6 +1561,7 @@ function createAppServices(userData: string): AppServices {
     changed: (chatId) => {
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
     },
+    mediaEnabled: assistantMediaEnabled,
     ...devLog,
   })
   atendimentoRef.current = atendimentoService
@@ -1633,6 +1637,13 @@ function createAppServices(userData: string): AppServices {
     tarefas: async () => (lockService?.isLocked() ? null : tarefasMarkdownText()),
     // Contrato 149 (CA10): a função de mídia desligada leva os arquivos de mídia da pasta.
     media: assistantMediaEnabled,
+    // Contrato 153 (R7): o atendimento no WhatsApp no `AUTOMACOES.md` (os nomes das conversas da lista do WhatsApp, sem as
+    // regras dos agentes); bloqueado, nada.
+    atendimento: async () => {
+      if (lockService?.isLocked()) return null
+      const chats = await whatsapp.knownChats().catch(() => [])
+      return atendimentoOverview(await atendimento.state(), async (chatId) => chats.find((item) => item.id === chatId)?.name ?? null, Date.now())
+    },
     // Contrato 127 (R13): os lembretes do `ESTADO.md`, das tarefas abertas com aviso; bloqueado, nenhum.
     lembretes: async () =>
       lockService?.isLocked()
@@ -1738,6 +1749,8 @@ function createAppServices(userData: string): AppServices {
     instagramAccounts: async () => redes.state().accounts.map((account) => ({ id: account.id, username: account.username })),
     // Contrato 117: o funil, só para ler os ids, as etapas e os contatos do cartão; bloqueado, o bloco fica como texto.
     funil: async () => (lockService?.isLocked() ? null : funil.view()),
+    // Contrato 153: o atendimento, só para ler os avisos do cartão do agente; bloqueado, o bloco fica como texto.
+    atendimento: async () => (lockService?.isLocked() ? null : atendimento.state()),
     now: Date.now,
     timeZone,
   }
@@ -2145,6 +2158,17 @@ function createAppServices(userData: string): AppServices {
     },
     // Contrato 117: os cartões do funil gravam só pelo serviço do funil (110), no clique.
     funil: { view: () => funil.view(), contatoSave: (request) => funil.contatoSave(request), oportunidadeSave: (request) => funil.oportunidadeSave(request), oportunidadeMove: (request) => funil.oportunidadeMove(request), eventoAdd: (request) => funil.eventoAdd(request) },
+    // Contrato 153: o cartão do agente de atendimento grava pelo store do atendimento, só no clique. Cada gravação avisa o
+    // serviço do atendimento (o mesmo `stateChanged` dos canais `scribe:atendimento-*`) e, desbloqueado, as janelas.
+    atendimento: {
+      state: () => atendimento.state(),
+      saveAgent: (input) => atendimento.saveAgent(input),
+      saveBinding: (input) => atendimento.saveBinding(input),
+      saved: (state) => {
+        atendimentoService.stateChanged(state)
+        if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
+      },
+    },
     ...devLog,
   })
   // Contrato 110: o funil lê reuniões, email e WhatsApp só pelos caches deles; bloqueado, a view não vai às janelas.
@@ -2650,6 +2674,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-action-funil', appOrigin, (_event, request) => chatActions.funil(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 127 (D14): "Criar", "Concluir" e "Adiar" nos cartões das tarefas, pelo serviço das tarefas.
   handle('scribe:chat-action-tarefa', appOrigin, (_event, request) => chatActions.tarefa(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
+  // Contrato 153: o agente de atendimento só é criado aqui, no clique do cartão; a conversa, sempre em modo Rascunho.
+  handle('scribe:chat-action-atendimento', appOrigin, (_event, request) => chatActions.atendimento(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 21: o cartão de aprovação de uma ferramenta MCP e a aba "Conexões". Nenhum segredo volta por aqui.
   handle('scribe:chat-approval', appOrigin, (_event, request) => chat.answerApproval(request))
   handle('scribe:mcp-chat-servers', appOrigin, () => mcp.chatServers())
