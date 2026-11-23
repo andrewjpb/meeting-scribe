@@ -17,8 +17,10 @@
 // ao main, que avisa quando o cartão sai.
 //
 // Contrato 78: "Pôr na agenda" no cartão de evento e "Salvar"/"Apagar lembrete" nos cartões de lembrete, também pelo main.
+//
+// Contrato 154: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento, pelo main.
 import { create } from 'zustand'
-import type { ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
+import type { ChatActionAtendimentoCampos, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
 import {
   DEFAULT_CHAT_SCOPE,
   type Chat,
@@ -116,6 +118,8 @@ interface ChatState {
   funilAction: (ref: ChatActionRef, campos?: ChatActionOportunidadeCampos) => Promise<ChatActionResult>
   /** Contrato 127: "Criar", "Concluir" e "Adiar" num cartão das tarefas (`campos`: o que o cartão de criar tarefa mudou). */
   tarefaAction: (ref: ChatActionRef, campos?: ChatActionTarefaCampos) => Promise<ChatActionResult>
+  /** Contrato 154: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`: o que o "Editar" mudou). */
+  atendimentoAction: (ref: ChatActionRef, request?: { campos?: ChatActionAtendimentoCampos; bind?: boolean }) => Promise<ChatActionResult>
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" num cartão de aprovação. */
   answerApproval: (chatId: string, id: string, decision: McpApprovalDecision) => Promise<boolean>
 }
@@ -427,6 +431,20 @@ export const useChat = create<ChatState>()((set, get) => {
     tarefaAction: async (ref, campos) => {
       try {
         const result = await window.__scribeApi.invoke('scribe:chat-action-tarefa', { ...ref, ...(campos ? { campos } : {}) })
+        if (result.ok) keepChat(result.chat)
+        return result
+      } catch {
+        return { ok: false, error: 'invalid' }
+      }
+    },
+
+    atendimentoAction: async (ref, request = {}) => {
+      try {
+        const result = await window.__scribeApi.invoke('scribe:chat-action-atendimento', {
+          ...ref,
+          ...(request.campos ? { campos: request.campos } : {}),
+          ...(request.bind !== undefined ? { bind: request.bind } : {}),
+        })
         if (result.ok) keepChat(result.chat)
         return result
       } catch {

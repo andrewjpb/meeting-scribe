@@ -54,6 +54,9 @@
 //   "[Tarefa · <título>]"; "crie a tarefa <x> para sexta ligada à <oportunidade>" propõe `tarefa-criar` com o título, o
 //   prazo da próxima sexta (AAAA-MM-DD) e a oportunidade pelo nome; "conclua a tarefa <id>", `tarefa-concluir`; "adie a
 //   tarefa <id> para <AAAA-MM-DD>", `tarefa-adiar`. Os lembretes ("adie o lembrete", "apague o lembrete") leem o `ESTADO.md`.
+//   Contrato 154: "crie um agente para atender a conversa com <nome>" lê o `CONVERSAS-WHATSAPP.md` e o arquivo da conversa
+//   e propõe `atendimento-agente-criar` ("Acompanhamento <nome>", regras em três linhas, tom, "nunca" e Haiku) com o id da
+//   linha "Id da conversa" do arquivo, como um modelo faria.
 //   Contrato 151: a mídia do WhatsApp (`mediaAnswer`). "o que tem na imagem d<nome>" lê a conversa dele e pede
 //   `ver_midia_whatsapp` da imagem mais recente com "mídia <id>"; "transcreva o áudio d<nome>" pede
 //   `transcrever_audio_whatsapp` do áudio mais recente com id (sem nenhum, responde com o "[áudio transcrito: …]" da
@@ -404,6 +407,31 @@ async function assistantAnswer(question, cwd, read) {
   const email = await emailAnswer(question, cwd, read, fence)
   if (email !== null) return email
   if (/bloco inv[aá]lido/i.test(question)) return `Aqui vai um bloco quebrado.${fence('{"tipo": "lembrete", "quando": ')}`
+  // Contrato 154: o agente de atendimento, com o id da conversa tirado do arquivo dela (o app confere e mostra o nome e o
+  // telefone que ele tem).
+  const atendente = /crie um agente para atender a conversa com (?:o |a )?(\S+?)[.!?]?$/i.exec(question)
+  if (atendente) {
+    if (!has(overviewFile)) return 'O WhatsApp não está na pasta desta conversa.'
+    await read(overviewFile)
+    const line = readFileSync(join(cwd, overviewFile), 'utf8')
+      .split('\n')
+      .find((item) => (/^- (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(atendente[1].toLowerCase()))
+    const file = line ? / · arquivo: (.+)$/.exec(line)?.[1] : undefined
+    if (!file || !has(file)) return `Não achei a conversa de ${atendente[1]}.`
+    await read(file)
+    const conversa = /^- Id da conversa: (\S+)$/m.exec(readFileSync(join(cwd, file), 'utf8'))?.[1]
+    if (!conversa) return `Não achei a conversa de ${atendente[1]}.`
+    const nome = atendente[1].charAt(0).toUpperCase() + atendente[1].slice(1)
+    return `Montei o agente para acompanhar a conversa com o ${nome}. As regras e o que ele nunca deve dizer estão inteiros no cartão: confira antes de criar.${fence({
+      tipo: 'atendimento-agente-criar',
+      nome: `Acompanhamento ${nome}`,
+      regras: `Tratar só do andamento da proposta: perguntar se o ${nome} já conseguiu ler e se há data prevista para a resposta.\nAgradecer as atualizações com uma frase curta.\nPassar para mim quando ele mandar imagem ou arquivo, pedir decisão, falar de outro assunto ou demonstrar incômodo.`,
+      tom: 'Informal, curto, de colega para colega, sem formalidades.',
+      nunca: 'Prazos de desenvolvimento, datas de entrega, valores ou qualquer compromisso em meu nome.',
+      modelo: 'haiku',
+      conversa,
+    })}`
+  }
   // Contrato 117: o funil (o `FUNIL.md` só existe com a fonte ligada; o app confere o id e a etapa).
   if (/como est[aá] o funil/i.test(question)) {
     if (!has('FUNIL.md')) return 'O funil não está na pasta desta conversa: ligue a fonte Funil no Contexto.'

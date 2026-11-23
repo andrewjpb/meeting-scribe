@@ -123,6 +123,11 @@
 // painel (com as notas e o print `whatsapp-atendimento-midia-light`), o áudio transcrito pela AssemblyAI falsa e
 // respondido, a imagem que chega como bloco ao agente ACP falso (e que, pela linha de comando, passa para mim), o vídeo
 // que passa para mim e o interruptor geral desligado nas Configurações. Termina com o interruptor geral ligado.
+//
+// Contrato 154: depois das tarefas no Assistente e antes do bloqueio, o agente de atendimento criado pelo Assistente
+// (`assistenteAtendimentoChecks`) com o WhatsApp falso e o agente ACP falso: o cartão para a conversa do Bruno, o clique que
+// cria o agente e marca a conversa em modo Rascunho (a aba Atendimento e o selo da conversa, abertos antes, mudam sem
+// recarregar), o nome repetido e a limpeza. Termina sem agente nem atendimento, como `atendimentoChecks` deixou.
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
@@ -203,6 +208,7 @@ import type { WhatsAppService } from './whatsapp/service'
 import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
 import type { AtendimentoStore } from './whatsapp/atendimento/store'
 import type { AtendimentoBinding, AtendimentoLogEntry } from '../shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS } from '../shared/atendimento'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
 import { AGENTS_FILE } from './agents/store'
@@ -16751,6 +16757,215 @@ async function tarefasAssistenteChecks(ctx: SmokeContext, watch: (win: BrowserWi
   }
 }
 
+/** Contrato 154: os checks do agente de atendimento criado pelo Assistente, na ordem do roteiro. */
+const ASSISTENTE_ATENDIMENTO_CHECKS = ['cartao', 'criar', 'nomeRepetido', 'limpo'] as const
+/** Contrato 154: o pedido e o que o agente ACP falso propõe para a conversa do Bruno. */
+const ASSISTENTE_ATENDIMENTO_PEDIDO = 'Crie um agente para atender a conversa com o Bruno'
+const ASSISTENTE_ATENDIMENTO_NOME = 'Acompanhamento Bruno'
+const ASSISTENTE_ATENDIMENTO_REGRAS =
+  'Tratar só do andamento da proposta: perguntar se o Bruno já conseguiu ler e se há data prevista para a resposta.\nAgradecer as atualizações com uma frase curta.\nPassar para mim quando ele mandar imagem ou arquivo, pedir decisão, falar de outro assunto ou demonstrar incômodo.'
+const ASSISTENTE_ATENDIMENTO_TOM = 'Informal, curto, de colega para colega, sem formalidades.'
+const ASSISTENTE_ATENDIMENTO_NUNCA = 'Prazos de desenvolvimento, datas de entrega, valores ou qualquer compromisso em meu nome.'
+
+/**
+ * Contrato 154, numa janela clara, com o WhatsApp falso conectado e o agente ACP falso, depois de `atendimentoChecks` (que
+ * termina sem agente e sem atendimento) e antes do bloqueio: a primeira vez que o cartão do contrato 153 roda de ponta a
+ * ponta. `cartao`: o pedido faz o agente falso propor o bloco para a conversa do Bruno (o id tirado do arquivo dela); o
+ * cartão mostra os campos inteiros e a linha da conversa com o nome e o telefone do app, e nada existe no atendimento antes
+ * do clique (print `assistente-atendimento-cartao-light`). `criar`: o clique cria o agente e marca a conversa em modo
+ * Rascunho com os padrões; duas janelas abertas antes do clique (Automações › Atendimento e a conversa do Bruno) mostram o
+ * agente e o selo sem recarregar; o cartão vira "Agente criado e conversa marcada em modo Rascunho." (print
+ * `assistente-atendimento-criado-light`) e os dois links levam à aba e à conversa. `nomeRepetido`: o mesmo pedido de novo
+ * traz "Já existe um agente com esse nome." com "Criar agente" travado (e o aviso da conversa já atendida). `limpo`: o
+ * atendimento, o agente e a conversa do Assistente saem pelos canais do app; termina com 0 agentes e 0 atendimentos e a
+ * conexão do Claude como estava. Os `detail` sem texto de mensagem.
+ */
+async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const startedAt = Date.now()
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const win = ctx.openWindow({ theme: 'light' })
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'acp' }).then(() => true)")
+  const acpStatus = await api<{ state?: string }>('scribe:acp-status')
+  if (acpStatus.state !== 'installed') await api('scribe:acp-install')
+  const card = `[...document.querySelectorAll('[data-chat-action="atendimento-agente-criar"]')].at(-1)`
+  const valor = (campo: string): Promise<string> => invoke<string>(`${card}?.querySelector('[data-chat-atendimento-valor="${campo}"]')?.innerText ?? null`)
+  const chatId = (): Promise<string> => invoke<string>(`document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+  type CardFile = SmokeActionFile & { kind: string; nome?: string; chat?: { id: string; name: string; phone: string | null } | null; avisos?: string[]; agentId?: string | null; bound?: boolean }
+  const lastCard = async (): Promise<CardFile | undefined> =>
+    ((chatFile(ctx.userDataDir, await chatId())?.messages.at(-1)?.actions ?? []) as CardFile[]).find((action) => action.kind === 'atendimento-agente-criar')
+  const step = async (name: (typeof ASSISTENTE_ATENDIMENTO_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  const sides: BrowserWindow[] = []
+  let conversa = ''
+
+  try {
+    await step('cartao', async () => {
+      const before = await ctx.atendimento.state()
+      await showAssistantLevel(contents)
+      await clickSelector(contents, '[data-action="chat-new"]')
+      await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+      const asked = await askChat(contents, ASSISTENTE_ATENDIMENTO_PEDIDO)
+      conversa = await chatId()
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const gravado = await lastCard()
+      const after = await ctx.atendimento.state()
+      const view = await invoke<{ title: string; bind: boolean | null; conversa: string; nota: boolean; criar: string; criarOff: boolean | null; editar: boolean; descartar: boolean; avisos: number }>(
+        `(() => { const c = ${card}; const cb = c?.querySelector('[data-atendimento-card-bind]'); const create = c?.querySelector('[data-action="chat-action-atendimento-create"]'); return { title: c?.querySelector('[data-chat-action-title]')?.textContent ?? '', bind: cb ? cb.checked : null, conversa: c?.querySelector('[data-atendimento-card-conversa]')?.textContent ?? '', nota: (c?.innerText ?? '').includes('Em modo Rascunho: o agente propõe e você envia. Responder sozinho se liga no painel da conversa.'), criar: create?.textContent ?? '', criarOff: create ? create.disabled : null, editar: Boolean(c?.querySelector('[data-action="chat-action-edit"]')), descartar: Boolean(c?.querySelector('[data-action="chat-action-dismiss"]')), avisos: c?.querySelectorAll('[data-atendimento-card-aviso]').length ?? -1 } })()`,
+      )
+      const app = gravado?.chat ?? null
+      const result = {
+        resposta: asked.done,
+        cartao: shown,
+        titulo: view.title === 'Criar agente de atendimento',
+        nome: (await valor('nome')) === ASSISTENTE_ATENDIMENTO_NOME,
+        regrasInteiras: (await valor('regras')) === ASSISTENTE_ATENDIMENTO_REGRAS,
+        tom: (await valor('tom')) === ASSISTENTE_ATENDIMENTO_TOM,
+        nunca: (await valor('nunca')) === ASSISTENTE_ATENDIMENTO_NUNCA,
+        modelo: (await valor('modelo')) === 'Haiku',
+        conversaDoBruno: app?.id === WA_BRUNO,
+        nomeDoApp: Boolean(app?.name) && view.conversa.includes(`Atender a conversa com ${app?.name ?? '?'}`),
+        telefoneDoApp: Boolean(app?.phone) && view.conversa.includes(`(${app?.phone ?? '?'})`),
+        caixaMarcada: view.bind === true,
+        notaRascunho: view.nota,
+        botoes: view.criar === 'Criar agente' && view.criarOff === false && view.editar && view.descartar,
+        semAvisos: view.avisos === 0,
+        nadaAntes: before.agents.length === 0 && before.bindings.length === 0 && after.agents.length === 0 && after.bindings.length === 0,
+      }
+      await invoke(`(${card})?.scrollIntoView({ block: 'end' }), document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+      await settle(contents)
+      shots.push(await capture(win, ctx.outDir, 'assistente-atendimento-cartao-light'))
+      return { ok: Object.values(result).every(Boolean), detail: `${JSON.stringify(result)}; telefone do app ${app?.phone ? 'sim' : 'não'}` }
+    })
+
+    await step('criar', async () => {
+      // As duas telas abertas antes do clique: elas têm de mostrar o agente e o selo sem recarregar.
+      const tab = ctx.openWindow({ theme: 'light' })
+      watch(tab)
+      sides.push(tab)
+      await loadAndWait(tab)
+      await clickNav(tab.webContents, 'automacoes')
+      await waitFor(tab.webContents, `${routeIs('automacoes')} && document.querySelector('#automations-tab-atendimento')`, 8000)
+      await clickSelector(tab.webContents, '#automations-tab-atendimento')
+      const tabVazia = await waitFor(tab.webContents, `document.querySelector('[data-atendimento-empty]')`, 8000)
+      const wa = ctx.openWindow({ theme: 'light' })
+      watch(wa)
+      sides.push(wa)
+      await loadAndWait(wa)
+      await clickNav(wa.webContents, 'whatsapp')
+      await waitFor(wa.webContents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-chat="${WA_BRUNO}"]')`, 8000)
+      await clickSelector(wa.webContents, `[data-whatsapp-chat="${WA_BRUNO}"]`)
+      const conversaAberta = await waitFor(wa.webContents, `document.querySelector('[data-whatsapp-conversation="${WA_BRUNO}"]')`, 8000)
+      const semSelo = await evaluate<boolean>(wa.webContents, `!document.querySelector('[data-atendimento-badge]')`)
+
+      await invoke(`${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.click(), true`)
+      const criando = await waitFor(contents, `(${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.textContent ?? '') === 'Criando…'`, 1500)
+      const feito = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done'`, 10_000)
+      const resultado = await invoke<string>(`${card}?.querySelector('[data-chat-action-result]')?.textContent ?? ''`)
+      const state = await ctx.atendimento.state()
+      const agent = state.agents.find((item) => item.name === ASSISTENTE_ATENDIMENTO_NOME)
+      const binding = state.bindings.find((item) => item.chatId === WA_BRUNO)
+      const padroes = binding
+        ? Object.entries(ATENDIMENTO_BINDING_DEFAULTS).every(([key, value]) => JSON.stringify((binding as unknown as Record<string, unknown>)[key]) === JSON.stringify(value))
+        : false
+      const gravado = await lastCard()
+      const naAba = await waitFor(tab.webContents, `document.querySelector('[data-atendimento-agent-name="${ASSISTENTE_ATENDIMENTO_NOME}"]')`, 8000)
+      const selo = await waitFor(wa.webContents, `${WA_BADGE}.startsWith('${ASSISTENTE_ATENDIMENTO_NOME} · ')`, 8000)
+      const seloTexto = await evaluate<string>(wa.webContents, WA_BADGE)
+      await invoke(`(${card})?.scrollIntoView({ block: 'end' }), document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+      await settle(contents)
+      shots.push(await capture(win, ctx.outDir, 'assistente-atendimento-criado-light'))
+      const links = await invoke<{ automacoes: boolean; conversa: boolean }>(
+        `({ automacoes: Boolean(${card}?.querySelector('[data-action="chat-action-atendimento-open-automacoes"]')), conversa: Boolean(${card}?.querySelector('[data-action="chat-action-atendimento-open-chat"]')) })`,
+      )
+      // Os links do cartão: a aba Atendimento das Automações e a conversa (com o selo).
+      await clickSelector(contents, '[data-chat-action="atendimento-agente-criar"] [data-action="chat-action-atendimento-open-automacoes"]')
+      const abriuAba = await waitFor(contents, `${routeIs('automacoes')} && document.querySelector('[data-atendimento-agent-name="${ASSISTENTE_ATENDIMENTO_NOME}"]')`, 8000)
+      await showAssistantLevel(contents)
+      await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done'`, 8000)
+      await clickSelector(contents, '[data-chat-action="atendimento-agente-criar"][data-chat-action-status="done"] [data-action="chat-action-atendimento-open-chat"]')
+      const abriuConversa = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-conversation="${WA_BRUNO}"]') && ${WA_BADGE}.startsWith('${ASSISTENTE_ATENDIMENTO_NOME} · ')`, 8000)
+      const result = {
+        abaVaziaAntes: tabVazia,
+        conversaSemSeloAntes: conversaAberta && semSelo,
+        cartaoFeito: feito,
+        frase: resultado === 'Agente criado e conversa marcada em modo Rascunho.',
+        agente: agent?.instructions === ASSISTENTE_ATENDIMENTO_REGRAS && agent.tone === ASSISTENTE_ATENDIMENTO_TOM && agent.never === ASSISTENTE_ATENDIMENTO_NUNCA && agent.model === 'haiku' && state.agents.length === 1,
+        atendimentoLigado: binding?.agentId === agent?.id && binding?.enabled === true,
+        modoRascunho: binding?.mode === 'draft',
+        padroes,
+        cartaoComAgente: Boolean(gravado?.agentId) && gravado?.agentId === agent?.id && gravado?.bound === true,
+        abaSemRecarregar: naAba,
+        seloSemRecarregar: selo,
+        links: links.automacoes && links.conversa,
+        abriuAba,
+        abriuConversa,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: `${JSON.stringify(result)}; "Criando…" visto=${criando}; selo "${seloTexto}"` }
+    })
+
+    await step('nomeRepetido', async () => {
+      await showAssistantLevel(contents)
+      await waitFor(contents, `document.querySelector('[data-chat-input]')`, 8000)
+      const asked = await askChat(contents, ASSISTENTE_ATENDIMENTO_PEDIDO)
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const view = await invoke<{ nome: string; atendida: string; criarOff: boolean | null; cards: number }>(
+        `(() => { const c = ${card}; return { nome: c?.querySelector('[data-atendimento-card-aviso="nome-existe"]')?.textContent ?? '', atendida: c?.querySelector('[data-atendimento-card-aviso="ja-atendida"]')?.textContent ?? '', criarOff: c?.querySelector('[data-action="chat-action-atendimento-create"]')?.disabled ?? null, cards: document.querySelectorAll('[data-chat-action="atendimento-agente-criar"]').length } })()`,
+      )
+      const gravado = await lastCard()
+      // "Editar" com outro nome destrava o "Criar agente" (sem clicar nele).
+      await invoke(`${card}?.querySelector('[data-action="chat-action-edit"]')?.click(), true`)
+      await waitFor(contents, `${card}?.querySelector('[data-chat-atendimento-field="nome"]')`)
+      await setValue(contents, '[data-chat-action="atendimento-agente-criar"][data-editing] [data-chat-atendimento-field="nome"]', `${ASSISTENTE_ATENDIMENTO_NOME} 2`)
+      const destravou = await waitFor(contents, `${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.disabled === false`)
+      await invoke(`${card}?.querySelector('[data-action="chat-action-atendimento-cancel"]')?.click(), true`)
+      const travouDeNovo = await waitFor(contents, `${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.disabled === true`)
+      const state = await ctx.atendimento.state()
+      const result = {
+        resposta: asked.done,
+        cartao: shown && view.cards === 2,
+        avisoNome: view.nome === 'Já existe um agente com esse nome.',
+        criarTravado: view.criarOff === true,
+        avisoAtendida: view.atendida === `Esta conversa já é atendida por ${ASSISTENTE_ATENDIMENTO_NOME}; criar vai trocar o agente e voltar as opções ao padrão.`,
+        avisosGravados: JSON.stringify(gravado?.avisos ?? []) === JSON.stringify(['nome-existe', 'ja-atendida']),
+        editarDestrava: destravou,
+        cancelarVolta: travouDeNovo,
+        nadaNovo: state.agents.length === 1 && state.bindings.length === 1,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    for (const side of sides) side.destroy()
+    await step('limpo', async () => {
+      let state = await ctx.atendimento.state()
+      for (const binding of state.bindings) await api('scribe:atendimento-binding-delete', { chatId: binding.chatId })
+      for (const agent of state.agents) await api('scribe:atendimento-agent-delete', { id: agent.id })
+      if (conversa) await api('scribe:chat-delete', { id: conversa })
+      await invoke(`window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`)
+      state = await ctx.atendimento.state()
+      const result = {
+        semAgente: state.agents.length === 0,
+        semAtendimento: state.bindings.length === 0,
+        semPausaGeral: !state.pausedAll,
+        conversaApagada: !conversa || !chatFile(ctx.userDataDir, conversa),
+        transporte: readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+    win.destroy()
+    console.log(`atendimento: assistente em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+  }
+}
+
 /**
  * Contrato 127 (CA16 da spec), na janela de `lockChecks`: bloqueado, o canal dos cartões das tarefas
  * (`scribe:chat-action-tarefa`) é recusado; desbloqueia no fim.
@@ -17801,6 +18016,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const whatsapp: Record<string, Check> = {}
   /** Contrato 144: o atendimento no WhatsApp. */
   const atendimento: Record<string, Check> = {}
+  /** Contrato 154: o agente de atendimento criado pelo cartão do Assistente. */
+  const assistenteAtendimento: Record<string, Check> = {}
   const assistant: Record<string, Check> = {}
   const automations: Record<string, Check> = {}
   const internet: Record<string, Check> = {}
@@ -18365,6 +18582,11 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // agente que criou.
     await tarefasAssistenteChecks(ctx, watch, tarefasTela, screenshots)
 
+    // Contrato 154: o agente de atendimento pelo cartão do Assistente, com o WhatsApp falso e o agente ACP falso, depois do
+    // atendimento (que termina sem agente nem atendimento) e antes do bloqueio. Termina do mesmo jeito: 0 agentes e 0
+    // atendimentos, a conversa do Assistente apagada e a conexão do Claude como estava.
+    await assistenteAtendimentoChecks(ctx, watch, assistenteAtendimento, screenshots)
+
     // Contrato 22: bloqueio do app, por último (a senha criada vale para o userData inteiro).
     await lockChecks(ctx, watch, lock, screenshots)
 
@@ -18438,6 +18660,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of ['detect', 'install', 'risk', 'paired', 'screen', 'draft', 'send', 'correct', 'ask', 'dark', 'locked', 'notify']) if (!whatsapp[name]) failures.push(`whatsapp ${name}: não executado`)
   for (const [name, check] of Object.entries(atendimento)) if (!check.ok) failures.push(`atendimento ${name}: ${check.detail}`)
   for (const name of ATENDIMENTO_CHECKS) if (!atendimento[name]) failures.push(`atendimento ${name}: não executado`)
+  for (const [name, check] of Object.entries(assistenteAtendimento)) if (!check.ok) failures.push(`assistenteAtendimento ${name}: ${check.detail}`)
+  for (const name of ASSISTENTE_ATENDIMENTO_CHECKS) if (!assistenteAtendimento[name]) failures.push(`assistenteAtendimento ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -18564,7 +18788,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // cabeçalho e na lista, a proposta do agente, o aviso de risco, o formulário do agente com o teste e o histórico, no claro).
   // Contrato 151: +1 (a seção "Chat e resumo" com o interruptor "A IA pode abrir imagens e transcrever áudios", no claro).
   // Contrato 152: +1 (o painel Atendimento com "Ler imagens e áudios desta pessoa" ligado e as notas, no claro).
-  const expectedShots = SCREENS.length * THEMES.length + 239
+  // Contrato 154: +2 (o cartão "Criar agente de atendimento" proposto e o criado, no Assistente, no claro).
+  const expectedShots = SCREENS.length * THEMES.length + 241
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -18616,6 +18841,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // Contrato 24: só os resultados; nenhum texto de mensagem além dos fixos do serviço falso.
     whatsapp,
     atendimento,
+    assistenteAtendimento,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,

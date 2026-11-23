@@ -1,7 +1,8 @@
 // Store do atendimento (contrato 142, CA1 a CA8): a leitura juntando as chamadas seguidas, a recusa com o app bloqueado,
 // o aviso de mudança assinado uma vez, as mutações trocando o estado pelo devolvido, as frases de erro, o teste sem
 // mexer em nada, o histórico com o filtro e o descarte da proposta. Cada teste carrega o módulo de novo: a assinatura
-// e a leitura em curso ficam no módulo.
+// e a leitura em curso ficam no módulo. Contrato 154 (CA10): o aviso `scribe:atendimento-state-changed` (o cartão do
+// Assistente gravou) relê o estado inteiro, com uma assinatura só.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LOCK_STATUS_INITIAL } from '../../src/shared/lock'
 import type { AtendimentoAgent, AtendimentoLogEntry, AtendimentoRuntime, AtendimentoState } from '../../src/shared/atendimento'
@@ -96,6 +97,20 @@ describe('atendimentoStore', () => {
     listeners.get('scribe:atendimento-changed')?.[0]?.({ chatId: 'x@s.whatsapp.net' })
     await vi.waitFor(() => expect(store().runtime).toEqual(next))
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual(['scribe:atendimento-runtime'])
+  })
+
+  it('contrato 154 (CA10): assina scribe:atendimento-state-changed uma vez só e, a cada aviso, relê o estado inteiro', async () => {
+    answering()
+    await store().load()
+    await store().load()
+    expect(listeners.get('scribe:atendimento-state-changed')).toHaveLength(1)
+    invoke.mockClear()
+    const next = stateWith(agent('a'), agent('b', 'Acompanhamento'))
+    answering(next)
+    listeners.get('scribe:atendimento-state-changed')?.[0]?.(undefined)
+    await vi.waitFor(() => expect(store().state).toEqual(next))
+    expect(calls('scribe:atendimento-state')).toHaveLength(1)
+    expect(calls('scribe:atendimento-runtime')).toHaveLength(1)
   })
 
   describe('CA4: mutações', () => {

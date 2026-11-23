@@ -296,7 +296,7 @@ export function AssistantMessage({ message, meetings, onCopy, onRedo, chatId = n
           <ChatMarkdown text={message.text} />
         </div>
       )}
-      {message.actions && message.actions.length > 0 && chatId && index !== undefined && <ActionCards chatId={chatId} index={index} actions={message.actions} web={chatWebUsage(message.steps).used} />}
+      {message.actions && message.actions.length > 0 && chatId && index !== undefined && <ActionCards chatId={chatId} index={index} actions={message.actions} web={chatWebUsage(message.steps).used} media={(message.steps ?? []).some((step) => mediaStepKind(step) !== null)} />}
       {message.error && <p className="text-13 text-text-muted">{chatErrorText(message.error, agentLabel)}</p>}
       {(message.error === 'agent' || message.error === 'agent-missing') && <AgentActions missing={message.error === 'agent-missing'} />}
       <AnswerFooter meta={message.meta} model={message.model} meetings={meetings} steps={message.steps} />
