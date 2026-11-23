@@ -13,6 +13,7 @@
 // Contrato 78: os cartões de evento e de alterar e apagar um lembrete, e o estado `failed` (com a frase do erro).
 // Contrato 117: os quatro cartões do funil de vendas (conversa antiga, sem eles, carrega como antes).
 // Contrato 127: os três cartões das tarefas e a tarefa criada pelo cartão do lembrete (`tarefaId`, ausente nos antigos).
+// Contrato 153: o cartão do agente de atendimento do WhatsApp (os limites são os do atendimento).
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -42,6 +43,7 @@ import {
 } from '../../shared/chat'
 import {
   ACTIONS_PER_MESSAGE_MAX,
+  ATENDIMENTO_CARD_AVISOS,
   CHAT_ACTION_ERROR_MAX,
   CHAT_ACTION_STATUSES,
   EMAIL_CARD_ITEMS_MAX,
@@ -57,6 +59,7 @@ import {
 } from '../../shared/assistant'
 import { FUNIL_ETAPA_NOME_MAX, FUNIL_NOME_MAX, FUNIL_NOTAS_MAX } from '../../shared/funil'
 import { TAREFA_TITULO_MAX } from '../../shared/tarefas'
+import { ATENDIMENTO_INSTRUCTIONS_MAX, ATENDIMENTO_MODELS, ATENDIMENTO_NAME_MAX, ATENDIMENTO_NEVER_MAX, ATENDIMENTO_TONE_MAX } from '../../shared/atendimento'
 import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_RECIPIENTS_MAX, EMAIL_SUBJECT_MAX, EMAIL_TEXT_MAX } from '../../shared/email'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
 import { MCP_SERVERS_MAX } from '../../shared/mcp'
@@ -414,6 +417,28 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       titulo: z.string().max(TAREFA_TITULO_MAX),
       prazoAntes: funilCardDia.nullable(),
       prazo: funilCardDia,
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
+  // Contrato 153: o agente de atendimento (a conversa lida do app; o agente criado, depois do clique).
+  z
+    .object({
+      kind: z.literal('atendimento-agente-criar'),
+      ...actionBase,
+      nome: z.string().max(ATENDIMENTO_NAME_MAX),
+      regras: z.string().max(ATENDIMENTO_INSTRUCTIONS_MAX),
+      tom: z.string().max(ATENDIMENTO_TONE_MAX),
+      nunca: z.string().max(ATENDIMENTO_NEVER_MAX),
+      modelo: z.enum(ATENDIMENTO_MODELS),
+      chat: z
+        .object({ id: chatIdOfWhatsApp, name: z.string().max(200), phone: z.string().max(40).nullable() })
+        .strict()
+        .nullable(),
+      bind: z.boolean(),
+      avisos: z.array(z.enum(ATENDIMENTO_CARD_AVISOS)).max(ATENDIMENTO_CARD_AVISOS.length),
+      atendidaPor: z.string().max(ATENDIMENTO_NAME_MAX).nullable(),
+      agentId: z.string().regex(/^[\w-]{1,100}$/).nullable(),
+      bound: z.boolean(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),

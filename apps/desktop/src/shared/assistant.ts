@@ -15,6 +15,9 @@
 // Contrato 127: os cartões das tarefas (`tarefa-criar`, `tarefa-concluir`, `tarefa-adiar`), pelo canal único
 // `scribe:chat-action-tarefa`; o `lembrete` passa a criar uma tarefa com aviso e `lembrete-editar`/`-apagar` operam sobre
 // tarefas abertas com lembrete (o id inteiro ou o curto, de 8 caracteres, do `TAREFAS.md`).
+// Contrato 153: o agente de atendimento do WhatsApp (`atendimento-agente-criar`), pelo canal `scribe:chat-action-atendimento`.
+// O clique cria o agente e, com a conversa, a marca em modo Rascunho (o main fixa o modo); nada é criado antes do clique.
+import type { AtendimentoModel } from './atendimento'
 import { formatRunAt, wallTime, type Schedule } from './automations'
 import type { Chat } from './chat'
 import { CAPTION_MAX } from './redes-rules'
@@ -85,8 +88,8 @@ export const OPEN_SCREEN_LABELS: Readonly<Record<OpenScreen, string>> = {
   tarefas: 'Tarefas',
   tarefa: 'a tarefa',
 }
-/** Abas das Automações que o "Abrir" aceita. */
-export const AUTOMATIONS_TABS = ['agentes', 'tarefas', 'execucoes'] as const
+/** Abas das Automações que o "Abrir" aceita. Contrato 153 (D6): também a do atendimento no WhatsApp. */
+export const AUTOMATIONS_TABS = ['agentes', 'tarefas', 'execucoes', 'atendimento'] as const
 
 /**
  * `proposed`: o cartão espera o clique; `done`: feito (criado, enviado); `dismissed`: "Descartar". Contrato 78: `failed`,
@@ -115,6 +118,8 @@ export const CHAT_ACTION_KINDS = [
   'tarefa-criar',
   'tarefa-concluir',
   'tarefa-adiar',
+  // Contrato 153.
+  'atendimento-agente-criar',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -443,6 +448,42 @@ export interface ChatActionTarefaAdiar extends ActionBase {
   error: string | null
 }
 
+/**
+ * Contrato 153: os avisos do cartão do agente de atendimento, calculados na proposta. `nome-existe`: já há um agente com o
+ * nome (sem diferenciar maiúsculas); `grupo`: a conversa pedida é um grupo (o cartão sai sem ela); `ja-atendida`: a conversa
+ * já é atendida por outro agente (`atendidaPor`), e criar troca o agente e volta as opções ao padrão.
+ */
+export const ATENDIMENTO_CARD_AVISOS = ['nome-existe', 'grupo', 'ja-atendida'] as const
+export type AtendimentoCardAviso = (typeof ATENDIMENTO_CARD_AVISOS)[number]
+
+/**
+ * Contrato 153: `atendimento-agente-criar`. Os cinco campos do agente (o que o modelo escreveu, editáveis no cartão) e a
+ * conversa individual lida do app (nome e telefone, nunca do texto do modelo). O clique cria o agente (`agentId`) e, com
+ * `bind`, marca a conversa em modo Rascunho (`bound`); o modo nunca vem do cartão.
+ */
+export interface ChatActionAtendimentoCriar extends ActionBase {
+  kind: 'atendimento-agente-criar'
+  nome: string
+  regras: string
+  /** Vazio: sem tom definido. */
+  tom: string
+  /** "Nunca diga ou prometa"; vazio: nada. */
+  nunca: string
+  modelo: AtendimentoModel
+  /** A conversa individual, lida do app; `null` sem conversa (ou quando a pedida é um grupo). */
+  chat: { id: string; name: string; phone: string | null } | null
+  /** Marcar a conversa no clique (padrão `true` quando há conversa). */
+  bind: boolean
+  avisos: AtendimentoCardAviso[]
+  /** O nome do agente que já atende a conversa (com `ja-atendida`). */
+  atendidaPor: string | null
+  /** O agente criado pelo clique (fica no cartão mesmo quando marcar a conversa falha). */
+  agentId: string | null
+  /** A conversa foi marcada pelo clique. */
+  bound: boolean
+  error: string | null
+}
+
 export type ChatAction =
   | ReminderAction
   | WhatsAppReplyAction
@@ -462,6 +503,7 @@ export type ChatAction =
   | ChatActionTarefaCriar
   | ChatActionTarefaConcluir
   | ChatActionTarefaAdiar
+  | ChatActionAtendimentoCriar
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar
@@ -545,6 +587,24 @@ export interface ChatActionTarefaCampos {
 /** Contrato 127 (D14): "Criar", "Concluir" e "Adiar" num cartão das tarefas (`campos`: só no de criar). */
 export interface ChatActionTarefaRequest extends ChatActionRef {
   campos?: ChatActionTarefaCampos | undefined
+}
+
+/** Contrato 153: o que o cartão do agente de atendimento mudou antes do clique (o main confere de novo com os limites). */
+export interface ChatActionAtendimentoCampos {
+  nome?: string | undefined
+  regras?: string | undefined
+  tom?: string | undefined
+  nunca?: string | undefined
+  modelo?: AtendimentoModel | undefined
+}
+
+/**
+ * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento. `bind: false` cria só o agente. O
+ * pedido não leva modo: o atendimento criado é sempre em Rascunho.
+ */
+export interface ChatActionAtendimentoRequest extends ChatActionRef {
+  campos?: ChatActionAtendimentoCampos | undefined
+  bind?: boolean | undefined
 }
 
 /**
@@ -654,6 +714,11 @@ export const tarefaJaExistiaText = (titulo: string): string => `A tarefa já exi
 export const tarefaConcluidaText = (titulo: string): string => `Tarefa concluída: ${titulo}`.slice(0, 200)
 /** Contrato 127: "Adiada para 27/11", de `AAAA-MM-DD`. */
 export const tarefaAdiadaText = (prazo: string): string => `Adiada para ${prazo.slice(8, 10)}/${prazo.slice(5, 7)}`
+/** Contrato 153: o cartão do agente de atendimento depois do clique. */
+export const ATENDIMENTO_AGENTE_CRIADO_TEXT = 'Agente criado.'
+export const ATENDIMENTO_AGENTE_MARCADO_TEXT = 'Agente criado e conversa marcada em modo Rascunho.'
+/** Contrato 153 (R6): o agente foi criado e marcar a conversa não deu certo ("Tentar de novo" só marca a conversa). */
+export const ATENDIMENTO_MARCAR_FALHOU_TEXT = 'O agente foi criado, mas não foi possível marcar a conversa.'
 
 /** "Enviada às 19:40", na hora local. */
 export function sentText(at: number): string {

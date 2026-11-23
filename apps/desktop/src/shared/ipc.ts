@@ -1,7 +1,7 @@
 // Contrato das mensagens entre main e renderer. Canal novo entra aqui primeiro: no mapa do
 // sentido certo e na lista de canais permitidos logo abaixo (o preload recusa o que não estiver nela).
 import type { AcpAgentStatus } from './acp'
-import type { ChatActionEventRequest, ChatActionFunilRequest, ChatActionInstagramDraftRequest, ChatActionReminderChangeRequest, ChatActionReminderRequest, ChatActionResult, ChatActionStateRequest, ChatActionTarefaRequest } from './assistant'
+import type { ChatActionAtendimentoRequest, ChatActionEventRequest, ChatActionFunilRequest, ChatActionInstagramDraftRequest, ChatActionReminderChangeRequest, ChatActionReminderRequest, ChatActionResult, ChatActionStateRequest, ChatActionTarefaRequest } from './assistant'
 import type { AgentDeleteResult, AgentInput, AgentSaveResult, AgentsList, AutomationEvent, AutomationRun, AutomationRunListItem, AutomationsStatus, RunStartResult, RunStatus, ScheduledTask, TaskInput, TaskSaveResult } from './automations'
 import type { DriveMeetingStatus, GoogleAccountStatus, GoogleClientSaveResult, MicrosoftAccountStatus, MicrosoftClientSaveResult } from './accounts'
 import type { CalendarListResult, CalendarView } from './calendar'
@@ -312,6 +312,12 @@ export interface InvokeChannels {
    * tarefa que fechou ou sumiu vira o cartão `failed`, com a frase.
    */
   'scribe:chat-action-tarefa': { request: ChatActionTarefaRequest; response: ChatActionResult }
+  /**
+   * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento do WhatsApp. Cria o agente e, com a
+   * conversa, a marca em modo Rascunho (o modo é fixado no main; o pedido não o leva). Cartão já usado devolve `done`; a
+   * recusa do atendimento vira o cartão `failed`, com a frase.
+   */
+  'scribe:chat-action-atendimento': { request: ChatActionAtendimentoRequest; response: ChatActionResult }
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" no cartão de uma ferramenta MCP. */
   'scribe:chat-approval': { request: ChatApprovalAnswer; response: boolean }
   /** Contrato 21: a linha "Conexões" do painel Contexto (os servidores MCP ligados para o chat). */
@@ -899,6 +905,11 @@ export interface MainEvents {
   /** Contrato 141: a resposta agendada, a proposta ou a passagem de uma conversa mudou; relê o runtime. Não chega bloqueado. */
   'scribe:atendimento-changed': { chatId: string }
   // fim 141
+  /**
+   * Contrato 153: os agentes ou os atendimentos mudaram fora das telas do atendimento (o cartão do Assistente): relê o estado
+   * (`scribe:atendimento-state`). Sem conteúdo. Não chega bloqueado.
+   */
+  'scribe:atendimento-state-changed': undefined
 }
 
 export type InvokeChannel = keyof InvokeChannels
@@ -992,6 +1003,7 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:chat-action-instagram-draft': true,
   'scribe:chat-action-funil': true,
   'scribe:chat-action-tarefa': true,
+  'scribe:chat-action-atendimento': true,
   'scribe:chat-approval': true,
   'scribe:mcp-chat-servers': true,
   'scribe:mcp-overview': true,
@@ -1287,6 +1299,7 @@ const MAIN_EVENTS: Record<MainEvent, true> = {
   // 141: atendimento
   'scribe:atendimento-changed': true,
   // fim 141
+  'scribe:atendimento-state-changed': true,
 }
 
 /**
@@ -1424,6 +1437,7 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   // Contrato 117: os cartões do funil, recusados com o app bloqueado como os outros cartões.
   'scribe:chat-action-funil': 'refused',
   'scribe:chat-action-tarefa': 'refused',
+  'scribe:chat-action-atendimento': 'refused',
   // Contrato 21: as conexões MCP não aparecem nem mudam com o app bloqueado; o cartão sem resposta nega em 2 min.
   'scribe:chat-approval': 'refused',
   'scribe:mcp-chat-servers': 'refused',

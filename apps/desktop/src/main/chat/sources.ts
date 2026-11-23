@@ -16,6 +16,9 @@
 // Contrato 149 (CA10): os arquivos de mídia das ferramentas (`media-files.ts`) não são fontes e ficam entre as perguntas;
 // saem os do WhatsApp com a fonte WhatsApp desligada, os do email com a fonte Email desligada e todos com a função de
 // mídia desligada.
+// Contrato 153 (R7): o `AUTOMACOES.md` ganha a seção "Atendimento no WhatsApp": os agentes de atendimento (nome e modelo) e
+// as conversas atendidas (o nome da conversa, o agente, o modo, ligado ou não e a pausa). Nunca as regras, o tom ou o
+// "nunca" dos agentes; sem agente e sem atendimento, a seção não sai; com o app bloqueado, nada.
 import { randomUUID } from 'node:crypto'
 import { chmod, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -34,6 +37,7 @@ import {
   type ScheduledTask,
 } from '../../shared/automations'
 import type { ChatCalendarAccess } from '../../shared/assistant'
+import type { AtendimentoMode, AtendimentoModel, AtendimentoState } from '../../shared/atendimento'
 import { TAREFA_ID_CURTO } from '../../shared/tarefas'
 import { chatSourcesOf, chatWhatsAppModeOf, type ChatScope } from '../../shared/chat'
 import { EMAIL_EXPORT_PREFIX, EMAIL_OVERVIEW_FILE } from '../../shared/email'
@@ -179,8 +183,60 @@ export interface AutomationsSnapshot {
   runs: readonly AutomationRun[]
 }
 
-/** `AUTOMACOES.md`: agentes, tarefas (próxima e última execução, estado) e as últimas 20 execuções. */
-export function automationsMarkdown(snapshot: AutomationsSnapshot, timeZone: string): string {
+/** Contrato 153: o atendimento no WhatsApp como o `AUTOMACOES.md` mostra (nada das regras, do tom e do "nunca"). */
+export interface AtendimentoOverview {
+  agents: readonly { name: string; model: AtendimentoModel }[]
+  bindings: readonly { chatName: string; agentName: string; mode: AtendimentoMode; enabled: boolean; pausedUntil: string | null }[]
+}
+
+const ATENDIMENTO_MODEL_LABELS: Readonly<Record<AtendimentoModel, string>> = { haiku: 'Haiku', sonnet: 'Sonnet' }
+const ATENDIMENTO_MODE_LABELS: Readonly<Record<AtendimentoMode, string>> = { draft: 'Rascunho', auto: 'Responder sozinho' }
+
+/**
+ * Contrato 153: do estado do atendimento, só o que a fonte mostra. A conversa pelo nome do WhatsApp (sem ele, o número do
+ * id); a pausa só quando ainda vale (`now`). As regras, o tom e o "nunca" dos agentes nunca saem daqui.
+ */
+export async function atendimentoOverview(state: AtendimentoState, chatName: (chatId: string) => Promise<string | null>, now: number): Promise<AtendimentoOverview> {
+  const agentName = (id: string): string => state.agents.find((agent) => agent.id === id)?.name ?? 'agente excluído'
+  const bindings = await Promise.all(
+    state.bindings.map(async (binding) => {
+      const paused = binding.pausedUntil !== null && Date.parse(binding.pausedUntil) > now ? binding.pausedUntil : null
+      const name = (await chatName(binding.chatId).catch(() => null)) ?? binding.chatId.split('@')[0] ?? binding.chatId
+      return { chatName: name, agentName: agentName(binding.agentId), mode: binding.mode, enabled: binding.enabled, pausedUntil: paused }
+    }),
+  )
+  return { agents: state.agents.map((agent) => ({ name: agent.name, model: agent.model })), bindings }
+}
+
+/** Contrato 153: a seção "Atendimento no WhatsApp" (vazia quando não há agente nem atendimento). */
+function atendimentoLines(overview: AtendimentoOverview | null | undefined, timeZone: string): string[] {
+  if (!overview || (!overview.agents.length && !overview.bindings.length)) return []
+  return [
+    '',
+    '## Atendimento no WhatsApp',
+    '',
+    'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia.',
+    '',
+    ...(overview.agents.length ? overview.agents.map((agent) => `- Agente de atendimento: ${redesOneLine(agent.name, 100)} · modelo ${ATENDIMENTO_MODEL_LABELS[agent.model]}`) : ['Nenhum agente de atendimento.']),
+    ...overview.bindings.map((binding) =>
+      [
+        `- Conversa atendida: ${redesOneLine(binding.chatName, 200)}`,
+        `agente ${redesOneLine(binding.agentName, 100)}`,
+        `modo ${ATENDIMENTO_MODE_LABELS[binding.mode]}`,
+        binding.enabled ? 'ligado' : 'desligado',
+        binding.pausedUntil ? `pausado até ${at(binding.pausedUntil, timeZone)}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ),
+  ]
+}
+
+/**
+ * `AUTOMACOES.md`: agentes, tarefas (próxima e última execução, estado) e as últimas 20 execuções. Contrato 153: e, com
+ * `atendimento`, a seção do atendimento no WhatsApp.
+ */
+export function automationsMarkdown(snapshot: AutomationsSnapshot, timeZone: string, atendimento?: AtendimentoOverview | null): string {
   const agentName = (id: string): string => snapshot.agents.find((agent) => agent.id === id)?.name ?? 'agente excluído'
   // Contrato 127 (R13, R33): os lembretes viraram tarefas e não entram mais aqui.
   const agendamentos = snapshot.tasks.filter((task) => !task.reminder)
@@ -232,6 +288,7 @@ export function automationsMarkdown(snapshot: AutomationsSnapshot, timeZone: str
           return parts.filter(Boolean).join(' · ')
         })
       : ['Nenhuma execução.']),
+    ...atendimentoLines(atendimento, timeZone),
   ]
   return `${lines.join('\n')}\n`
 }
@@ -439,6 +496,8 @@ export interface AssistantSourcesDeps {
   lembretes?: () => Promise<readonly LembreteDoEstado[] | null>
   /** Contrato 149: `settings.assistant.media`; desligada, os arquivos de mídia da pasta saem. Sem ela, vale ligada. */
   media?: () => Promise<boolean>
+  /** Contrato 153: o atendimento no WhatsApp para o `AUTOMACOES.md` (`atendimentoOverview`); `null` com o app bloqueado. */
+  atendimento?: () => Promise<AtendimentoOverview | null>
   log?: (message: string) => void
 }
 
@@ -504,7 +563,9 @@ export async function writeSources(deps: AssistantSourcesDeps, folder: string, s
   if (sources.automations)
     files.push(
       ...(await attempt('automações', async () => {
-        await writeAtomic(join(folder, AUTOMATIONS_FILE), automationsMarkdown(await deps.automations(), state.timeZone))
+        // Contrato 153: o atendimento que não se lê não derruba a fonte (a seção sai).
+        const atendimento = (await deps.atendimento?.().catch(() => null)) ?? null
+        await writeAtomic(join(folder, AUTOMATIONS_FILE), automationsMarkdown(await deps.automations(), state.timeZone, atendimento))
         return [AUTOMATIONS_FILE]
       })),
     )

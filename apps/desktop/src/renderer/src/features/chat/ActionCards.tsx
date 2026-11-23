@@ -2007,6 +2007,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'tarefa-criar') return <TarefaCriarCard action={action} actionRef={actionRef} />
   if (action.kind === 'tarefa-concluir') return <TarefaConcluirCard action={action} actionRef={actionRef} />
   if (action.kind === 'tarefa-adiar') return <TarefaAdiarCard action={action} actionRef={actionRef} />
+  // Contrato 153: o cartão do agente de atendimento chega no contrato 154; até lá, nada aparece.
+  if (action.kind === 'atendimento-agente-criar') return null
   return <OpenCard action={action} />
 }
 
