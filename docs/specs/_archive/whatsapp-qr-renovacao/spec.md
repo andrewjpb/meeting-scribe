@@ -1,5 +1,9 @@
 # Spec — whatsapp-qr-renovacao (0.26.3)
 
+status: arquivado
+arquivado_em: 2026-11-28
+versao: 0.26.3 · commit do contrato 179: bc831d7
+
 Feature: o QR de conexão do WhatsApp volta a aparecer quando o usuário clica em Conectar, mesmo minutos depois de a ponte ter subido.
 Data: 2026-11-28 · Base: `22c488a` (main, 0.26.2) · Contrato: 179 · Origem: relato do Andrew às 19:00 ("não estou conseguindo mais gerar QR code") e diagnóstico da sessão coordenadora.
 
