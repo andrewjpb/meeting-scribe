@@ -54,6 +54,16 @@ PHOTO_URL_MAX = 700_000
 CHAT_ID = re.compile(r'^[\w.+:-]{1,120}@[\w.-]{1,60}$')
 MESSAGE_ID = re.compile(r'^[A-Za-z0-9_.:+-]{1,200}$')
 PHONE = re.compile(r'^\d{8,15}$')
+# Contrato 179: o whatsmeow desiste do QR depois de uns minutos e fecha a conexão sem avisar. O "Conectar" (`/pair`) recria
+# o cliente quando o QR sumiu ou venceu (o primeiro código de cada cliente vale 60 s, os seguintes 20 s; a folga cobre a
+# consulta da tela a cada 3 s), no máximo uma vez a cada 30 s, e espera até 8 s o cliente novo dizer o QR (o socket aberto)
+# ou conectar: a resposta já leva o QR novo, e o pareamento por número só pede o código depois disso (o app desiste do
+# pedido em 15 s). Depois de o celular ler o QR, nada é recriado por 90 s (até conectar ou dar erro no pareamento).
+QR_FIRST_MAX_AGE_S = 65
+QR_NEXT_MAX_AGE_S = 25
+RESTART_MIN_GAP_S = 30
+RESTART_WAIT_S = 8
+SCAN_HOLD_S = 90
 # Contrato 37: a mídia baixada no clique, até 64 MB, guardada por 7 dias em `media/`.
 MEDIA_MAX = 64 * 1024 * 1024
 MEDIA_TTL_S = 7 * 24 * 3600
@@ -129,6 +139,15 @@ class Bridge:
         self.media_save_lock = threading.Lock()
         self.media_generation = 0
         self.clock = time.time
+        # Contrato 179: quando o QR saiu e quando o cliente foi recriado, no relógio monotônico (os testes trocam).
+        self.monotonic = time.monotonic
+        self.qr_at = None
+        self.qr_count = 0
+        # Os códigos do cliente atual (o primeiro vale mais tempo) e quando o celular leu o QR.
+        self.client_qrs = 0
+        self.scanned_at = None
+        self.last_restart_at = None
+        self.qr_ready = threading.Condition(self.lock)
 
     # Chamados pelo cliente do WhatsApp (neonize ou o falso).
     def on_state(self, state, me=None):
@@ -140,13 +159,60 @@ class Bridge:
                 self.me = me
             if state != 'pairing':
                 self.qr = None
+            if state == 'connected':
+                self.scanned_at = None
+            # Contrato 179: quem espera o cliente recriado no `/pair` acorda também quando ele conecta direto.
+            self.qr_ready.notify_all()
         self.publish('state', self.health())
 
     def on_qr(self, code):
         with self.lock:
             self.qr = code
+            self.qr_at = self.monotonic()
+            self.qr_count += 1
+            self.client_qrs += 1
             self.state = 'pairing'
+            self.qr_ready.notify_all()
         self.publish('state', self.health())
+
+    def on_pair_status(self, ok):
+        """Contrato 179: o celular leu o QR (`ok`) ou o pareamento deu erro. Lido, o cliente não é recriado por 90 s."""
+        with self.lock:
+            self.scanned_at = self.monotonic() if ok else None
+
+    def renew_qr(self):
+        """Contrato 179: recria o cliente do WhatsApp quando a conta não está conectada, ninguém está no meio da leitura do
+        QR e o QR sumiu ou venceu, no máximo uma vez a cada 30 s. Só o cliente de rede: a sessão e as mensagens ficam. Espera
+        até 8 s o QR novo (ou a conexão), para a resposta do `/pair` já trazer o código. Diz se recriou."""
+        with self.lock:
+            now = self.monotonic()
+            if self.state == 'connected':
+                return False
+            if self.scanned_at is not None and now - self.scanned_at < SCAN_HOLD_S:
+                return False
+            max_age = QR_FIRST_MAX_AGE_S if self.client_qrs <= 1 else QR_NEXT_MAX_AGE_S
+            if self.qr is not None and self.qr_at is not None and now - self.qr_at <= max_age:
+                return False
+            if self.last_restart_at is not None and now - self.last_restart_at < RESTART_MIN_GAP_S:
+                return False
+            self.last_restart_at = now
+            before = self.qr_count
+            # O QR que ficou é de um cliente que desistiu: não vale mais. O cliente novo começa pelo primeiro código.
+            self.qr = None
+            self.client_qrs = 0
+            self.scanned_at = None
+        restart = getattr(self.backend, 'restart', None)
+        if restart is None:
+            return False
+        log('recriando o cliente do WhatsApp para um QR novo')
+        try:
+            restart()
+        except Exception as error:  # noqa: BLE001 - a falha fica no log; a tela segue consultando
+            log(f'recriar o cliente falhou: {type(error).__name__}')
+            return True
+        with self.lock:
+            self.qr_ready.wait_for(lambda: self.state == 'connected' or self.qr_count != before, timeout=RESTART_WAIT_S)
+        return True
 
     def on_message(self, message, count_unread=True):
         if self.store.add_message(message, count_unread):
@@ -390,11 +456,14 @@ def make_handler(bridge, token, instance_id=''):
                 if phone:
                     if not PHONE.match(phone):
                         return self.send_json(400, {'error': 'phone'})
+                    # Contrato 179: com o socket fechado (o QR sumiu ou venceu), o cliente é recriado antes de pedir o código.
+                    bridge.renew_qr()
                     try:
                         return self.send_json(200, {'state': bridge.health()['state'], 'qr': None, 'code': bridge.backend.pair_phone(phone)})
                     except Exception as error:  # noqa: BLE001 - erro do cliente vira resposta
                         log(f'pareamento por número falhou: {type(error).__name__}')
                         return self.send_json(502, {'error': 'pair'})
+                bridge.renew_qr()
                 health = bridge.health()
                 return self.send_json(200, {'state': health['state'], 'qr': bridge.qr, 'code': None})
             if path == '/chats':

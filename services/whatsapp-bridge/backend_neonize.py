@@ -33,6 +33,7 @@
 import base64
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -53,10 +54,21 @@ PHOTO_TTL_S = 7 * 24 * 3600
 NO_PHOTO_TTL_S = 24 * 3600
 PHOTO_TIMEOUT_S = 10
 PHOTO_DIR = 'photos'
+# Contrato 179: quanto o `stop` espera a linha do `connect` terminar (o app manda SIGKILL 3 s depois do SIGTERM, e o banco
+# ainda precisa fechar).
+STOP_JOIN_S = 1.5
+# Contrato 179: o neonize liga o log em INFO no stderr, e o whatsmeow imprime os números (JIDs) nesse nível.
+LOG_LOGGERS = ('', 'neonize', 'neonize.utils.log', 'whatsmeow', 'Whatsmeow')
 # Contrato 39: o ffmpeg e o ffprobe do PATH ou do Homebrew (o app aberto pelo Finder tem um PATH curto).
 FFMPEG_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
 FFMPEG_TIMEOUT_S = 60
 VIDEO_THUMB_MAX = 64 * 1024
+
+
+def quiet_logs():
+    """Só avisos e erros do neonize e do whatsmeow (o nível de `neonize.utils.log` também vai para o lado do Go)."""
+    for name in LOG_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def find_tool(name):
@@ -310,6 +322,7 @@ class NeonizeBackend:
         )
 
         self.bridge = bridge
+        quiet_logs()
         client = NewClient(os.path.join(self.data_dir, 'session.sqlite3'))
         self.client = client
 
@@ -327,7 +340,11 @@ class NeonizeBackend:
 
         @client.event(PairStatusEv)
         def on_pair(_client, event):
-            if getattr(event, 'Error', ''):
+            # Contrato 179: o QR lido (sem erro) segura a recriação do cliente enquanto o pareamento termina.
+            failed = bool(getattr(event, 'Error', ''))
+            if hasattr(bridge, 'on_pair_status'):
+                bridge.on_pair_status(not failed)
+            if failed:
                 bridge.on_state('pairing')
 
         @client.event(LoggedOutEv)
@@ -399,11 +416,30 @@ class NeonizeBackend:
     def stop(self):
         for timer in self.timers:
             timer.cancel()
-        if self.client is not None:
+        client = self.client
+        if client is not None:
             try:
-                self.client.disconnect()
+                client.disconnect()
             except Exception:  # noqa: BLE001
                 pass
+            # Contrato 179: o `disconnect` só fecha o socket; o `connect` do neonize volta quando o `stop` cancela o contexto
+            # do Go (conferido no 0.10.0). Sem isso, o cliente recriado conviveria com o antigo na mesma sessão.
+            try:
+                client.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            # O antigo, recolhido depois, mandaria outro `Stop` com o mesmo id da sessão e derrubaria o novo.
+            finalizer = getattr(client, '_stop_finalizer', None)
+            if finalizer is not None:
+                finalizer.detach()
+        if self.thread is not None:
+            self.thread.join(STOP_JOIN_S)
+
+    def restart(self):
+        """Contrato 179: recria o cliente de rede (um QR novo quando a conta não está pareada), sem tocar na pasta de dados."""
+        bridge = self.bridge
+        self.stop()
+        self.start(bridge)
 
     def me(self):
         try:

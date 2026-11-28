@@ -22,6 +22,9 @@
 # aceita `replyToId` (a mensagem nova responde outra), `reaction: {messageId, emoji}` (alguém reage, ou tira com emoji
 # vazio; nenhuma mensagem nova) e `presence: 'composing' | 'paused'` (alguém digitando; nenhuma mensagem nova).
 # Contrato 144: `fromMe: true` entrega uma mensagem minha que não saiu do app (respondida no celular).
+# Contrato 179: `restart()` faz o papel do cliente recriado: sem pareamento, um QR novo, do mesmo tamanho do primeiro (o smoke
+# confere os módulos do desenho) e com o número do reinício no lugar de "falso"; `restarts` conta as vezes. `POST
+# /_fake/scanned` faz o papel do celular que leu o QR e ainda não conectou; `POST /_fake/pair-error`, do erro no pareamento.
 import base64
 import math
 import os
@@ -222,6 +225,10 @@ class FakeBackend:
         self.presences = []
         self.lock = threading.Lock()
         self.counter = 0
+        self.restarts = 0
+
+    def _qr(self):
+        return FAKE_QR if self.restarts == 0 else FAKE_QR.replace('smoke-qr-falso', f'smoke-qr-n{self.restarts:04d}', 1)
 
     def _paired(self):
         return os.path.exists(os.path.join(self.data_dir, PAIRED_MARK))
@@ -229,7 +236,8 @@ class FakeBackend:
     def start(self, bridge):
         self.bridge = bridge
         # Como o neonize: uma sessão em SQLite com WAL na pasta de dados (o teste confere as permissões).
-        session = sqlite3.connect(os.path.join(self.data_dir, 'session.sqlite3'))
+        # Contrato 179: o `restart` fecha e reabre a sessão na linha do pedido HTTP, não na que subiu.
+        session = sqlite3.connect(os.path.join(self.data_dir, 'session.sqlite3'), check_same_thread=False)
         session.execute('PRAGMA journal_mode=WAL')
         session.execute('CREATE TABLE IF NOT EXISTS sessao (id INTEGER PRIMARY KEY)')
         session.commit()
@@ -237,12 +245,18 @@ class FakeBackend:
         if self._paired():
             bridge.on_state('connected', dict(FAKE_ME))
         else:
-            bridge.on_qr(FAKE_QR)
+            bridge.on_qr(self._qr())
 
     def stop(self):
         session = getattr(self, 'session', None)
         if session is not None:
             session.close()
+
+    def restart(self):
+        bridge = self.bridge
+        self.stop()
+        self.restarts += 1
+        self.start(bridge)
 
     def pair_phone(self, phone):
         return FAKE_PAIR_CODE
@@ -354,6 +368,9 @@ class FakeBackend:
         if action == 'presences':
             with self.lock:
                 return {'presences': list(self.presences)}
+        if action in ('scanned', 'pair-error'):
+            self.bridge.on_pair_status(action == 'scanned')
+            return {'ok': True}
         if action == 'ban':
             self.bridge.on_state('banned')
             return {'ok': True}

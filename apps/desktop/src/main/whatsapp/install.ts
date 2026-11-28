@@ -26,6 +26,8 @@ export const WHATSAPP_PATHS = {
   transcripts: 'transcripts.json',
   /** Contrato 159: as etiquetas da triagem: saem junto com as mensagens. */
   triagem: 'triagem.json',
+  /** Contrato 179: o fim do stderr do serviço a cada saída, para o próximo diagnóstico. */
+  log: 'bridge.log',
 } as const
 
 /** Arquivos do serviço copiados para `userData/whatsapp/bridge` a cada "Ligar". */

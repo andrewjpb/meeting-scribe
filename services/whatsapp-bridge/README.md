@@ -16,6 +16,13 @@ WhatsApp e as mensagens ficam em `~/Library/Application Support/Meeting Scribe/w
 - **Ligar**: o app sobe `server.py` como processo filho (morre junto com o app), em `127.0.0.1` e numa porta
   livre. Toda rota exige `Authorization: Bearer <token>`; o token fica num arquivo 0600 que o app cria.
 - **Parear**: o app mostra o aviso de risco de novo e só depois desenha o QR code que vem de `GET /pair`.
+  Contrato 179: o WhatsApp desiste do QR depois de uns minutos; quando o QR sumiu ou venceu (o primeiro código com mais de
+  65 s, os seguintes com mais de 25 s) e a conta não está conectada, `GET /pair` recria o cliente do WhatsApp dentro do
+  processo (porta, token e `/events` continuam; a sessão e as mensagens ficam) e um QR novo sai em poucos segundos. No
+  máximo uma vez a cada 30 s, e nunca nos 90 s depois de o celular ler o QR.
+- **Log**: o app grava o fim do stderr do serviço (até 4000 caracteres), com a data e o código de saída, em
+  `userData/whatsapp/bridge.log` a cada vez que o processo sai; o arquivo fica em até 200 KB, e toda sequência de 8 ou mais
+  dígitos sai mascarada (`…`). O log do neonize e do whatsmeow fica em WARNING (em INFO ele imprime os números).
 - **Sair da conta** (`POST /logout`) apaga a sessão e as mensagens guardadas. **Remover** apaga também o ambiente.
 
 ## Rotas
@@ -23,7 +30,7 @@ WhatsApp e as mensagens ficam em `~/Library/Application Support/Meeting Scribe/w
 | Rota | O que faz |
 |---|---|
 | `GET /health` | versão e estado: `pairing`, `connected`, `disconnected` ou `banned` |
-| `GET /pair` | QR code em texto; com `?phone=5511…`, o código de pareamento por número |
+| `GET /pair` | QR code em texto (renova o QR vencido, contrato 179); com `?phone=5511…`, o código de pareamento por número |
 | `POST /logout` | sai da conta e apaga a sessão |
 | `GET /chats` | conversas: id, nome, pessoa ou grupo, última mensagem, não lidas |
 | `GET /chats/:id/messages?before&limit` | mensagens (texto, autor, hora, tipo; mídia como metadado, com `downloadable` e, no áudio, `seconds`; contrato 34: `replyToId` e `replyPreview` na resposta, `reactions: [{emoji, count, mine}]` na reagida) |

@@ -880,3 +880,165 @@ def test_presence_goes_to_events_and_the_route_only_sends_composing_or_paused(ru
     assert call(port, 'POST', '/_fake/presences', {})[1] == {'presences': [{'chatId': ANA, 'state': 'composing'}, {'chatId': ANA, 'state': 'paused'}]}
     # A presença não é mensagem: nada entra em `sent`.
     assert all(item.get('type') != 'presence' for item in bridge.backend.sent)
+
+
+# Contrato 179: o "Conectar" recria o cliente quando o QR sumiu ou venceu, no máximo uma vez a cada 30 s.
+@pytest.fixture()
+def clocked(tmp_path):
+    data = tmp_path / 'session'
+    data.mkdir(mode=0o700)
+    bridge = server.Bridge(str(data), FakeBackend(str(data)))
+    now = [1000.0]
+    bridge.monotonic = lambda: now[0]
+    httpd = server.ThreadingHTTPServer((server.HOST, 0), server.make_handler(bridge, TOKEN, 'id-da-instalacao'))
+    httpd.daemon_threads = True
+    bridge.backend.start(bridge)
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+    thread.start()
+    yield bridge, httpd.server_address[1], now
+    httpd.shutdown()
+    bridge.store.close()
+
+
+def renewed_qr(count):
+    return FAKE_QR.replace('smoke-qr-falso', f'smoke-qr-n{count:04d}')
+
+
+def test_pair_renews_the_first_qr_after_65_seconds(clocked):
+    bridge, port, now = clocked
+    now[0] += 55
+    assert call(port, 'GET', '/pair')[1]['qr'] == FAKE_QR
+    assert bridge.backend.restarts == 0
+    now[0] += 15
+    status, body = call(port, 'GET', '/pair')
+    assert status == 200 and body['state'] != 'connected'
+    assert bridge.backend.restarts == 1
+    # A resposta já traz o QR do cliente recriado.
+    assert body['qr'] == renewed_qr(1)
+    assert bridge.qr == renewed_qr(1) and bridge.qr != FAKE_QR and len(bridge.qr) == len(FAKE_QR)
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': renewed_qr(1), 'code': None}
+    assert bridge.backend.restarts == 1
+
+
+def test_pair_keeps_a_fresh_qr(clocked):
+    bridge, port, now = clocked
+    now[0] += 10
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': FAKE_QR, 'code': None}
+    assert bridge.backend.restarts == 0
+
+
+def test_pair_renews_a_later_qr_after_25_seconds(clocked):
+    bridge, port, now = clocked
+    # O whatsmeow troca o código: o segundo vale 20 s.
+    now[0] += 60
+    bridge.on_qr('2@segundo-codigo')
+    now[0] += 15
+    assert call(port, 'GET', '/pair')[1]['qr'] == '2@segundo-codigo'
+    assert bridge.backend.restarts == 0
+    now[0] += 15
+    assert call(port, 'GET', '/pair')[1]['qr'] == renewed_qr(1)
+    assert bridge.backend.restarts == 1
+    # O cliente recriado começa de novo pelo primeiro código (60 s).
+    now[0] += 55
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 1
+
+
+def test_pair_does_not_renew_while_the_qr_is_being_read(clocked):
+    bridge, port, now = clocked
+    now[0] += 60
+    call(port, 'POST', '/_fake/scanned', {})
+    now[0] += 10
+    # O QR venceu (70 s), mas o celular leu há 10 s: o pareamento termina sem o cliente cair.
+    assert call(port, 'GET', '/pair')[1]['state'] == 'pairing'
+    assert bridge.backend.restarts == 0
+    now[0] += 40
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 0
+    # Erro no pareamento: volta a recriar.
+    call(port, 'POST', '/_fake/pair-error', {})
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 1
+    # Lido de novo e sem notícia por 90 s: recria.
+    call(port, 'POST', '/_fake/scanned', {})
+    bridge.on_state('disconnected')
+    now[0] += 89
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 1
+    now[0] += 1
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 2
+
+
+def test_pair_wakes_up_when_the_new_client_connects_directly(clocked, monkeypatch):
+    bridge, port, _ = clocked
+    bridge.on_state('disconnected')
+    # O cliente recriado conecta sem QR (a sessão tinha conta) um pouco depois do `restart`.
+    monkeypatch.setattr(bridge.backend, 'restart', lambda: threading.Timer(0.2, bridge.on_state, args=('connected',)).start())
+    started = time.monotonic()
+    assert call(port, 'GET', '/pair')[1] == {'state': 'connected', 'qr': None, 'code': None}
+    assert time.monotonic() - started < 2
+
+
+def test_pair_renews_when_the_qr_is_gone_and_disconnected(clocked):
+    bridge, port, _ = clocked
+    bridge.on_state('disconnected')
+    assert bridge.qr is None
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 1
+    assert bridge.qr == renewed_qr(1) and bridge.health()['state'] == 'pairing'
+
+
+def test_pair_renews_at_most_once_every_30_seconds(clocked):
+    bridge, port, now = clocked
+    bridge.on_state('disconnected')
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 1
+    # O cliente recriado também desiste e o QR some de novo: dentro dos 30 s, nada.
+    bridge.on_state('disconnected')
+    for step in (3, 3, 3, 20):
+        now[0] += step
+        call(port, 'GET', '/pair')
+        assert bridge.backend.restarts == 1
+    now[0] += 1
+    call(port, 'GET', '/pair')
+    assert bridge.backend.restarts == 2 and bridge.qr == renewed_qr(2)
+
+
+def test_pair_never_renews_when_connected(clocked):
+    bridge, port, now = clocked
+    call(port, 'POST', '/_fake/scan', {})
+    for _ in range(3):
+        now[0] += 120
+        assert call(port, 'GET', '/pair')[1] == {'state': 'connected', 'qr': None, 'code': None}
+        assert call(port, 'GET', '/pair?phone=5511999999999')[1]['code'] == 'SMKE-1234'
+    assert bridge.backend.restarts == 0
+
+
+def test_pair_by_phone_renews_before_asking_the_code(clocked, monkeypatch):
+    bridge, port, now = clocked
+    order = []
+    restart = bridge.backend.restart
+    monkeypatch.setattr(bridge.backend, 'restart', lambda: (order.append('restart'), restart()))
+    monkeypatch.setattr(bridge.backend, 'pair_phone', lambda phone: order.append('pair_phone') or 'SMKE-1234')
+    bridge.on_state('disconnected')
+    now[0] += 51
+    assert call(port, 'GET', '/pair?phone=5511999999999')[1] == {'state': 'pairing', 'qr': None, 'code': 'SMKE-1234'}
+    assert order == ['restart', 'pair_phone']
+    # Com o QR novo (fresco), o pedido seguinte vai direto ao código.
+    call(port, 'GET', '/pair?phone=5511999999999')
+    assert order == ['restart', 'pair_phone', 'pair_phone']
+
+
+def test_renewal_failure_is_logged_without_secrets(clocked, monkeypatch, capsys):
+    bridge, port, now = clocked
+
+    def broken():
+        raise RuntimeError('2@segredo 5511999999999')
+
+    monkeypatch.setattr(bridge.backend, 'restart', broken)
+    now[0] += 70
+    assert call(port, 'GET', '/pair?phone=5511999999999')[1]['code'] == 'SMKE-1234'
+    err = capsys.readouterr().err
+    assert 'recriar o cliente falhou: RuntimeError' in err
+    assert 'segredo' not in err and '5511999999999' not in err and 'smoke-qr' not in err

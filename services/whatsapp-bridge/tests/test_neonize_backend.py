@@ -758,3 +758,43 @@ def test_send_reaction_and_presence(fake_proto, tmp_path):
     backend.send_presence('5511911110000@s.whatsapp.net', 'composing')
     backend.send_presence('5511911110000@s.whatsapp.net', 'paused')
     assert presences == [('5511911110000', 'composing', 'text'), ('5511911110000', 'paused', 'text')]
+
+
+def test_restart_stops_and_starts_the_same_backend_keeping_the_data(fake_neonize, tmp_path):
+    # Contrato 179: o `stop` cancela o `connect` do neonize (`client.stop`) e o `restart` cria outro cliente na mesma sessão.
+    (tmp_path / 'session.sqlite3').write_text('sessao')
+    (tmp_path / 'messages.db').write_text('mensagens')
+    backend, bridge, first = started(tmp_path)
+    stopped = []
+    first.stop = lambda: stopped.append(True)
+    first.qr_handler(first, b'2@qr-velho')
+    backend.restart()
+    backend.thread.join(1)
+    second = FakeClient.instances[-1]
+    assert stopped == [True] and not first.connected
+    assert second is not first and second.connected and backend.client is second and backend.bridge is bridge
+    assert second.name == str(tmp_path / 'session.sqlite3')
+    assert bridge.states[-1] == ('pairing', None)
+    second.qr_handler(second, b'2@qr-novo')
+    assert bridge.qrs == ['2@qr-velho', '2@qr-novo']
+    assert (tmp_path / 'session.sqlite3').read_text() == 'sessao' and (tmp_path / 'messages.db').read_text() == 'mensagens'
+
+
+def test_start_puts_the_neonize_logs_in_warning_and_pair_status_holds_the_restart(fake_neonize, tmp_path):
+    # Contrato 179: em INFO o whatsmeow imprime os números (JIDs) no stderr, que vai para o `bridge.log`.
+    import logging
+
+    for name in backend_neonize.LOG_LOGGERS:
+        logging.getLogger(name).setLevel(logging.INFO)
+    try:
+        backend, bridge, client = started(tmp_path)
+        assert all(logging.getLogger(name).level == logging.WARNING for name in backend_neonize.LOG_LOGGERS)
+        assert not logging.getLogger('whatsmeow.Client').isEnabledFor(logging.INFO)
+    finally:
+        logging.getLogger('').setLevel(logging.WARNING)
+    statuses = []
+    bridge.on_pair_status = statuses.append
+    client.handlers['PairStatusEv'](client, Obj(Error=''))
+    client.handlers['PairStatusEv'](client, Obj(Error='falhou'))
+    assert statuses == [True, False] and bridge.states[-1] == ('pairing', None)
+    assert backend_neonize.STOP_JOIN_S <= 1.5
