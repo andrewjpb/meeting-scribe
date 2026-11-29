@@ -5,13 +5,19 @@ import { describe, expect, it } from 'vitest'
 import {
   canDownload,
   createBlobStore,
+  createRequestGate,
+  createSavedFiles,
   createUrlRegistry,
+  FILE_MISSING_TEXT,
+  fileErrorText,
+  isOpenable,
   knownDuration,
   mediaErrorFinal,
   mediaErrorText,
   nextRate,
   OLD_MEDIA_TITLE,
   rateLabel,
+  savedLabel,
   seekRatio,
   supportsDownload,
   timeLabel,
@@ -100,5 +106,76 @@ describe('renderer: player e blobs (contrato 37)', () => {
     expect(store.get('d')?.size).toBe(20)
     store.clear()
     expect(store.size()).toBe(0)
+  })
+
+  it('contrato 175: o "Abrir" só para a lista, os rótulos e os erros de arquivo', () => {
+    const doc = { kind: 'document' as const, mime: 'application/pdf', size: 319 * 1024, name: 'Proposta_Migracao_Tribecca_LAP.pdf', downloadable: true }
+    expect(isOpenable(doc)).toBe(true)
+    expect(isOpenable({ ...doc, name: 'PLANILHA.XLSX' })).toBe(true)
+    expect(isOpenable({ ...doc, name: 'instalador.command', mime: null })).toBe(false)
+    expect(isOpenable({ ...doc, name: 'pagina.html', mime: 'text/html' })).toBe(false)
+    expect(isOpenable({ ...doc, name: 'desenho.svg', mime: 'image/svg+xml' })).toBe(false)
+    // Sem extensão no nome: a do mime, como o main grava (pdf), e sem nada, só "Salvar…".
+    expect(isOpenable({ ...doc, name: 'contrato' })).toBe(true)
+    expect(isOpenable({ ...doc, name: 'LEIAME', mime: 'application/octet-stream' })).toBe(false)
+    // Imagem, áudio e figurinha sem nome: a extensão vem do mime.
+    expect(isOpenable({ kind: 'image', mime: 'image/jpeg', size: 10, name: null })).toBe(true)
+    expect(isOpenable({ kind: 'audio', mime: 'audio/ogg; codecs=opus', size: 10, name: null })).toBe(true)
+    expect(isOpenable({ kind: 'sticker', mime: null, size: 10, name: null })).toBe(true)
+    // Nome com caminho: vale só o último segmento.
+    expect(isOpenable({ ...doc, name: '../../bin/rodar.sh' })).toBe(false)
+
+    expect(savedLabel({ folderLabel: '~/Downloads' })).toBe('Salvo em ~/Downloads')
+    expect(savedLabel({ folderLabel: '~/Documents/Clientes' })).toBe('Salvo em ~/Documents/Clientes')
+
+    expect(fileErrorText('not-openable')).toBe('Esse tipo de arquivo não abre pelo app; salve e abra você mesmo.')
+    expect(fileErrorText('open-failed')).toBe('O Mac não conseguiu abrir o arquivo.')
+    expect(fileErrorText('write-failed')).toBe('Não foi possível gravar o arquivo.')
+    expect(fileErrorText('missing')).toBe(FILE_MISSING_TEXT)
+    expect(FILE_MISSING_TEXT).toBe('Arquivo não encontrado')
+    expect(fileErrorText('cancelled')).toBeNull()
+    for (const error of ['too-big', 'gone', 'unavailable'] as const) expect(fileErrorText(error)).toBe(mediaErrorText(error))
+  })
+
+  it('contrato 175: o que já foi salvo (hidrata da lista do main, atualiza no Salvar…, sai no missing) e um pedido por vez', () => {
+    const files = createSavedFiles()
+    let calls = 0
+    const stop = files.subscribe(() => calls++)
+    const saved = (name: string) => ({ name, folderLabel: '~/Downloads', at: 1 })
+    files.put('c1', 'velho', saved('velho.pdf'))
+    files.put('c2', 'm1', saved('outro.pdf'))
+    // A lista do main substitui o que havia da conversa (o "velho" sumiu do disco); a outra conversa não muda.
+    files.hydrate('c1', [
+      { messageId: 'm9', saved: saved('contrato-revisado.pdf') },
+      { messageId: 'm8', saved: { name: 'foto.jpg', folderLabel: '~/Desktop', at: 2 } },
+    ])
+    expect(files.get('c1\nvelho')).toBeUndefined()
+    expect(files.get('c1\nm9')?.name).toBe('contrato-revisado.pdf')
+    expect(files.get('c1\nm8')?.folderLabel).toBe('~/Desktop')
+    expect(files.get('c2\nm1')?.name).toBe('outro.pdf')
+    // Prefixo de outra conversa não conta (c1 não apaga c10).
+    files.put('c10', 'm1', saved('x.pdf'))
+    files.hydrate('c1', [])
+    expect(files.get('c10\nm1')).toBeDefined()
+    expect(files.get('c1\nm9')).toBeUndefined()
+    // Salvou agora; depois o Finder respondeu missing.
+    files.put('c1', 'm9', saved('contrato-revisado.pdf'))
+    expect(files.get('c1\nm9')).toBeDefined()
+    files.remove('c1', 'm9')
+    expect(files.get('c1\nm9')).toBeUndefined()
+    const before = calls
+    files.remove('c1', 'm9')
+    expect(calls).toBe(before)
+    stop()
+    files.put('c1', 'm1', saved('a.pdf'))
+    expect(calls).toBe(before)
+
+    // Dois cliques seguidos: só o primeiro pedido sai, até a resposta.
+    const gate = createRequestGate()
+    expect(gate.start()).toBe(true)
+    expect(gate.start()).toBe(false)
+    expect(gate.busy()).toBe(true)
+    gate.done()
+    expect(gate.start()).toBe(true)
   })
 })

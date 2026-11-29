@@ -2,7 +2,16 @@
 // "Baixar" e viram `Blob`, guardados na sessão por mensagem (até 256 MB, as mais antigas saem); o object URL existe só
 // enquanto um elemento na tela o usa e é revogado quando o último sai (trocar de conversa desmonta tudo). O player do áudio:
 // tempo, velocidade e a posição clicada na barra. Os textos de erro e o aviso das mensagens de antes desta versão.
-import { WHATSAPP_DOWNLOADABLE_KINDS, type WhatsAppMedia, type WhatsAppMediaError, type WhatsAppTranscribeError } from '@shared/whatsapp'
+// Contrato 175: o "Abrir" só para as extensões da lista, e o que já foi salvo (por mensagem, só o nome e a pasta com `~`).
+import {
+  WHATSAPP_DOWNLOADABLE_KINDS,
+  type WhatsAppFileError,
+  type WhatsAppFileState,
+  type WhatsAppMedia,
+  type WhatsAppMediaError,
+  type WhatsAppTranscribeError,
+} from '@shared/whatsapp'
+import { isOpenableFileName, safeFileName } from '@shared/whatsapp-files'
 
 /** Velocidades do áudio, na ordem do botão. */
 export const PLAYBACK_RATES = [1, 1.5, 2] as const
@@ -55,6 +64,36 @@ export function mediaErrorText(error: WhatsAppMediaError): string {
   }
 }
 
+/** Contrato 175: o "Mostrar no Finder" não achou o arquivo salvo (some em 3 s). */
+export const FILE_MISSING_TEXT = 'Arquivo não encontrado'
+export const FILE_MISSING_MS = 3000
+
+/** Contrato 175: o erro de Abrir ou Salvar…; `null` quando não há o que avisar (o diálogo fechado). */
+export function fileErrorText(error: WhatsAppFileError): string | null {
+  switch (error) {
+    case 'gone':
+    case 'too-big':
+    case 'unavailable':
+      return mediaErrorText(error)
+    case 'not-openable':
+      return 'Esse tipo de arquivo não abre pelo app; salve e abra você mesmo.'
+    case 'open-failed':
+      return 'O Mac não conseguiu abrir o arquivo.'
+    case 'write-failed':
+      return 'Não foi possível gravar o arquivo.'
+    case 'missing':
+      return FILE_MISSING_TEXT
+    case 'cancelled':
+      return null
+  }
+}
+
+/** Contrato 175: o "Abrir" aparece? O nome é o mesmo que o main grava (nome seguro, extensão do mime se faltar). */
+export const isOpenable = (media: WhatsAppMedia): boolean => isOpenableFileName(safeFileName(media.name, media.mime, media.kind))
+
+/** "Salvo em ~/Downloads". */
+export const savedLabel = (state: Pick<WhatsAppFileState['saved'], 'folderLabel'>): string => `Salvo em ${state.folderLabel}`
+
 /**
  * O erro desabilita o "Baixar"? Só "grande demais": o `gone` também cobre falha passageira do WhatsApp (o whatsmeow não
  * distingue), e o clique tenta de novo (nunca sozinho).
@@ -76,6 +115,69 @@ export function transcribeErrorText(error: WhatsAppTranscribeError): string {
     case 'not-cached':
     case 'failed':
       return 'Não foi possível transcrever o áudio. Tente de novo.'
+  }
+}
+
+/**
+ * Contrato 175: um pedido de arquivo por vez na mensagem: o segundo clique antes da resposta não chega ao main (o
+ * estado do React só desabilita o botão na próxima pintura).
+ */
+export function createRequestGate(): { start(): boolean; done(): void; busy(): boolean } {
+  let running = false
+  return {
+    start() {
+      if (running) return false
+      running = true
+      return true
+    },
+    done() {
+      running = false
+    },
+    busy: () => running,
+  }
+}
+
+export type SavedFile = WhatsAppFileState['saved']
+
+export interface SavedFiles {
+  get(key: string): SavedFile | undefined
+  /** O que o main listou ao abrir a conversa: substitui o que havia dela (o que não veio sumiu do disco). */
+  hydrate(chatId: string, states: readonly WhatsAppFileState[]): void
+  /** Salvou agora. */
+  put(chatId: string, messageId: string, saved: SavedFile): void
+  /** O "Mostrar no Finder" respondeu `missing`. */
+  remove(chatId: string, messageId: string): void
+  subscribe(listener: () => void): () => void
+  clear(): void
+}
+
+/** Contrato 175: os arquivos já salvos, por mensagem (sem caminho: o caminho fica só no registro do main). */
+export function createSavedFiles(): SavedFiles {
+  const saved = new Map<string, SavedFile>()
+  const listeners = new Set<() => void>()
+  const changed = (): void => listeners.forEach((listener) => listener())
+  return {
+    get: (key) => saved.get(key),
+    hydrate(chatId, states) {
+      for (const key of [...saved.keys()]) if (key.startsWith(`${chatId}\n`)) saved.delete(key)
+      for (const state of states) saved.set(mediaKey(chatId, state.messageId), state.saved)
+      changed()
+    },
+    put(chatId, messageId, file) {
+      saved.set(mediaKey(chatId, messageId), file)
+      changed()
+    },
+    remove(chatId, messageId) {
+      if (saved.delete(mediaKey(chatId, messageId))) changed()
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    clear() {
+      saved.clear()
+      changed()
+    },
   }
 }
 
@@ -181,5 +283,7 @@ export const objectUrls = createUrlRegistry()
 
 /** Os blobs desta sessão do app (o main não guarda bytes). */
 export const sessionBlobs = createBlobStore()
+/** Contrato 175: os arquivos salvos das conversas abertas nesta sessão. */
+export const savedFiles = createSavedFiles()
 /** As transcrições já lidas nesta sessão (texto, ou `null` quando ainda não há): não pergunta de novo ao main. */
 export const sessionTranscripts = new Map<string, string | null>()

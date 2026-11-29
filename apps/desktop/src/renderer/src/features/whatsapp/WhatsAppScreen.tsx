@@ -32,7 +32,7 @@ import { Avatar } from './Avatar'
 import { DetailsPanel } from './DetailsPanel'
 import { EtiquetaBar } from './EtiquetaBar'
 import { EtiquetaChips } from './EtiquetaChips'
-import { toBlob } from './media'
+import { savedFiles, toBlob } from './media'
 import { MessageMedia } from './MessageMedia'
 import { chatPhone, clockLabel, detailsStartOpen, messageTimeLabel, previewText, startsRun } from './format'
 import { createTypingSignal, quotedBlock, quoteFor, reactionToSend, typingLabel, type ReplyQuote, type TypingSignal } from './interactions'
@@ -399,6 +399,15 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
   // Cada conversa monta o seu próprio campo (`key`): trocar de conversa começa tudo do zero.
   useEffect(() => {
     void useWhatsApp.getState().open(chat.id)
+  }, [chat.id])
+
+  // Contrato 175: o que já foi salvo desta conversa (só nome e pasta com `~`), um pedido ao abrir; sem resposta, nada muda.
+  useEffect(() => {
+    const chatId = chat.id
+    void window.__scribeApi.invoke('scribe:whatsapp-files', { chatId }).then(
+      (states) => savedFiles.hydrate(chatId, states),
+      () => undefined,
+    )
   }, [chat.id])
 
   useEffect(() => {

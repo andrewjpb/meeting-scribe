@@ -1,14 +1,23 @@
 // Mídia no balão do WhatsApp (contrato 37): tudo só no clique. Imagem, vídeo e áudio com as chaves do download viram
 // o botão "Baixar"; os bytes vêm pelo IPC, viram blob (guardado na sessão) e um object URL que cada elemento revoga ao
 // sair da tela. O áudio ganha o player do app e "Transcrever" (o áudio vai só à AssemblyAI, pelo main); a imagem abre
-// em tamanho natural numa sobreposição (Esc fecha); o vídeo usa os controles nativos. Mensagem de antes desta versão,
-// documento e figurinha continuam como chip. Os bytes são só dado: nunca HTML, nunca script.
-import { Download, FileText, Image as ImageIcon, LoaderCircle, Mic, Pause, Paperclip, Play, Sticker, Video, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { mediaLabel, type WhatsAppMedia, type WhatsAppMessage, type WhatsAppMessageType } from '@shared/whatsapp'
+// em tamanho natural numa sobreposição (Esc fecha); o vídeo usa os controles nativos. Mensagem de antes desta versão
+// continua como chip. Os bytes são só dado: nunca HTML, nunca script.
+// Contrato 175: o documento vira um bloco com "Abrir" e "Salvar…"; a figurinha baixa como a imagem; imagem, vídeo e
+// áudio, depois de mostrados, ganham a mesma linha. Os botões só mandam `chatId`/`messageId`: o main baixa, grava e abre;
+// daqui só se vê o nome e a pasta com `~` ("Salvo em ~/Downloads" e "Mostrar no Finder").
+import { Download, ExternalLink, FileText, Folder, Image as ImageIcon, LoaderCircle, Mic, Pause, Paperclip, Play, Sticker, Video, X, type LucideIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { mediaLabel, mediaSizeLabel, type WhatsAppFileError, type WhatsAppMedia, type WhatsAppMessage, type WhatsAppMessageType } from '@shared/whatsapp'
+import { ActionButton } from '../../design/ActionButton'
 import { Icon } from '../../design/Icon'
 import {
   canDownload,
+  createRequestGate,
+  FILE_MISSING_MS,
+  FILE_MISSING_TEXT,
+  fileErrorText,
+  isOpenable,
   knownDuration,
   mediaErrorFinal,
   mediaErrorText,
@@ -17,6 +26,8 @@ import {
   objectUrls,
   OLD_MEDIA_TITLE,
   rateLabel,
+  savedFiles,
+  savedLabel,
   seekRatio,
   sessionBlobs,
   sessionTranscripts,
@@ -173,8 +184,11 @@ function AudioPlayer({ url, seconds, mine }: { url: string; seconds: number | un
   )
 }
 
-/** "Transcrever" e o texto do áudio (o que já foi transcrito aparece sem clicar; o main lê do arquivo dele). */
-function Transcript({ chatId, messageId, downloaded, mine }: { chatId: string; messageId: string; downloaded: boolean; mine: boolean }) {
+/**
+ * "Transcrever" e o texto do áudio (o que já foi transcrito aparece sem clicar; o main lê do arquivo dele). Contrato 175:
+ * virou hook para o botão ficar na mesma linha do "Abrir" e do "Salvar…".
+ */
+function useTranscript(chatId: string, messageId: string, enabled: boolean) {
   const key = mediaKey(chatId, messageId)
   const [text, setText] = useState<string | null>(() => sessionTranscripts.get(key) ?? null)
   const [checked, setChecked] = useState(() => sessionTranscripts.has(key))
@@ -183,7 +197,7 @@ function Transcript({ chatId, messageId, downloaded, mine }: { chatId: string; m
 
   // Só lê o que já foi transcrito: nada é baixado nem enviado sem o clique.
   useEffect(() => {
-    if (sessionTranscripts.has(key)) return
+    if (!enabled || sessionTranscripts.has(key)) return
     let alive = true
     void window.__scribeApi.invoke('scribe:whatsapp-transcribe', { chatId, messageId, peek: true }).then(
       (result) => {
@@ -200,7 +214,7 @@ function Transcript({ chatId, messageId, downloaded, mine }: { chatId: string; m
     return () => {
       alive = false
     }
-  }, [chatId, messageId, key])
+  }, [enabled, chatId, messageId, key])
 
   const run = (): void => {
     if (running) return
@@ -220,38 +234,196 @@ function Transcript({ chatId, messageId, downloaded, mine }: { chatId: string; m
       },
     )
   }
+  return { text, checked, running, error, run }
+}
 
-  if (text !== null)
-    return (
-      <p data-wa-transcript className="border-t border-current/20 pt-1.5 text-13 whitespace-pre-wrap select-text">
-        {text || 'Sem fala reconhecida neste áudio.'}
-      </p>
-    )
-  if (!downloaded || !checked) return null
+function TranscribeButton({ running, onClick }: { running: boolean; onClick: () => void }) {
   return (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        data-wa-transcribe
-        title={TRANSCRIBE_TITLE}
-        onClick={run}
-        disabled={running}
-        aria-busy={running || undefined}
-        className="no-drag inline-flex h-7 items-center gap-1.5 self-start rounded-[var(--radius-control)] border border-current/30 px-2 text-12 font-medium hover:bg-current/10 disabled:opacity-60"
-      >
-        {running && <Icon icon={LoaderCircle} size={14} className="animate-spin" />}
-        {running ? 'Transcrevendo…' : 'Transcrever'}
-      </button>
-      {error && (
-        <span role="alert" data-wa-transcribe-error className={`text-12 ${mine ? '' : 'text-rec'}`}>
-          {error}
+    <button
+      type="button"
+      data-wa-transcribe
+      title={TRANSCRIBE_TITLE}
+      onClick={onClick}
+      disabled={running}
+      aria-busy={running || undefined}
+      className="no-drag inline-flex h-7 items-center gap-1.5 self-start rounded-[var(--radius-control)] border border-current/30 px-2 text-12 font-medium hover:bg-current/10 disabled:opacity-60"
+    >
+      {running && <Icon icon={LoaderCircle} size={14} className="animate-spin" />}
+      {running ? 'Transcrevendo…' : 'Transcrever'}
+    </button>
+  )
+}
+
+type FileAction = 'open' | 'save' | 'reveal'
+
+/**
+ * Contrato 175: um botão de arquivo. No balão recebido (e no bloco do documento) é o `ActionButton`; no enviado, por
+ * cima do `--accent`, a mesma medida na cor do texto do balão com a borda a 35%, como o "Transcrever".
+ */
+function FileButton({
+  icon,
+  label,
+  action,
+  hook,
+  onClick,
+  disabled,
+  busy,
+  onAccent,
+}: {
+  icon: LucideIcon
+  label: string
+  action: string
+  hook: `data-${string}`
+  onClick: () => void
+  disabled: boolean
+  busy: boolean
+  onAccent: boolean
+}) {
+  const shown = busy ? 'Baixando…' : label
+  if (!onAccent)
+    return <ActionButton icon={busy ? LoaderCircle : icon} label={shown} action={action} onClick={onClick} disabled={disabled} data={{ [hook]: '' }} />
+  return (
+    <button
+      type="button"
+      data-action={action}
+      {...{ [hook]: '' }}
+      onClick={onClick}
+      disabled={disabled}
+      aria-busy={busy || undefined}
+      className="no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-current/35 px-2 text-12 font-medium whitespace-nowrap transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-current/10 disabled:pointer-events-none disabled:opacity-50"
+    >
+      <Icon icon={busy ? LoaderCircle : icon} size={14} className={busy ? 'animate-spin' : undefined} />
+      {shown}
+    </button>
+  )
+}
+
+/** O que já foi salvo desta mensagem (a lista do main ao abrir a conversa, ou o "Salvar…" desta sessão). */
+function useSavedFile(key: string) {
+  const get = useCallback(() => savedFiles.get(key), [key])
+  return useSyncExternalStore(savedFiles.subscribe, get, get)
+}
+
+/**
+ * Contrato 175: "Abrir", "Salvar…" e, depois de salvo, "Salvo em ~/Downloads" e "Mostrar no Finder". Um pedido por
+ * vez: o botão clicado mostra "Baixando…" e os outros ficam desabilitados até a resposta.
+ */
+function useFileActions(chatId: string, messageId: string, onError: (text: string | null) => void) {
+  const key = mediaKey(chatId, messageId)
+  const saved = useSavedFile(key)
+  const [busy, setBusy] = useState<FileAction | null>(null)
+  const [missing, setMissing] = useState(false)
+  const [gate] = useState(createRequestGate)
+
+  useEffect(() => {
+    if (!missing) return
+    const timer = setTimeout(() => setMissing(false), FILE_MISSING_MS)
+    return () => clearTimeout(timer)
+  }, [missing])
+
+  const fail = (error: WhatsAppFileError): void => onError(fileErrorText(error))
+  const start = (action: FileAction): boolean => {
+    if (!gate.start()) return false
+    setBusy(action)
+    setMissing(false)
+    onError(null)
+    return true
+  }
+  const done = (): void => {
+    gate.done()
+    setBusy(null)
+  }
+  const request = { chatId, messageId }
+
+  const open = (): void => {
+    if (!start('open')) return
+    void window.__scribeApi.invoke('scribe:whatsapp-file-open', request).then(
+      (result) => {
+        done()
+        if (!result.ok) fail(result.error)
+      },
+      () => {
+        done()
+        fail('unavailable')
+      },
+    )
+  }
+  const save = (): void => {
+    if (!start('save')) return
+    void window.__scribeApi.invoke('scribe:whatsapp-file-save', request).then(
+      (result) => {
+        done()
+        if (result.ok) savedFiles.put(chatId, messageId, { name: result.name, folderLabel: result.folderLabel, at: Date.now() })
+        else fail(result.error)
+      },
+      () => {
+        done()
+        fail('unavailable')
+      },
+    )
+  }
+  const reveal = (): void => {
+    if (!start('reveal')) return
+    void window.__scribeApi.invoke('scribe:whatsapp-file-reveal', request).then(
+      (result) => {
+        done()
+        if (result.ok) return
+        if (result.error === 'missing') {
+          savedFiles.remove(chatId, messageId)
+          setMissing(true)
+        } else fail(result.error)
+      },
+      () => {
+        done()
+        fail('unavailable')
+      },
+    )
+  }
+  return { saved, busy, missing, open, save, reveal }
+}
+
+/** A linha de ações de arquivo (com o "Transcrever" do áudio antes, quando houver). */
+function FileActionsRow({
+  files,
+  openable,
+  onAccent,
+  alertClass,
+  before,
+}: {
+  files: ReturnType<typeof useFileActions>
+  openable: boolean
+  onAccent: boolean
+  alertClass: string
+  before?: ReactNode
+}) {
+  const { saved, busy, missing } = files
+  const locked = busy !== null
+  return (
+    <div data-wa-file-actions className="flex flex-wrap items-center gap-1.5">
+      {before}
+      {openable && (
+        <FileButton icon={ExternalLink} label="Abrir" action="wa-file-open" hook="data-wa-open" onClick={files.open} disabled={locked} busy={busy === 'open'} onAccent={onAccent} />
+      )}
+      {saved ? (
+        <>
+          <span role="status" data-wa-saved className={`text-12 ${onAccent ? 'opacity-80' : 'text-text-muted'}`}>
+            {savedLabel(saved)}
+          </span>
+          <FileButton icon={Folder} label="Mostrar no Finder" action="wa-file-reveal" hook="data-wa-reveal" onClick={files.reveal} disabled={locked} busy={false} onAccent={onAccent} />
+        </>
+      ) : (
+        <FileButton icon={Download} label="Salvar…" action="wa-file-save" hook="data-wa-save" onClick={files.save} disabled={locked} busy={busy === 'save'} onAccent={onAccent} />
+      )}
+      {missing && (
+        <span role="alert" data-wa-file-missing className={`text-12 ${alertClass}`}>
+          {FILE_MISSING_TEXT}
         </span>
       )}
     </div>
   )
 }
 
-/** O chip de antes (metadado): documento, figurinha e as mídias sem as chaves do download. */
+/** O chip de antes (metadado): as mídias sem as chaves do download (mensagens de antes do contrato 37) e o tipo `other`. */
 function MediaChip({ media, mine }: { media: WhatsAppMedia; mine: boolean }) {
   return (
     <span
@@ -265,7 +437,7 @@ function MediaChip({ media, mine }: { media: WhatsAppMedia; mine: boolean }) {
   )
 }
 
-/** A mídia da mensagem no balão: o chip, o "Baixar" ou, baixada, a imagem, o vídeo ou o player. */
+/** A mídia da mensagem no balão: o chip, o documento, o "Baixar" ou, baixada, a imagem, o vídeo ou o player. */
 export function MessageMedia({ message, mine }: { message: WhatsAppMessage; mine: boolean }) {
   const media = message.media
   const key = mediaKey(message.chatId, message.id)
@@ -274,9 +446,39 @@ export function MessageMedia({ message, mine }: { message: WhatsAppMessage; mine
   const [error, setError] = useState<{ text: string; final: boolean } | null>(null)
   const [zoomed, setZoomed] = useState(false)
   const url = useObjectUrl(blob)
+  const active = Boolean(media && canDownload(media))
+  const transcript = useTranscript(message.chatId, message.id, active && media?.kind === 'audio')
+  const files = useFileActions(message.chatId, message.id, (text) => setError(text ? { text, final: false } : null))
   if (!media) return null
   if (!canDownload(media)) return <MediaChip media={media} mine={mine} />
   const label = mediaLabel(media)
+  const openable = isOpenable(media)
+  // No balão enviado o texto é `--on-accent`: o vermelho não aparece nele (como no erro do "Baixar").
+  const alertOnBubble = mine ? '' : 'text-rec'
+  const errorLine = error && (
+    <span role="alert" data-wa-media-error className={`text-12 ${alertOnBubble}`}>
+      {error.text}
+    </span>
+  )
+
+  if (media.kind === 'document') {
+    const size = mediaSizeLabel(media.size)
+    return (
+      <div data-wa-media={media.kind} className="flex flex-col gap-1.5 whitespace-normal">
+        <div data-wa-document className={`flex flex-col gap-1.5 rounded-[var(--radius-control)] px-2 py-1.5 text-text ${mine ? 'bg-bg-raised' : 'bg-bg-sunken'}`}>
+          <span className="flex min-w-0 items-center gap-1.5 text-13">
+            <Icon icon={FileText} size={14} className="shrink-0 text-text-muted" />
+            <span data-wa-file-name className="min-w-0 truncate" title={media.name ?? undefined}>
+              {media.name || 'documento'}
+            </span>
+            {size && <span className="shrink-0 text-text-faint">· {size}</span>}
+          </span>
+          <FileActionsRow files={files} openable={openable} onAccent={false} alertClass="text-rec" />
+        </div>
+        {errorLine}
+      </div>
+    )
+  }
 
   const download = (): void => {
     if (loading) return
@@ -317,11 +519,12 @@ export function MessageMedia({ message, mine }: { message: WhatsAppMessage; mine
         <span className="font-medium text-accent">{loading ? 'Baixando…' : 'Baixar'}</span>
       </button>
     )
-  } else if (media.kind === 'image') {
+  } else if (media.kind === 'image' || media.kind === 'sticker') {
+    const sticker = media.kind === 'sticker'
     body = (
       <>
         <button type="button" data-wa-image-open aria-label="Abrir a imagem em tamanho natural" onClick={() => setZoomed(true)} className="no-drag self-start">
-          <img data-wa-image src={url} alt="" className="max-h-[320px] max-w-full rounded-[var(--radius-panel)] object-contain" />
+          <img data-wa-image src={url} alt="" className={`${sticker ? 'max-h-[160px] max-w-[160px]' : 'max-h-[320px] max-w-full'} rounded-[var(--radius-panel)] object-contain`} />
         </button>
         {zoomed && <ImageOverlay url={url} onClose={() => setZoomed(false)} />}
       </>
@@ -332,15 +535,32 @@ export function MessageMedia({ message, mine }: { message: WhatsAppMessage; mine
     body = <AudioPlayer url={url} seconds={media.seconds} mine={mine} />
   }
 
+  // O "Transcrever" entra na linha só com o áudio baixado e ainda sem texto (o que já foi transcrito aparece sozinho).
+  const audio = media.kind === 'audio'
+  const transcribe = audio && transcript.text === null && Boolean(blob) && transcript.checked
   return (
     <div data-wa-media={media.kind} className="flex flex-col gap-1.5">
       {body}
-      {error && (
-        <span role="alert" data-wa-media-error className={`text-12 ${mine ? '' : 'text-rec'}`}>
-          {error.text}
+      {url && media.kind !== 'sticker' && (
+        <FileActionsRow
+          files={files}
+          openable={openable}
+          onAccent={mine}
+          alertClass={alertOnBubble}
+          before={transcribe ? <TranscribeButton running={transcript.running} onClick={transcript.run} /> : undefined}
+        />
+      )}
+      {errorLine}
+      {audio && transcript.error && (
+        <span role="alert" data-wa-transcribe-error className={`text-12 ${alertOnBubble}`}>
+          {transcript.error}
         </span>
       )}
-      {media.kind === 'audio' && <Transcript chatId={message.chatId} messageId={message.id} downloaded={Boolean(blob)} mine={mine} />}
+      {audio && transcript.text !== null && (
+        <p data-wa-transcript className="border-t border-current/20 pt-1.5 text-13 whitespace-pre-wrap select-text">
+          {transcript.text || 'Sem fala reconhecida neste áudio.'}
+        </p>
+      )}
     </div>
   )
 }
