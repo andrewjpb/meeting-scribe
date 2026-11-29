@@ -105,6 +105,8 @@ import {
   type ChatCalendarAccess,
   type EmailListAction,
   type EmailReplyAction,
+  type EmailReplyAttachment,
+  emailReplyAttachmentSource,
   type OpenAction,
   type ReminderAction,
   type TaskAction,
@@ -691,31 +693,69 @@ function EmailReplyCard({ action, actionRef }: { action: EmailReplyAction; actio
 }
 
 /**
+ * Contrato 177 (mockup 06): a linha do anexo do WhatsApp, com o ícone do tipo da mídia. Quando não cabe, a origem
+ * ("WhatsApp · <conversa>") encolhe antes do pedido e do nome do arquivo; o `title` tem tudo.
+ */
+function EmailReplyWhatsAppFile({ item }: { item: EmailReplyAttachment }) {
+  const size = sizeLabel(item.bytes)
+  return (
+    <li
+      data-email-reply-attachment={item.id}
+      data-email-reply-source="whatsapp"
+      title={`${item.requested ? `${item.requested} → ` : ''}${item.folderLabel} / ${item.relPath} · ${size}`}
+      className="flex min-w-0 items-center gap-2"
+    >
+      <Icon icon={WHATSAPP_FILE_ICONS[item.mediaKind ?? 'document']} size={14} className="shrink-0 text-text-muted" />
+      <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
+        {item.requested && (
+          <>
+            <span className="min-w-0 shrink-[10] truncate text-text-muted">{item.requested}</span>
+            <span className="shrink-0 text-text-faint">→</span>
+          </>
+        )}
+        <span data-email-reply-origin className="min-w-0 shrink-[1000] truncate text-text">
+          {item.folderLabel}
+        </span>
+        <span className="shrink-0 text-text">/</span>
+        <span data-email-reply-name className="min-w-0 truncate text-text">
+          {item.relPath}
+        </span>
+        <span className="shrink-0 text-text-faint">· {size}</span>
+      </span>
+    </li>
+  )
+}
+
+/**
  * Contrato 168 (E3, mockups 05 e 07): os anexos (o pedido, o arquivo e o tamanho), os itens que não vão e o total, como o
- * main resolveu quando a resposta terminou.
+ * main resolveu quando a resposta terminou. Contrato 177: o anexo do WhatsApp tem a linha dele.
  */
 function EmailReplyFiles({ action }: { action: EmailReplyAction }) {
   return (
     <div data-email-reply-files className="flex flex-col gap-1 border-y border-line py-2 text-13">
       <p className="text-12 font-medium text-text-muted">Anexos</p>
       <ul className="flex flex-col gap-1">
-        {action.attachments.map((item) => (
-          <li key={item.id} data-email-reply-attachment={item.id} title={`${item.folderLabel}/${item.relPath}`} className="flex min-w-0 items-center gap-2">
-            <Icon icon={Paperclip} size={14} className="shrink-0 text-text-muted" />
-            <span className="min-w-0 truncate">
-              {item.requested && (
-                <>
-                  <span className="text-text-muted">{item.requested}</span>
-                  <span className="text-text-faint"> → </span>
-                </>
-              )}
-              <span className="text-text">
-                {item.folderLabel}/{item.relPath}
+        {action.attachments.map((item) =>
+          emailReplyAttachmentSource(item) === 'whatsapp' ? (
+            <EmailReplyWhatsAppFile key={item.id} item={item} />
+          ) : (
+            <li key={item.id} data-email-reply-attachment={item.id} title={`${item.folderLabel}/${item.relPath}`} className="flex min-w-0 items-center gap-2">
+              <Icon icon={Paperclip} size={14} className="shrink-0 text-text-muted" />
+              <span className="min-w-0 truncate">
+                {item.requested && (
+                  <>
+                    <span className="text-text-muted">{item.requested}</span>
+                    <span className="text-text-faint"> → </span>
+                  </>
+                )}
+                <span className="text-text">
+                  {item.folderLabel}/{item.relPath}
+                </span>
+                <span className="text-text-faint"> · {sizeLabel(item.bytes)}</span>
               </span>
-              <span className="text-text-faint"> · {sizeLabel(item.bytes)}</span>
-            </span>
-          </li>
-        ))}
+            </li>
+          ),
+        )}
         {action.missing.map((item, at) => (
           <li key={`missing-${at}`} data-email-reply-missing-item className="flex min-w-0 items-center gap-2">
             <Icon icon={TriangleAlert} size={14} className="shrink-0 text-rec" />

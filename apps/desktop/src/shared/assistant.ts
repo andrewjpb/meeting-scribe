@@ -247,19 +247,31 @@ export interface EmailListAction extends ActionBase {
 /**
  * Contrato 168 (pastas-assistente E1): um arquivo das pastas permitidas que vai anexo na resposta. Resolvido pelo main a
  * partir do id do índice da conversa (`PASTAS.md`); o tamanho é o do índice e é conferido de novo ao abrir o Composer.
+ * Contrato 177: ou o arquivo de uma mensagem do WhatsApp (`source: 'whatsapp'`), resolvido pela ponte (`findMedia`); os
+ * bytes vêm de `whatsapp.media()` no "Abrir no Composer".
  */
 export interface EmailReplyAttachment {
-  /** hash16 do índice. */
+  /** hash16 do índice; no WhatsApp, o hash16 da conversa e da mensagem. */
   id: string
+  /** Contrato 177: a origem; ausente nos cartões gravados antes dele (lidos como `'pasta'`). */
+  source?: 'pasta' | 'whatsapp' | undefined
+  /** Contrato 177: a conversa e a mensagem da mídia (só no WhatsApp). */
+  chatId?: string | undefined
+  messageId?: string | undefined
+  /** Contrato 177: o tipo da mídia, para o ícone da linha (só no WhatsApp). */
+  mediaKind?: WhatsAppMessageType | undefined
   name: string
-  /** Relativo à pasta permitida, com '/'. */
+  /** Relativo à pasta permitida, com '/'; no WhatsApp, o nome do arquivo. */
   relPath: string
-  /** O nome da pasta permitida, como o índice mostra. */
+  /** O nome da pasta permitida, como o índice mostra; no WhatsApp, "WhatsApp · <conversa>". */
   folderLabel: string
   bytes: number
   /** O item pedido, nas palavras do remetente; `null`: o modelo não disse. */
   requested: string | null
 }
+
+/** Contrato 177: a origem de um anexo da resposta (o cartão gravado antes do 177 não tem `source`: é da pasta). */
+export const emailReplyAttachmentSource = (item: Pick<EmailReplyAttachment, 'source'>): 'pasta' | 'whatsapp' => item.source ?? 'pasta'
 
 /** Contrato 168: anexos numa resposta (o mesmo limite do Composer). */
 export const EMAIL_REPLY_ATTACHMENTS_MAX = EMAIL_ATTACH_MAX_FILES

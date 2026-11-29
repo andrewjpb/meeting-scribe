@@ -161,10 +161,17 @@ const funilCardPasso = z.object({ texto: z.string().max(FUNIL_CARD_PASSO_MAX), d
 const funilCardContato = z.object({ nome: z.string().max(FUNIL_NOME_MAX), email: z.string().max(320).nullable(), contatoId: funilCardId.nullable() }).strict()
 /** Contrato 127: o id de uma tarefa num cartão (o uuid do `tarefas.json`). */
 const tarefaCardId = z.string().regex(/^[\w-]{1,100}$/)
-/** Contrato 168: um anexo das pastas numa resposta de email (o id do índice, nunca um caminho absoluto). */
+/**
+ * Contrato 168: um anexo das pastas numa resposta de email (o id do índice, nunca um caminho absoluto). Contrato 177: ou a
+ * mídia de uma mensagem do WhatsApp (a conversa, a mensagem e o tipo); sem `source`, o cartão gravado antes é da pasta.
+ */
 const emailReplyAttachment = z
   .object({
     id: z.string().regex(/^[0-9a-f]{16}$/),
+    source: z.enum(['pasta', 'whatsapp']).optional(),
+    chatId: chatIdOfWhatsApp.optional(),
+    messageId: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN).optional(),
+    mediaKind: z.enum(WHATSAPP_DOWNLOADABLE_KINDS).optional(),
     name: z.string().max(1000),
     relPath: z.string().max(4096),
     folderLabel: z.string().max(1000),
@@ -172,6 +179,7 @@ const emailReplyAttachment = z
     requested: z.string().max(EMAIL_REPLY_REQUESTED_MAX).nullable(),
   })
   .strict()
+  .refine((item) => (item.source === 'whatsapp') === (item.chatId !== undefined && item.messageId !== undefined && item.mediaKind !== undefined), 'whatsapp: chatId, messageId e mediaKind')
 
 /** Ação proposta gravada com a resposta (contrato 25), já validada e com o que o app leu (nomes, número). */
 export const chatActionSchema = z.discriminatedUnion('kind', [

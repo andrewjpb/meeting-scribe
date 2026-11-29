@@ -2279,6 +2279,8 @@ function createAppServices(userData: string): AppServices {
     funil: { view: () => funil.view(), contatoSave: (request) => funil.contatoSave(request), oportunidadeSave: (request) => funil.oportunidadeSave(request), oportunidadeMove: (request) => funil.oportunidadeMove(request), eventoAdd: (request) => funil.eventoAdd(request) },
     // Contrato 168: o "Abrir no Composer" relê os anexos pelo índice das pastas (sem seguir link, com o tamanho gravado).
     folderIndex,
+    // Contrato 177: o "Abrir no Composer" baixa a mídia do WhatsApp anexa pelo mesmo caminho do `scribe:whatsapp-media`.
+    whatsapp: { media: (request) => whatsapp.media(request) },
     // Contrato 163: os cartões da triagem gravam pelas Automações (o agente e a tarefa, com as regras delas) e pelo `set` da
     // triagem (a etiqueta); por closures, resolvidas na hora do clique (o motor nasce depois). Nada aqui envia mensagem.
     triagem: {

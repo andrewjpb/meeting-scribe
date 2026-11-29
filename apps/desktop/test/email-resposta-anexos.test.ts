@@ -147,8 +147,8 @@ describe('anexos resolvidos pelo índice da conversa (CA1, CA2)', () => {
     )
     expect(action.text).toBe('Seguem os documentos.')
     expect(action.attachments).toEqual([
-      { id: contrato.id, name: 'Contrato-Exemplo-2026.pdf', relPath: 'Contratos/Contrato-Exemplo-2026.pdf', folderLabel: 'Documentos LAP', bytes: contrato.size, requested: 'contrato assinado' },
-      { id: proposta.id, name: 'Proposta-Exemplo.docx', relPath: 'Propostas/Proposta-Exemplo.docx', folderLabel: 'Documentos LAP', bytes: 240 * 1024, requested: 'proposta comercial' },
+      { id: contrato.id, source: 'pasta', name: 'Contrato-Exemplo-2026.pdf', relPath: 'Contratos/Contrato-Exemplo-2026.pdf', folderLabel: 'Documentos LAP', bytes: contrato.size, requested: 'contrato assinado' },
+      { id: proposta.id, source: 'pasta', name: 'Proposta-Exemplo.docx', relPath: 'Propostas/Proposta-Exemplo.docx', folderLabel: 'Documentos LAP', bytes: 240 * 1024, requested: 'proposta comercial' },
     ])
     expect(action.missing).toEqual(['comprovante de inscrição estadual'])
     // O cartão gravado passa no esquema do histórico.

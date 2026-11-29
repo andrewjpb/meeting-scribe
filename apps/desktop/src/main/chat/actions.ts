@@ -33,7 +33,7 @@
 // Contrato 176: o arquivo de uma mensagem do WhatsApp (`whatsapp-arquivo`). O modelo só escreve a conversa e o id da
 // mensagem; o main confere pela ponte (`findMedia`) que ela tem mídia que baixa e lê o nome, o tipo, o tamanho e a conversa.
 // O clique no cartão vai direto aos `scribe:whatsapp-file-*`; aqui só grava o estado depois (aberto, salvo, falhou).
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   ACTION_FENCE,
@@ -117,6 +117,7 @@ import {
   type EmailComposeFromAction,
   type EmailReplyAction,
   type EmailReplyAttachment,
+  emailReplyAttachmentSource,
   type OpenScreen,
   type ReminderEmail,
 } from '../../shared/assistant'
@@ -153,6 +154,8 @@ import {
   WHATSAPP_SEND_TEXT_MAX,
   type WhatsAppChatKind,
   type WhatsAppMedia,
+  type WhatsAppMediaRequest,
+  type WhatsAppMediaResult,
 } from '../../shared/whatsapp'
 import { safeFileName, whatsappFileErrorText } from '../../shared/whatsapp-files'
 import { normalizeWhen } from '../invites/map'
@@ -223,13 +226,22 @@ const proposedSchema = z.discriminatedUnion('tipo', [
   // Contrato 45.
   z.object({ tipo: z.literal('emails'), mensagens: z.array(emailRef).min(1).max(EMAIL_CARD_ITEMS_MAX * 2) }),
   // Contrato 168: `anexos` com os ids de PASTAS.md e `faltando` com o que não foi achado. O que passa dos limites do cartão
-  // (o 11º anexo, o item longo, o 11º faltante) não recusa o bloco: é cortado ou vira faltante na resolução.
+  // (o 11º anexo, o item longo, o 11º faltante) não recusa o bloco: é cortado ou vira faltante na resolução. Contrato 177:
+  // o anexo também pode ser a mídia de uma mensagem do WhatsApp (`whatsapp: {conversa, midia}`), resolvida pela ponte.
   z.object({
     tipo: z.literal('email-resposta'),
     email: emailRef,
     texto: z.string().trim().min(1).max(EMAIL_TEXT_MAX),
     anexos: z
-      .array(z.object({ id: z.string().regex(/^[0-9a-f]{16}$/), pedido: z.string().max(EMAIL_REPLY_REQUESTED_MAX * 4).optional() }))
+      .array(
+        z.union([
+          z.object({ id: z.string().regex(/^[0-9a-f]{16}$/), pedido: z.string().max(EMAIL_REPLY_REQUESTED_MAX * 4).optional() }),
+          z.object({
+            whatsapp: z.object({ conversa: whatsappChatId, midia: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN) }),
+            pedido: z.string().max(EMAIL_REPLY_REQUESTED_MAX * 4).optional(),
+          }),
+        ]),
+      )
       .max(EMAIL_REPLY_ATTACHMENTS_MAX * 2)
       .optional(),
     faltando: z
@@ -840,24 +852,102 @@ const requestedText = (value: string, max: number): string =>
     .slice(0, max)
     .trim()
 
+/** Contrato 177: o arquivo de uma mensagem do WhatsApp, como o cartão mostra (o nome seguro, o tipo, o tamanho, a conversa). */
+export interface WhatsAppMediaFile {
+  chatName: string
+  name: string
+  mediaKind: (typeof WHATSAPP_DOWNLOADABLE_KINDS)[number]
+  size: number | null
+}
+
+/**
+ * Contratos 176 e 177: a mídia de uma mensagem que a conversa tem, de um tipo que baixa e com as chaves guardadas
+ * (`findMedia` da ponte); `null` se a conversa ou a mídia não existe (ou o WhatsApp não está conectado).
+ */
+async function resolveWhatsAppMediaFile(resolver: ActionResolver, chatId: string, messageId: string): Promise<WhatsAppMediaFile | null> {
+  const chat = await resolver.whatsappChat?.(chatId).catch(() => null)
+  if (!chat) return null
+  const media = await resolver.whatsappMedia?.(chatId, messageId).catch(() => null)
+  if (!media || media.downloadable !== true || !(WHATSAPP_DOWNLOADABLE_KINDS as readonly string[]).includes(media.kind)) return null
+  return {
+    chatName: chat.name.slice(0, 200),
+    name: safeFileName(media.name, media.mime, media.kind),
+    mediaKind: media.kind as WhatsAppMediaFile['mediaKind'],
+    size: media.size !== null && Number.isInteger(media.size) && media.size >= 0 ? media.size : null,
+  }
+}
+
+type EmailReplyAnexo = { id: string; pedido?: string | undefined } | { whatsapp: { conversa: string; midia: string }; pedido?: string | undefined }
+const whatsappAnexoKey = (chatId: string, messageId: string): string => `${chatId}\n${messageId}`
+/** Contrato 177: o id do anexo do WhatsApp no cartão (hash16, como o do índice das pastas). */
+const whatsappAttachmentId = (chatId: string, messageId: string): string => createHash('sha256').update(`whatsapp\n${chatId}\n${messageId}`).digest('hex').slice(0, 16)
+
+/** Contrato 177: os anexos do WhatsApp de uma resposta, resolvidos antes (a resolução das pastas é síncrona). */
+async function whatsappReplyFiles(anexos: readonly EmailReplyAnexo[] | undefined, resolver: ActionResolver): Promise<Map<string, WhatsAppMediaFile | null>> {
+  const files = new Map<string, WhatsAppMediaFile | null>()
+  for (const anexo of anexos ?? []) {
+    if (!('whatsapp' in anexo)) continue
+    const { conversa, midia } = anexo.whatsapp
+    const key = whatsappAnexoKey(conversa, midia)
+    if (!files.has(key)) files.set(key, await resolveWhatsAppMediaFile(resolver, conversa, midia))
+  }
+  return files
+}
+
 /**
  * Contrato 168 (E2): os anexos e os faltantes de uma resposta. Cada id só vale pelo índice da conversa; o que não está nele
  * (ou cuja pasta saiu) vira faltante. Em ordem, entram os que cabem em 20 MB e 10 arquivos; o resto vira faltante. Os
- * `faltando` do modelo vêm depois, até 10 itens no total.
+ * `faltando` do modelo vêm depois, até 10 itens no total. Contrato 177: a mídia do WhatsApp (já resolvida pela ponte em
+ * `whatsappFile`) entra na mesma ordem e nos mesmos limites; sem ela, sem o tamanho ou sozinha acima de 20 MB, é faltante.
  */
 export function emailReplyAttachments(
-  anexos: readonly { id: string; pedido?: string | undefined }[] | undefined,
+  anexos: readonly EmailReplyAnexo[] | undefined,
   faltando: readonly string[] | undefined,
   folderFile: ActionResolver['folderFile'],
+  whatsappFile?: (chatId: string, messageId: string) => WhatsAppMediaFile | null,
 ): { attachments: EmailReplyAttachment[]; missing: string[] } {
   const attachments: EmailReplyAttachment[] = []
   const missing: string[] = []
   const seen = new Set<string>()
   let total = 0
-  for (const { id, pedido } of anexos ?? []) {
+  for (const anexo of anexos ?? []) {
+    const requested = anexo.pedido ? requestedText(anexo.pedido, EMAIL_REPLY_REQUESTED_MAX) || null : null
+    if ('whatsapp' in anexo) {
+      const { conversa: chatId, midia: messageId } = anexo.whatsapp
+      const key = `whatsapp\n${whatsappAnexoKey(chatId, messageId)}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const file = whatsappFile?.(chatId, messageId) ?? null
+      if (!file) {
+        missing.push(`${requested ?? 'arquivo do WhatsApp'} (arquivo do WhatsApp não encontrado)`)
+        continue
+      }
+      if (file.size === null) {
+        missing.push(`${requested ?? file.name} (tamanho desconhecido)`)
+        continue
+      }
+      if (total + file.size > EMAIL_ATTACH_MAX_BYTES || attachments.length === EMAIL_ATTACH_MAX_FILES) {
+        missing.push(`${requested ?? file.name} (não coube no limite de 20 MB)`)
+        continue
+      }
+      total += file.size
+      attachments.push({
+        id: whatsappAttachmentId(chatId, messageId),
+        source: 'whatsapp',
+        chatId,
+        messageId,
+        mediaKind: file.mediaKind,
+        name: file.name,
+        relPath: file.name,
+        folderLabel: `WhatsApp · ${file.chatName}`,
+        bytes: file.size,
+        requested,
+      })
+      continue
+    }
+    const { id } = anexo
     if (seen.has(id)) continue
     seen.add(id)
-    const requested = pedido ? requestedText(pedido, EMAIL_REPLY_REQUESTED_MAX) || null : null
     const found = folderFile?.(id) ?? null
     if (!found) {
       missing.push(`${requested ?? id} (arquivo não está no índice)`)
@@ -869,7 +959,7 @@ export function emailReplyAttachments(
       continue
     }
     total += entry.size
-    attachments.push({ id, name: entry.name, relPath: entry.relPath, folderLabel: found.folderLabel, bytes: entry.size, requested })
+    attachments.push({ id, source: 'pasta', name: entry.name, relPath: entry.relPath, folderLabel: found.folderLabel, bytes: entry.size, requested })
   }
   for (const item of faltando ?? []) {
     const text = requestedText(item, EMAIL_REPLY_MISSING_TEXT_MAX)
@@ -990,6 +1080,8 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
       const to = [...new Set(targets.map((item) => item.address))].slice(0, 10)
       if (!to.length) return null
       const inReplyTo = message.messageId && /^<[^<>\s]{1,250}>$/.test(message.messageId) ? message.messageId : null
+      // Contrato 177: a mídia de cada anexo do WhatsApp, pela ponte (a mesma resolução do `whatsapp-arquivo`).
+      const whatsappFiles = await whatsappReplyFiles(proposed.anexos, resolver)
       return {
         ...base,
         kind: 'email-resposta',
@@ -1002,7 +1094,7 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
         toLabel: targets.map((item) => (item.name ? `${nameOf(item)} <${item.address}>` : item.address)).join(', ').slice(0, 500),
         subject: prefixedSubject('Re:', message.subject).slice(0, 998),
         text: proposed.texto,
-        ...emailReplyAttachments(proposed.anexos, proposed.faltando, resolver.folderFile),
+        ...emailReplyAttachments(proposed.anexos, proposed.faltando, resolver.folderFile, (chatId, messageId) => whatsappFiles.get(whatsappAnexoKey(chatId, messageId)) ?? null),
       }
     }
     case 'evento': {
@@ -1079,19 +1171,17 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
     }
     // Contrato 176: só a mensagem que existe na conversa, com mídia de um tipo que baixa e as chaves guardadas.
     case 'whatsapp-arquivo': {
-      const chat = await resolver.whatsappChat?.(proposed.conversa).catch(() => null)
-      if (!chat) return null
-      const media = await resolver.whatsappMedia?.(proposed.conversa, proposed.midia).catch(() => null)
-      if (!media || media.downloadable !== true || !(WHATSAPP_DOWNLOADABLE_KINDS as readonly string[]).includes(media.kind)) return null
+      const file = await resolveWhatsAppMediaFile(resolver, proposed.conversa, proposed.midia)
+      if (!file) return null
       return {
         ...base,
         kind: 'whatsapp-arquivo',
         chatId: proposed.conversa,
         messageId: proposed.midia,
-        name: safeFileName(media.name, media.mime, media.kind),
-        mediaKind: media.kind,
-        size: media.size !== null && Number.isInteger(media.size) && media.size >= 0 ? media.size : null,
-        chatName: chat.name.slice(0, 200),
+        name: file.name,
+        mediaKind: file.mediaKind,
+        size: file.size,
+        chatName: file.chatName,
         note: proposed.nota,
         savedFolderLabel: null,
         error: null,
@@ -1135,9 +1225,12 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
   return { text: rest, actions }
 }
 
-/** Contrato 168: os anexos e os faltantes de uma resposta no histórico (só o nome e o caminho dentro da pasta). */
+/**
+ * Contrato 168: os anexos e os faltantes de uma resposta no histórico (só o nome e o caminho dentro da pasta). Contrato
+ * 177: o do WhatsApp como o cartão mostra ("WhatsApp · <conversa> / <nome>").
+ */
 function emailReplyHistory(action: EmailReplyAction): string {
-  const attached = action.attachments.map((item) => `${item.folderLabel}/${item.relPath}`)
+  const attached = action.attachments.map((item) => (emailReplyAttachmentSource(item) === 'whatsapp' ? `${item.folderLabel} / ${item.relPath}` : `${item.folderLabel}/${item.relPath}`))
   return `${attached.length ? `, com os anexos ${attached.join('; ')}` : ''}${action.missing.length ? `, sem ${action.missing.join('; ')}` : ''}`
 }
 
@@ -1246,6 +1339,8 @@ export interface ChatActionsDeps {
   tarefas?: Pick<TarefasService, 'todas' | 'criar' | 'salvar' | 'status' | 'apagar'>
   /** Contrato 168: o índice das pastas (o mapa da conversa e a lista vigente), para o "Abrir no Composer". */
   folderIndex?: FolderIndex
+  /** Contrato 177: os bytes da mídia do WhatsApp anexa à resposta (o mesmo `media` do `scribe:whatsapp-media`), no "Abrir no Composer". */
+  whatsapp?: { media: (request: WhatsAppMediaRequest) => Promise<WhatsAppMediaResult> }
   /**
    * Contrato 163: a triagem do WhatsApp, só no clique: o agente e a tarefa de agora e o modelo pronto, o salvar e o
    * ligar/desligar das Automações (com as regras delas) e a etiqueta pelo `set` da triagem. Nada aqui envia mensagem.
@@ -1502,13 +1597,25 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
   /**
    * Contrato 168: os anexos que ainda batem com o cartão (o id no índice da conversa, a pasta na lista, o caminho real sem
    * link) lidos sem seguir link, cada um só se o tamanho lido for o gravado e dentro dos limites; os outros, pelo nome, em
-   * `skipped`. O caminho que vira link entre a conferência e a leitura falha na abertura (`O_NOFOLLOW`).
+   * `skipped`. O caminho que vira link entre a conferência e a leitura falha na abertura (`O_NOFOLLOW`). Contrato 177: os
+   * do WhatsApp vêm da ponte (`whatsapp.media`), dentro dos mesmos limites; a mídia que não baixa vai para `skipped`.
    */
   async function composeAttachments(chatId: string, action: EmailReplyAction): Promise<{ attachments: EmailOutgoingAttachment[]; skipped: string[] }> {
     const attachments: EmailOutgoingAttachment[] = []
     const skipped: string[] = []
     let total = 0
     for (const item of action.attachments) {
+      if (emailReplyAttachmentSource(item) === 'whatsapp') {
+        const fits = attachments.length < EMAIL_ATTACH_MAX_FILES && total + item.bytes <= EMAIL_ATTACH_MAX_BYTES
+        const media = fits && deps.whatsapp && item.chatId && item.messageId ? await deps.whatsapp.media({ chatId: item.chatId, messageId: item.messageId }).catch(() => null) : null
+        if (!media?.ok || total + media.bytes.byteLength > EMAIL_ATTACH_MAX_BYTES) {
+          skipped.push(item.name)
+          continue
+        }
+        total += media.bytes.byteLength
+        attachments.push({ name: attachmentName(item.name), bytes: media.bytes })
+        continue
+      }
       const found = deps.folderIndex ? await locateFolderFile(deps.folderIndex, chatId, item.id).catch(() => 'sumiu' as const) : 'sumiu'
       const fits = attachments.length < EMAIL_ATTACH_MAX_FILES && total + item.bytes <= EMAIL_ATTACH_MAX_BYTES
       const read = typeof found === 'string' || !fits ? null : await readNoFollow(found.real, EMAIL_ATTACH_MAX_BYTES - total).catch(() => null)

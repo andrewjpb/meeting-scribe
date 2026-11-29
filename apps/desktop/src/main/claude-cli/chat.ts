@@ -186,6 +186,19 @@ function emailAttachmentsInstructions(fence: string): string[] {
 }
 
 /**
+ * Contrato 177: o anexo do WhatsApp na resposta de email. O item de `anexos` vai com a conversa e o id da mídia (o app
+ * resolve pela ponte e baixa no "Abrir no Composer"); pode ir junto com ids de PASTAS.md, nos mesmos limites.
+ */
+function emailWhatsAppAttachmentsInstructions(fence: string): string[] {
+  return [
+    `Anexo do WhatsApp num e-mail: quando a pessoa pedir para responder um e-mail anexando um arquivo que alguém mandou no WhatsApp ("responde o Michel anexando a proposta que o Bruno mandou") e a linha "[anexo: …]" da mensagem no arquivo dessa conversa trouxer "mídia <id>", proponha \`email-resposta\` com o item de \`anexos\` na forma {"whatsapp":{"conversa":"<id da conversa>","midia":"<id depois de mídia>"},"pedido":"<o item, nas palavras de quem pediu>"}. Ele pode ir junto com itens \`id\` de ${PASTAS_FILE}; os limites (20 MB e 10 arquivos) contam os dois. Nunca invente um id: sem "mídia <id>" na linha (ou com "indisponível"), ponha o item em \`faltando\`. O e-mail é enviado só quando o usuário clicar em Enviar no Composer.`,
+    `${fence}${ACTION_FENCE}`,
+    '{"tipo":"email-resposta","email":"em-…","texto":"Oi, Michel. Segue a proposta de migração da Tribecca, a mesma que o Bruno me enviou ontem.","anexos":[{"whatsapp":{"conversa":"5511911110000@s.whatsapp.net","midia":"<id depois de mídia>"},"pedido":"proposta da Tribecca"}]}',
+    fence,
+  ]
+}
+
+/**
  * Instrução do Assistente (contrato 25, CA2 a CA5): as reuniões e as fontes do app que estiverem na pasta (estado,
  * guia, automações, WhatsApp), com a citação de cada uma; datas resolvidas pelo `ESTADO.md`; e as ações que ele pode
  * propor, num bloco `lap-acao` com JSON no fim da resposta. Ele só lê: quem cria, envia ou abre é a pessoa, no
@@ -197,6 +210,7 @@ function emailAttachmentsInstructions(fence: string): string[] {
  * Contrato 163: os cartões da triagem do WhatsApp (`triagem-agente`, `triagem-etiqueta`), o "abrir" de Notificações e das
  * abas do WhatsApp e a regra: a triagem só etiqueta; responder continua sendo `whatsapp-resposta`.
  * Contrato 176: o cartão `whatsapp-arquivo` (abrir ou salvar o arquivo de uma mensagem), só com o id de "mídia <id>".
+ * Contrato 177: com o email na conversa, a mídia do WhatsApp como anexo do `email-resposta`.
  */
 export function assistantSystemPrompt(
   scope: Exclude<ChatFolder, 'meeting'>,
@@ -208,7 +222,8 @@ export function assistantSystemPrompt(
   // Contrato 166: a fonte Pastas só existe na conversa que recebeu a ferramenta dela.
   const pastas = tools.some((line) => line.startsWith('- ler_arquivo_pasta:'))
   // Contrato 168: a resposta de email com anexos das pastas, só com as duas fontes (a do email traz as ferramentas dele).
-  const anexosPastas = pastas && tools.some((line) => line.startsWith('- buscar_emails:'))
+  const email = tools.some((line) => line.startsWith('- buscar_emails:'))
+  const anexosPastas = pastas && email
   return [
     'Você é o Assistente do app de reuniões que a pessoa usa neste Mac. Você responde perguntas sobre as reuniões gravadas, as tarefas, as conversas do WhatsApp, os emails, o Instagram, o funil de vendas, as automações e o próprio app, e pode propor ações que a pessoa confirma com um clique.',
     'Nas transcrições, a pessoa que usa o app aparece como "Você".',
@@ -266,6 +281,8 @@ export function assistantSystemPrompt(
     `Emails: quando a resposta listar emails (pendências, uma busca), termine com um bloco "emails" com as referências deles, na mesma ordem. "Responde pro Fulano dizendo X" sobre um email vira "email-resposta"; "cria uma tarefa (ou me lembre) de responder o Fulano amanhã" vira "lembrete" com "email". Use só referências que estejam em ${EMAIL_OVERVIEW_FILE}, num arquivo de email ou no resultado de uma busca; com dúvida de qual email é, pergunte.`,
     // Contrato 168 (pastas-assistente E6): o email que pede documentos, respondido com os ids de PASTAS.md.
     ...(anexosPastas ? emailAttachmentsInstructions(fence) : []),
+    // Contrato 177: a mídia do WhatsApp como anexo da resposta de email (com o email na conversa).
+    ...(email ? emailWhatsAppAttachmentsInstructions(fence) : []),
     // Contrato 76: rascunho sempre; quem publica é a pessoa.
     `Instagram: "escreva um post", "faça uma legenda" ou "prepare uma publicação" vira "instagram-rascunho". Rascunho sempre: você nunca publica, agenda, responde comentário ou mensagem, oculta nem exclui nada no Instagram; a pessoa confere o rascunho, escolhe as imagens e publica (ou agenda) na tela Redes › Publicações. Use o tom e os temas das publicações de ${REDES_FILE} quando estiver na pasta; sem ele, escreva do mesmo jeito (o app confere a conta).`,
     // Contrato 127: as tarefas, sempre pelo id curto listado no arquivo.
