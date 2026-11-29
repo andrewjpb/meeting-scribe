@@ -118,7 +118,8 @@ import { runClaudeOneShot } from './meetings/claude-one-shot'
 import { ACP_DRAFT_DIR, DRAFT_TIMEOUT_MS, draftSystemPrompt, parseDraft } from './whatsapp/draft'
 import { createCorrector } from './whatsapp/correct'
 import { readAttachment } from './whatsapp/attach'
-import { BRIDGE_FAKE_FILE, BRIDGE_FILES, nodeExec, PYTHON_CANDIDATES, WHATSAPP_DIR } from './whatsapp/install'
+import { BRIDGE_FAKE_FILE, BRIDGE_FILES, nodeExec, PYTHON_CANDIDATES, WHATSAPP_DIR, WHATSAPP_PATHS } from './whatsapp/install'
+import { createWhatsAppFiles, quarantineValue, type WhatsAppFiles } from './whatsapp/files'
 import { INSTALL_TEST_ENV, runInstallTest } from './whatsapp/install-test'
 import { createAtendimentoLog, type AtendimentoLog } from './whatsapp/atendimento/log'
 import { generateReply } from './whatsapp/atendimento/reply'
@@ -996,6 +997,8 @@ interface AppServices {
   calendar: CalendarService
   /** WhatsApp pessoal pelo serviço local (contrato 24). */
   whatsapp: WhatsAppService
+  /** Contrato 174: Abrir, Salvar e Mostrar no Finder o arquivo de uma mensagem do WhatsApp. */
+  whatsappFiles: WhatsAppFiles
   /** Detalhes da conversa do WhatsApp pelo Claude (contrato 32). */
   whatsappInsights: InsightsService
   /** Contas de email IMAP, POP3 e SMTP (contrato 42). */
@@ -1957,6 +1960,27 @@ function createAppServices(userData: string): AppServices {
         showItemInFolder: (path) => void smokeFixtures.openedFiles.push({ action: 'reveal', path }),
       }
     : nativeOpener
+  // Contrato 174: os arquivos das mensagens do WhatsApp. No smoke, o mesmo abridor que registra, o diálogo da fixture e
+  // Downloads dentro da "pasta pessoal" temporária.
+  const whatsappFiles = createWhatsAppFiles({
+    download: (request) => whatsapp.media(request),
+    lookup: async ({ chatId, messageId }) => {
+      const media = await whatsapp.findMedia(chatId, messageId)
+      return media ? { media } : null
+    },
+    fileOpener,
+    chooseSavePath: chooseWhatsAppFileSavePath,
+    dir: join(userData, WHATSAPP_DIR, WHATSAPP_PATHS.files),
+    registryPath: join(userData, WHATSAPP_DIR, WHATSAPP_PATHS.filesRegistry),
+    downloadsDir: smokeUserData ? join(home, 'Downloads') : app.getPath('downloads'),
+    homeDir: home,
+    // Melhor esforço: sem a quarentena o arquivo continua gravado.
+    quarantine: async (path) => {
+      const result = await nodeExec('/usr/bin/xattr', ['-w', 'com.apple.quarantine', quarantineValue(Date.now()), path], { timeoutMs: 5_000, env: {} })
+      if (!result.ok) throw new Error('xattr')
+    },
+    ...(app.isPackaged ? {} : { log: (message: string) => console.log(message) }),
+  })
   const files = createMeetingFilesService({
     settings,
     meetings,
@@ -2501,6 +2525,7 @@ function createAppServices(userData: string): AppServices {
     microsoft,
     calendar,
     whatsapp,
+    whatsappFiles,
     whatsappInsights,
     email,
     emailOrganizer: emailTools.organizer,
@@ -2671,6 +2696,17 @@ async function chooseAttachmentSavePath(defaultPath: string): Promise<string | n
   return result.canceled || !result.filePath ? null : result.filePath
 }
 
+/** Contrato 174: onde salvar o arquivo de uma mensagem do WhatsApp; no smoke, o mesmo substituto do anexo do email. */
+async function chooseWhatsAppFileSavePath(defaultPath: string): Promise<string | null> {
+  if (smokeFixtures) {
+    smokeFixtures.saveDialogs.push(defaultPath)
+    return smokeFixtures.savePath
+  }
+  const options: SaveDialogOptions = { title: 'Salvar arquivo', defaultPath, buttonLabel: 'Salvar' }
+  const result = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options)
+  return result.canceled || !result.filePath ? null : result.filePath
+}
+
 /** Contrato 43: o clipe do composer do email, qualquer arquivo (até 10 de uma vez). */
 async function chooseEmailAttachments(): Promise<string[]> {
   if (smokeFixtures) return smokeFixtures.chosenEmailAttachments
@@ -2730,7 +2766,7 @@ function openExternal(url: string): void {
 }
 
 function registerIpc(services: AppServices): void {
-  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentoService } = services
+  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappFiles, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentoService } = services
   /** Reunião salva, renomeada ou com anotações novas: o `.md` dela no acervo do chat é reescrito. */
   const touched = (meetingId: string): void => void corpus.sync(meetingId).catch(() => undefined)
   /**
@@ -3025,8 +3061,10 @@ function registerIpc(services: AppServices): void {
   handle('scribe:whatsapp-stop', appOrigin, () => whatsapp.stop())
   handle('scribe:whatsapp-pair', appOrigin, (_event, request) => whatsapp.pair(request))
   // Contrato 149 (CA10): "Sair" e "Remover" levam também as mídias que o Assistente abriu nas pastas das conversas.
-  handle('scribe:whatsapp-logout', appOrigin, () => whatsapp.logout().finally(() => corpus.dropMedia('WhatsApp').catch(() => undefined)))
-  handle('scribe:whatsapp-remove', appOrigin, () => whatsapp.remove().finally(() => corpus.dropMedia('WhatsApp').catch(() => undefined)))
+  // Contrato 174: e o cache do "Abrir" e o registro dos arquivos salvos (os arquivos salvos ficam onde a pessoa pôs).
+  const forgetWhatsApp = (): Promise<void> => Promise.all([corpus.dropMedia('WhatsApp').catch(() => undefined), whatsappFiles.clear().catch(() => undefined)]).then(() => undefined)
+  handle('scribe:whatsapp-logout', appOrigin, () => whatsapp.logout().finally(forgetWhatsApp))
+  handle('scribe:whatsapp-remove', appOrigin, () => whatsapp.remove().finally(forgetWhatsApp))
   handle('scribe:whatsapp-chats', appOrigin, () => whatsapp.chats().catch(() => []))
   // Contrato 40: abrir a conversa zera as não lidas dela; o número do Dock é relido.
   handle('scribe:whatsapp-messages', appOrigin, (_event, request) =>
@@ -3054,6 +3092,11 @@ function registerIpc(services: AppServices): void {
   // Contrato 37: a mídia e a transcrição, só no clique; erro nunca derruba nada.
   handle('scribe:whatsapp-media', appOrigin, (_event, request) => whatsapp.media(request).catch(() => ({ ok: false, error: 'unavailable' }) as const))
   handle('scribe:whatsapp-transcribe', appOrigin, (_event, request) => whatsapp.transcribe(request).catch(() => ({ ok: false, error: 'failed' }) as const))
+  // Contrato 174: só a conversa e a mensagem chegam; o caminho é do main.
+  handle('scribe:whatsapp-file-open', appOrigin, (_event, request) => whatsappFiles.open(request).catch(() => ({ ok: false, error: 'unavailable' }) as const))
+  handle('scribe:whatsapp-file-save', appOrigin, (_event, request) => whatsappFiles.save(request).catch(() => ({ ok: false, error: 'write-failed' }) as const))
+  handle('scribe:whatsapp-file-reveal', appOrigin, (_event, request) => whatsappFiles.reveal(request).catch(() => ({ ok: false, error: 'missing' }) as const))
+  handle('scribe:whatsapp-files', appOrigin, (_event, request) => whatsappFiles.list((request as { chatId?: unknown } | undefined)?.chatId).catch(() => []))
   handle('scribe:whatsapp-insights', appOrigin, (_event, request) => whatsappInsights.state(request))
   handle('scribe:whatsapp-insights-run', appOrigin, (_event, request) => whatsappInsights.run(request))
   onEvent('scribe:whatsapp-click', appOrigin, (event, token) => whatsapp.registerClick(event.sender.id, token))

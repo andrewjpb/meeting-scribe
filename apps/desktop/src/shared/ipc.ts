@@ -99,6 +99,11 @@ import type {
   WhatsAppDraftRequest,
   WhatsAppDraftResult,
   WhatsAppError,
+  WhatsAppFileOpenResult,
+  WhatsAppFileRequest,
+  WhatsAppFileRevealResult,
+  WhatsAppFileSaveResult,
+  WhatsAppFileState,
   WhatsAppMediaRequest,
   WhatsAppMediaResult,
   WhatsAppMeetingLink,
@@ -476,6 +481,16 @@ export interface InvokeChannels {
   'scribe:whatsapp-media': { request: WhatsAppMediaRequest; response: WhatsAppMediaResult }
   /** Contrato 37: transcrever um áudio pela AssemblyAI (só no clique); com `peek`, só a transcrição já guardada. */
   'scribe:whatsapp-transcribe': { request: WhatsAppTranscribeRequest; response: WhatsAppTranscribeResult }
+  /**
+   * Contrato 174: abrir o arquivo da mensagem no app padrão do Mac (lista fechada de extensões), salvar com o diálogo
+   * nativo (começa em Downloads) e mostrar no Finder o que foi salvo. O renderer manda só a conversa e a mensagem; o
+   * caminho fica no main e só o rótulo da pasta (com `~`) volta.
+   */
+  'scribe:whatsapp-file-open': { request: WhatsAppFileRequest; response: WhatsAppFileOpenResult }
+  'scribe:whatsapp-file-save': { request: WhatsAppFileRequest; response: WhatsAppFileSaveResult }
+  'scribe:whatsapp-file-reveal': { request: WhatsAppFileRequest; response: WhatsAppFileRevealResult }
+  /** Contrato 174: as mensagens da conversa com arquivo salvo que ainda existe no disco. */
+  'scribe:whatsapp-files': { request: { chatId: string }; response: WhatsAppFileState[] }
   /** Contrato 32: os Detalhes guardados da conversa e se ainda valem para a última mensagem. Não roda nada. */
   'scribe:whatsapp-insights': { request: { chatId: string }; response: WhatsAppInsightsState }
   /** Contrato 32: analisar a conversa agora (só lê; cancela a análise de outra conversa). */
@@ -1119,6 +1134,10 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:whatsapp-photo': true,
   'scribe:whatsapp-media': true,
   'scribe:whatsapp-transcribe': true,
+  'scribe:whatsapp-file-open': true,
+  'scribe:whatsapp-file-save': true,
+  'scribe:whatsapp-file-reveal': true,
+  'scribe:whatsapp-files': true,
   'scribe:whatsapp-insights': true,
   'scribe:whatsapp-insights-run': true,
   'scribe:email-accounts': true,
@@ -1581,6 +1600,11 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:whatsapp-photo': 'refused',
   'scribe:whatsapp-media': 'refused',
   'scribe:whatsapp-transcribe': 'refused',
+  // Contrato 174: os arquivos das mensagens (abrir, salvar, Finder e os salvos da conversa).
+  'scribe:whatsapp-file-open': 'refused',
+  'scribe:whatsapp-file-save': 'refused',
+  'scribe:whatsapp-file-reveal': 'refused',
+  'scribe:whatsapp-files': 'refused',
   'scribe:whatsapp-insights': 'refused',
   'scribe:whatsapp-insights-run': 'refused',
   // Email (contrato 42, CA7): tudo recusado com o app bloqueado, como o WhatsApp. As contas continuam conectadas no main

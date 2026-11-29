@@ -46,6 +46,7 @@ import type { Etiqueta } from '../../shared/triagem'
 import {
   WHATSAPP_CHAT_ID_PATTERN,
   WHATSAPP_DRAFT_INSTRUCTION_MAX,
+  WHATSAPP_EXPORT_MESSAGES_MAX,
   WHATSAPP_MESSAGE_ID_PATTERN,
   WHATSAPP_REACTION_EMOJIS,
   WHATSAPP_SCOPE_CHATS_MAX,
@@ -53,6 +54,7 @@ import {
   type WhatsAppChat,
   type WhatsAppDraftResult,
   type WhatsAppError,
+  type WhatsAppMedia,
   type WhatsAppMediaResult,
   type WhatsAppMeetingLink,
   type WhatsAppMessage,
@@ -205,6 +207,11 @@ export interface WhatsAppService {
   lastMessages(chatId: string, max: number): Promise<WhatsAppMessage[]>
   /** Contrato 147: a transcrição já guardada de um áudio (`transcripts.json`), ou `null`. Nunca baixa nem transcreve. */
   savedTranscript(chatId: string, messageId: string): Promise<string | null>
+  /**
+   * Contrato 174: a mídia de uma mensagem (nome, mime, tipo) para Abrir e Salvar: a das páginas já lidas pela tela, ou
+   * procurada nas últimas 2 000 mensagens da conversa (sem zerar as não lidas). `null` se não achou ou não tem mídia.
+   */
+  findMedia(chatId: string, messageId: string): Promise<WhatsAppMedia | null>
   /** O preload registrou um clique de "Enviar" desta janela. */
   registerClick(senderId: number, token: unknown): void
   /**
@@ -251,6 +258,11 @@ export interface WhatsAppService {
   /** Sair do app: para o processo filho. */
   dispose(): Promise<void>
 }
+
+/** Contrato 174: quantas mídias das páginas lidas pela tela ficam lembradas para o `findMedia`. */
+const SEEN_MEDIA_MAX = 2000
+/** Contrato 174: o `findMedia` procura em páginas de 200, até 2 000 mensagens. */
+const FIND_MEDIA_PAGE = 200
 
 /** A lista lida na exportação vale para os cartões por 2 min. */
 const KNOWN_CHATS_MS = 2 * 60_000
@@ -313,6 +325,20 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
   /** Contrato 37: downloads e transcrições em curso, por mensagem (`<conversa>\n<id>`). */
   const mediaRequests = new Map<string, Promise<WhatsAppMediaResult>>()
   const transcribeRequests = new Map<string, Promise<WhatsAppTranscribeResult>>()
+  /** Contrato 174: a mídia das mensagens que a tela já leu (`<conversa>\n<id>`), a mais antiga sai primeiro. */
+  const seenMedia = new Map<string, WhatsAppMedia>()
+  const rememberMedia = (list: readonly WhatsAppMessage[]): void => {
+    for (const message of list) {
+      if (!message.media) continue
+      const key = `${message.chatId}\n${message.id}`
+      seenMedia.delete(key)
+      seenMedia.set(key, message.media)
+    }
+    for (const key of seenMedia.keys()) {
+      if (seenMedia.size <= SEEN_MEDIA_MAX) break
+      seenMedia.delete(key)
+    }
+  }
   const transcripts = createTranscriptsCache(join(deps.root, WHATSAPP_PATHS.transcripts), now)
   /** Contrato 161: as etiquetas da triagem saem junto com as mensagens (o cache primeiro, depois o arquivo). */
   const forgetTriagem = async (): Promise<void> => {
@@ -667,6 +693,7 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
         transcripts.forget()
         await forgetTriagem()
         photos.clear()
+        seenMedia.clear()
         // Sessão apagada: o serviço sobe de novo, pronto para um pareamento novo.
         await stopNow(false)
         await startNow()
@@ -685,6 +712,7 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
         pendingRisk.pair = null
         chatNames = new Map()
         photos.clear()
+        seenMedia.clear()
         error = null
       })
     },
@@ -700,7 +728,9 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       const parsed = messagesSchema.safeParse(request)
       if (!parsed.success || !client) return []
       const { before, beforeId } = parsed.data
-      return client.messages(parsed.data.chatId, { ...(before !== undefined ? { before } : {}), ...(before !== undefined && beforeId !== undefined ? { beforeId } : {}), limit: 50 })
+      const list = await client.messages(parsed.data.chatId, { ...(before !== undefined ? { before } : {}), ...(before !== undefined && beforeId !== undefined ? { beforeId } : {}), limit: 50 })
+      rememberMedia(list)
+      return list
     },
 
     async search(request) {
@@ -767,6 +797,26 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
 
     savedTranscript(chatId, messageId) {
       return transcripts.get(chatId, messageId).catch(() => null)
+    },
+
+    async findMedia(chatId, messageId) {
+      if (!mediaSchema.safeParse({ chatId, messageId }).success) return null
+      const seen = seenMedia.get(`${chatId}\n${messageId}`)
+      if (seen) return seen
+      const current = client
+      if (!current) return null
+      // Sempre com `before` (o maior possível: mensagem com o relógio adiantado também entra): a página sem cursor zera as
+      // não lidas da conversa.
+      let cursor: { before: number; beforeId?: string } = { before: Number.MAX_SAFE_INTEGER }
+      for (let read = 0; read < WHATSAPP_EXPORT_MESSAGES_MAX; read += FIND_MEDIA_PAGE) {
+        const page = await current.messages(chatId, { ...cursor, limit: FIND_MEDIA_PAGE }).catch((): WhatsAppMessage[] => [])
+        const found = page.find((message) => message.id === messageId)
+        if (found) return found.media
+        const oldest = page[0]
+        if (!oldest || page.length < FIND_MEDIA_PAGE) return null
+        cursor = { before: oldest.at, beforeId: oldest.id }
+      }
+      return null
     },
 
     registerClick(senderId, token) {

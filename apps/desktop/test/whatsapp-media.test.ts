@@ -380,8 +380,8 @@ describe('contrato 149: documento e figurinha pelo canal da mídia, e a transcri
     } finally {
       bridge.server.close()
     }
-    // O botão "Baixar" da tela segue a lista de antes; a do Assistente é outra.
-    expect([...WHATSAPP_DOWNLOADABLE_KINDS]).toEqual(['image', 'video', 'audio'])
+    // Contrato 174: o botão "Baixar" da tela passa a pegar documento e figurinha, como a lista do Assistente.
+    expect([...WHATSAPP_DOWNLOADABLE_KINDS]).toEqual(['image', 'video', 'audio', 'document', 'sticker'])
     expect([...WHATSAPP_ASSISTANT_MEDIA_KINDS].sort()).toEqual(['audio', 'document', 'image', 'sticker', 'video'])
   })
 

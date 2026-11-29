@@ -195,10 +195,10 @@ export const WHATSAPP_MESSAGE_ID_PATTERN = /^[A-Za-z0-9_.:+-]{1,200}$/
 /** Contrato 37: o maior arquivo que baixa no clique. */
 export const WHATSAPP_MEDIA_MAX = 64 * 1024 * 1024
 /**
- * Contrato 37: tipos que a tela do WhatsApp baixa no clique. Desde o contrato 148 o serviço também guarda as chaves de
- * documento e figurinha, mas eles ficam fora daqui: a tela ainda não sabe mostrar os dois depois de baixados.
+ * Contrato 37: tipos que a tela do WhatsApp baixa no clique. Contrato 174: também o documento e a figurinha (as chaves
+ * do download deles existem desde o contrato 148), para Abrir e Salvar.
  */
-export const WHATSAPP_DOWNLOADABLE_KINDS = ['image', 'video', 'audio'] as const satisfies readonly WhatsAppMessageType[]
+export const WHATSAPP_DOWNLOADABLE_KINDS = ['image', 'video', 'audio', 'document', 'sticker'] as const satisfies readonly WhatsAppMessageType[]
 /**
  * Contrato 149: o que o Assistente pode pedir ao serviço (ver ou transcrever), com a função "A IA pode abrir imagens e
  * transcrever áudios" ligada. Outra lista que a da tela: o botão "Baixar" continua só com imagem, vídeo e áudio.
@@ -219,6 +219,35 @@ export interface WhatsAppMediaRequest {
  */
 export type WhatsAppMediaError = 'too-big' | 'gone' | 'unavailable'
 export type WhatsAppMediaResult = { ok: true; mime: string; bytes: Uint8Array } | { ok: false; error: WhatsAppMediaError }
+
+/**
+ * Contrato 174: as extensões que o "Abrir" entrega ao app padrão do Mac (lista fechada). Fora dela (sem extensão,
+ * `app`, `pkg`, `dmg`, `sh`, `command`, `py`, `js`, `html`, `svg`, `xml`, `jar`, `exe`…) o arquivo só pode ser salvo. `svg` e
+ * `xml` ficam de fora porque abrem no navegador e podem rodar script.
+ */
+export const WHATSAPP_OPENABLE_EXTENSIONS = [
+  'pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff',
+  'mp4', 'mov', 'm4v', 'webm', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac',
+  'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'odt', 'ods', 'odp', 'rtf', 'txt', 'csv', 'md', 'json', 'zip',
+] as const
+
+/** Contrato 174: o arquivo de uma mensagem para Abrir, Salvar ou Mostrar no Finder. O caminho fica só no main. */
+export type WhatsAppFileRequest = WhatsAppMediaRequest
+
+/**
+ * Contrato 174: além dos da mídia, `not-openable` (extensão fora da lista do Abrir), `open-failed` (o Mac não abriu),
+ * `write-failed` (não gravou), `cancelled` (fechou o diálogo de salvar) e `missing` (o arquivo salvo não existe mais).
+ */
+export type WhatsAppFileError = WhatsAppMediaError | 'not-openable' | 'open-failed' | 'write-failed' | 'cancelled' | 'missing'
+export type WhatsAppFileOpenResult = { ok: true } | { ok: false; error: WhatsAppFileError }
+/** `folderLabel`: a pasta onde ficou, com `~` no lugar da pasta pessoal (ex.: `~/Downloads`). */
+export type WhatsAppFileSaveResult = { ok: true; name: string; folderLabel: string } | { ok: false; error: WhatsAppFileError }
+export type WhatsAppFileRevealResult = { ok: true } | { ok: false; error: WhatsAppFileError }
+/** Contrato 174: a mensagem com arquivo salvo que ainda existe no disco (`at` em milissegundos). */
+export interface WhatsAppFileState {
+  messageId: string
+  saved: { name: string; folderLabel: string; at: number }
+}
 
 /** Contrato 37: transcrever um áudio; com `peek`, só lê o que já foi transcrito (nada é baixado nem enviado). */
 export interface WhatsAppTranscribeRequest extends WhatsAppMediaRequest {

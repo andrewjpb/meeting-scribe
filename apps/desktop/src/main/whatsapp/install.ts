@@ -28,6 +28,9 @@ export const WHATSAPP_PATHS = {
   triagem: 'triagem.json',
   /** Contrato 179: o fim do stderr do serviço a cada saída, para o próximo diagnóstico. */
   log: 'bridge.log',
+  /** Contrato 174: o cache do "Abrir" e o registro dos arquivos salvos: saem junto com as mensagens. */
+  files: 'arquivos',
+  filesRegistry: 'arquivos.json',
 } as const
 
 /** Arquivos do serviço copiados para `userData/whatsapp/bridge` a cada "Ligar". */
@@ -182,7 +185,7 @@ export async function copyBridge(source: string, root: string, files: readonly s
  * das aceitações do aviso fica (é a prova de que a pessoa aceitou), e as ligações com reuniões também.
  */
 export async function removeBridge(root: string): Promise<void> {
-  for (const name of [WHATSAPP_PATHS.installed, WHATSAPP_PATHS.venv, WHATSAPP_PATHS.bridge, WHATSAPP_PATHS.session, WHATSAPP_PATHS.service, WHATSAPP_PATHS.token, WHATSAPP_PATHS.insights, WHATSAPP_PATHS.transcripts]) {
+  for (const name of [WHATSAPP_PATHS.installed, WHATSAPP_PATHS.venv, WHATSAPP_PATHS.bridge, WHATSAPP_PATHS.session, WHATSAPP_PATHS.service, WHATSAPP_PATHS.token, WHATSAPP_PATHS.insights, WHATSAPP_PATHS.transcripts, WHATSAPP_PATHS.files, WHATSAPP_PATHS.filesRegistry]) {
     await rm(join(root, name), { recursive: true, force: true })
   }
 }

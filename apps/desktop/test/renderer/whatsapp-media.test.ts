@@ -42,8 +42,11 @@ describe('renderer: player e blobs (contrato 37)', () => {
     const media = { kind: 'audio' as const, mime: 'audio/ogg', size: 10, name: null }
     expect(canDownload({ ...media, downloadable: true })).toBe(true)
     expect(canDownload(media)).toBe(false)
-    expect(canDownload({ ...media, kind: 'document', downloadable: true })).toBe(false)
-    expect(supportsDownload({ ...media, kind: 'sticker' })).toBe(false)
+    // Contrato 174: documento e figurinha também baixam; mensagem antiga (sem as chaves) continua chip.
+    expect(canDownload({ ...media, kind: 'document', downloadable: true })).toBe(true)
+    expect(canDownload({ ...media, kind: 'document' })).toBe(false)
+    expect(supportsDownload({ ...media, kind: 'sticker' })).toBe(true)
+    expect(supportsDownload({ ...media, kind: 'other' })).toBe(false)
     expect(OLD_MEDIA_TITLE).toBe('Disponível só para mensagens recebidas a partir desta versão')
     expect(mediaErrorText('gone')).toBe('Este arquivo não está mais disponível no WhatsApp')
     expect(mediaErrorText('too-big')).toBe('Arquivo grande demais')
