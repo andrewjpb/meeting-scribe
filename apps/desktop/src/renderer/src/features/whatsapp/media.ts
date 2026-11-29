@@ -11,7 +11,7 @@ import {
   type WhatsAppMediaError,
   type WhatsAppTranscribeError,
 } from '@shared/whatsapp'
-import { isOpenableFileName, safeFileName } from '@shared/whatsapp-files'
+import { isOpenableFileName, safeFileName, whatsappFileErrorText } from '@shared/whatsapp-files'
 
 /** Velocidades do áudio, na ordem do botão. */
 export const PLAYBACK_RATES = [1, 1.5, 2] as const
@@ -65,28 +65,14 @@ export function mediaErrorText(error: WhatsAppMediaError): string {
 }
 
 /** Contrato 175: o "Mostrar no Finder" não achou o arquivo salvo (some em 3 s). */
-export const FILE_MISSING_TEXT = 'Arquivo não encontrado'
+export const FILE_MISSING_TEXT = whatsappFileErrorText('missing')
 export const FILE_MISSING_MS = 3000
 
-/** Contrato 175: o erro de Abrir ou Salvar…; `null` quando não há o que avisar (o diálogo fechado). */
-export function fileErrorText(error: WhatsAppFileError): string | null {
-  switch (error) {
-    case 'gone':
-    case 'too-big':
-    case 'unavailable':
-      return mediaErrorText(error)
-    case 'not-openable':
-      return 'Esse tipo de arquivo não abre pelo app; salve e abra você mesmo.'
-    case 'open-failed':
-      return 'O Mac não conseguiu abrir o arquivo.'
-    case 'write-failed':
-      return 'Não foi possível gravar o arquivo.'
-    case 'missing':
-      return FILE_MISSING_TEXT
-    case 'cancelled':
-      return null
-  }
-}
+/**
+ * Contrato 175: o erro de Abrir ou Salvar…; `null` quando não há o que avisar (o diálogo fechado). As frases são as do
+ * cartão do Assistente (`whatsappFileErrorText`, contrato 178).
+ */
+export const fileErrorText = (error: WhatsAppFileError): string | null => (error === 'cancelled' ? null : whatsappFileErrorText(error))
 
 /** Contrato 175: o "Abrir" aparece? O nome é o mesmo que o main grava (nome seguro, extensão do mime se faltar). */
 export const isOpenable = (media: WhatsAppMedia): boolean => isOpenableFileName(safeFileName(media.name, media.mime, media.kind))

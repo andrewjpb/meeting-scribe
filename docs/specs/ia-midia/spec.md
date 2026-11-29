@@ -52,7 +52,7 @@ precisar**, com um interruptor em Configurações; vale para o **Assistente e pa
 - N4. **Ações continuam no clique.** Ver mídia não dá à IA nenhuma ação nova: enviar, mover e criar seguem como hoje.
 - N5. **Atendimento sem ferramentas.** O agente de atendimento continua sem ferramenta nenhuma: quem baixa e transcreve é o app, antes de chamar o modelo.
 - N6. **Logs** nunca trazem conteúdo de mídia, transcrição nem nome de arquivo de anexo.
-- N7. Os botões "Baixar" e "Transcrever" da tela do WhatsApp não mudam.
+- N7. Os botões "Baixar" e "Transcrever" da tela do WhatsApp não mudam. **Revogada em 29/11/2026 pela spec `whatsapp-arquivos` (requisito A1):** documento e figurinha passaram a baixar, e o balão ganhou "Abrir", "Salvar…" e "Mostrar no Finder" (o "Transcrever" continua igual).
 
 ## Telas de impacto no usuário
 - Configurações: interruptor novo (R8).

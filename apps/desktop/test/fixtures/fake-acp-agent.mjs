@@ -66,6 +66,10 @@
 //   resultado e responde com a citação `[Pasta · <pasta>/<caminho>](pasta:<id>)` (com "crie uma pasta" no pedido, pede
 //   `criar_pasta` depois da leitura: o app tem de recusar); "responda ao michel com os documentos" lê o `EMAILS.md` e o
 //   `PASTAS.md` e propõe `email-resposta` com o PDF e o Word como `anexos` e o comprovante em `faltando`.
+//   Contrato 178: os arquivos do WhatsApp (`whatsappFileAnswer`). "abra o pdf que o <nome> mandou" lê a conversa dele e
+//   propõe `whatsapp-arquivo` com o id da conversa e o do PDF mais recente ("mídia <id>" de um `[anexo: documento ….pdf`);
+//   "responda ao michel anexando o pdf que o <nome> mandou" lê também o `EMAILS.md` e propõe `email-resposta` com esse PDF
+//   como anexo `{whatsapp: {conversa, midia}}`.
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -367,6 +371,45 @@ async function pastasAnswer(question, cwd, read, fence) {
   })}`
 }
 
+/**
+ * Contrato 178: os arquivos do WhatsApp no agente falso, como um modelo faria: o id da conversa e o da mídia saem dos
+ * arquivos da pasta (`CONVERSAS-WHATSAPP.md` e o `.md` da conversa), o email do Michel do `EMAILS.md`. `null`: não é
+ * pedido de arquivo do WhatsApp.
+ */
+async function whatsappFileAnswer(question, cwd, read, fence) {
+  const asked = /(abra o pdf|responda ao michel anexando o pdf) que o (\S+?) mandou/i.exec(question)
+  if (!asked) return null
+  const overview = 'CONVERSAS-WHATSAPP.md'
+  if (!readdirSync(cwd).includes(overview)) return 'O WhatsApp não está na pasta desta conversa.'
+  await read(overview)
+  const line = readFileSync(join(cwd, overview), 'utf8')
+    .split('\n')
+    .find((item) => (/^- (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(asked[2].toLowerCase()))
+  const file = line ? / · arquivo: (.+)$/.exec(line)?.[1] : undefined
+  if (!file || !readdirSync(cwd).includes(file)) return `Não achei a conversa de ${asked[2]}.`
+  await read(file)
+  const text = readFileSync(join(cwd, file), 'utf8')
+  const chatId = /^- Id da conversa: (\S+)$/m.exec(text)?.[1]
+  const media = text
+    .split('\n')
+    .map((item) => /\[anexo: documento [^\]]*\.pdf[^\]]* · mídia (\S+?)\]/i.exec(item)?.[1])
+    .filter(Boolean)
+    .at(-1)
+  if (!chatId || !media) return 'Não achei esse PDF na conversa.'
+  if (/abra o pdf/i.test(asked[1])) return `Aqui está o PDF que ele mandou.${fence({ tipo: 'whatsapp-arquivo', conversa: chatId, midia: media, nota: 'O contrato revisado, versão 2.' })}`
+  const emails = 'EMAILS.md'
+  if (!readdirSync(cwd).includes(emails)) return 'O email não está na pasta desta conversa.'
+  await read(emails)
+  const email = emailLines(cwd, emails).find((item) => item.from.toLowerCase().startsWith('michel'))
+  if (!email) return 'Não achei o email do Michel.'
+  return `Preparei a resposta com o PDF do WhatsApp. Confira no cartão.${fence({
+    tipo: 'email-resposta',
+    email: email.ref,
+    texto: 'Oi, Michel.\n\nSegue o contrato revisado.\n\nAbraço,\nAndrew',
+    anexos: [{ whatsapp: { conversa: chatId, midia: media }, pedido: 'contrato revisado' }],
+  })}`
+}
+
 /** Contrato 151: o pedido de mídia em curso: depois de abrir a imagem, pedir `criar_pasta` (a ação que o app recusa). */
 let mediaThenFolder = false
 
@@ -470,6 +513,9 @@ async function assistantAnswer(question, cwd, read) {
       : []
   const byName = (text) => conversations().find((chat) => text.toLowerCase().includes(chat.name.split(' ')[0].toLowerCase()))
   const fence = (json) => `\n\n\`\`\`lap-acao\n${typeof json === 'string' ? json : JSON.stringify(json)}\n\`\`\``
+  // Contrato 178: os arquivos do WhatsApp antes das pastas ("responda ao michel anexando" não é o pedido das pastas).
+  const whatsappFile = await whatsappFileAnswer(question, cwd, read, fence)
+  if (whatsappFile !== null) return whatsappFile
   // Contrato 169: as pastas primeiro (o `criar_pasta` recusado depois da leitura cai na resposta de recusa da mídia).
   const pastas = await pastasAnswer(question, cwd, read, fence)
   if (pastas !== null) return pastas

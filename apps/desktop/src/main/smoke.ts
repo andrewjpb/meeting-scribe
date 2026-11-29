@@ -45,7 +45,9 @@
 // rede) e um índice de pacotes falso numa pasta local (`whatsappChecks`): detectar, instalar, a tela de risco antes
 // do QR, o pareamento, a tela, o SSE, o rascunho pelo agente ACP falso, o envio só com o clique e o "Perguntar" com
 // uma conversa; depois do bloqueio, os canais recusados com o app bloqueado (`whatsappLockCheck`). Nenhum número
-// de verdade é pareado.
+// de verdade é pareado. Contrato 178: depois das pastas do Assistente, os arquivos do WhatsApp (`whatsappArquivoChecks`):
+// Abrir, Salvar… e Mostrar no Finder no balão (Finder e diálogo falsos), o cartão "Arquivo do WhatsApp" e o anexo do
+// WhatsApp no "Responder por email", tudo da ponte falsa.
 //
 // Contrato 23: antes do bloqueio, as Automações (`automationsChecks`) com o agente ACP falso e o relógio do agendador
 // adiantado pelo smoke: os agentes de exemplo, um agente criado pelo formulário com "Testar agora", uma tarefa diária e
@@ -6829,6 +6831,261 @@ async function whatsappMediaCheck(ctx: SmokeContext, win: BrowserWindow, root: s
       cacheModes.every((item) => item === '600') &&
       mode(mediaDir) === '700',
     detail: `m4 antiga: chip com "${old.title}", sem Baixar=${!old.download}; antes do clique nada baixado=${nothingBefore} (${JSON.stringify(before)}); imagem em blob=${image}, sobreposição=${overlay}, Esc fecha=${overlayClosed}; player=${player}, tempo 0:00 / 0:02=${timeShown}, velocidades ${rates.join(' ')}; "Transcrever" com "${transcribeTitle}"; texto no balão=${transcribed}, botão saiu=${buttonGone}; transcripts.json ${mode(transcriptsFile)} igual=${saved === SMOKE_AUDIO_TRANSCRIPT}; uploads ${JSON.stringify(uploads)}; media/ ${mode(mediaDir)} com ${cached.length} arquivos ${cacheModes.join(',')}`,
+  }
+}
+
+/** Contrato 178: os checks dos arquivos do WhatsApp, na ordem do roteiro. */
+const WHATSAPP_ARQUIVO_CHECKS = ['docChip', 'docOpen', 'docSave', 'docReveal', 'docNotOpenable', 'sticker', 'savedReload', 'cartao', 'emailAnexoWhatsApp'] as const
+/**
+ * Contrato 178 (CA11): o que nunca sai no `report.json`: o nome do PDF e o do script do serviço falso. "Bruno" só não sai
+ * no grupo dos arquivos (os outros grupos do WhatsApp já citam o nome fixo do serviço falso).
+ */
+const WHATSAPP_ARQUIVO_PROIBIDOS = ['contrato-revisado', 'script.command']
+/** Contrato 178: o nome do PDF do Bruno no serviço falso (m9). */
+const WA_DOCUMENT_NAME = 'contrato-revisado.pdf'
+
+/** Um check que, se o roteiro quebrar no meio, falha com o erro em vez de parar o smoke (sem nome de arquivo nem caminho). */
+async function whatsappArquivoStep(checks: Record<string, Check>, name: (typeof WHATSAPP_ARQUIVO_CHECKS)[number], run: () => Promise<Check>): Promise<void> {
+  try {
+    checks[name] = await run()
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error).slice(0, 200)
+    checks[name] = { ok: false, detail: `parou com erro: ${[...WHATSAPP_ARQUIVO_PROIBIDOS, 'Bruno'].some((term) => message.includes(term)) || message.includes('/') ? '(erro com caminho omitido)' : message}` }
+  }
+}
+
+/**
+ * Contrato 178 (whatsapp-arquivos D1), com a ponte falsa, as fixtures do Finder e do diálogo de salvar, o agente ACP falso e
+ * a conta do email falso ainda conectada (o email do Michel, do contrato 169):
+ * - `docChip`: o PDF do Bruno (m9) com "Abrir" e "Salvar…" (os prints do balão nos dois temas, antes de qualquer clique);
+ * - `docOpen`: "Abrir" grava em `userData/whatsapp/arquivos/` os mesmos bytes da rota `/media` e abre no app padrão (falso);
+ * - `docSave`: "Salvar…" sugere `~/Downloads/<nome>`, grava no caminho da fixture e mostra "Salvo em ~/Downloads" com
+ *   "Mostrar no Finder" (o print);
+ * - `docReveal`: "Mostrar no Finder" revela o caminho salvo;
+ * - `docNotOpenable`: um `.command` novo do Bruno só com "Salvar…", e o canal do Abrir recusa;
+ * - `sticker`: a figurinha (m10) baixa e aparece como imagem;
+ * - `savedReload`: trocar de conversa e voltar mantém "Salvo em", que o main lista em `scribe:whatsapp-files`;
+ * - `cartao`: "abra o pdf que o bruno mandou" vira o cartão "Arquivo do WhatsApp" (o print), e o "Abrir" dele abre;
+ * - `emailAnexoWhatsApp`: "responda ao michel anexando o pdf…" vira o `email-resposta` com a linha do WhatsApp, e
+ *   "Abrir no Composer" leva o PDF como anexo, sem envio.
+ * Os detalhes levam só números, booleanos e a extensão.
+ */
+async function whatsappArquivoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const fake = ctx.fixtures.email
+  const filesDir = join(ctx.userDataDir, 'whatsapp', 'arquivos')
+  const downloads = join(ctx.userDataDir, 'home', 'Downloads')
+  const savePath = join(downloads, WA_DOCUMENT_NAME)
+  const savePathBefore = ctx.fixtures.savePath
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const M9 = '[data-whatsapp-message="m9"]'
+  const M10 = '[data-whatsapp-message="m10"]'
+  const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+  /** Os `openedFiles` novos depois de `before` (espera até 8 s pelo primeiro). */
+  const openedSince = async (before: number): Promise<SmokeFixtures['openedFiles']> => {
+    for (let attempt = 0; attempt < 80 && ctx.fixtures.openedFiles.length === before; attempt++) await wait(100)
+    await wait(200)
+    return ctx.fixtures.openedFiles.slice(before)
+  }
+  /** A conversa do Bruno aberta na tela do WhatsApp, com o PDF no meio da lista de mensagens. */
+  const openBruno = async (target: WebContents): Promise<boolean> => {
+    await showRoot(target)
+    await waitFor(target, `document.querySelector('${SIDEBAR_ROOT} [data-nav="whatsapp"]')`)
+    await clickNav(target, 'whatsapp')
+    await waitFor(target, `document.querySelectorAll('[data-whatsapp-chat]').length === 3`, 8000)
+    await clickSelector(target, `[data-whatsapp-chat="${WA_BRUNO}"]`)
+    const shown = await waitFor(target, `document.querySelector('[data-whatsapp-conversation="${WA_BRUNO}"] ${M9} [data-wa-document]')`, 8000)
+    await centerIn(target, '[data-whatsapp-messages]', `document.querySelector('${M9}')`)
+    return shown
+  }
+  /** Os bytes da rota `/media` do m9, pelo mesmo canal da tela (o SHA-256 calculado na janela). */
+  const routeHash = (contents: WebContents): Promise<string> =>
+    evaluate<string>(
+      contents,
+      `window.__scribeApi.invoke('scribe:whatsapp-media', { chatId: '${WA_BRUNO}', messageId: 'm9' }).then(async (r) => r.ok ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', r.bytes))].map((b) => b.toString(16).padStart(2, '0')).join('') : '')`,
+    )
+
+  const win = ctx.openWindow({ theme: 'light' })
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  try {
+    await whatsappArquivoStep(checks, 'docChip', async () => {
+      const shown = await openBruno(contents)
+      const view = await evaluate<{ open: boolean; save: boolean; name: boolean; saved: boolean }>(
+        contents,
+        `(() => { const m = document.querySelector('${M9}'); return { open: Boolean(m?.querySelector('[data-wa-open]')), save: Boolean(m?.querySelector('[data-wa-save]')), name: (m?.querySelector('[data-wa-file-name]')?.textContent ?? '') === ${JSON.stringify(WA_DOCUMENT_NAME)}, saved: Boolean(m?.querySelector('[data-wa-saved]')) } })()`,
+      )
+      await settle(contents)
+      shots.push(await capture(win, ctx.outDir, 'whatsapp-arquivo-light'))
+      // O escuro numa janela à parte, com o mesmo balão (ainda sem nada salvo).
+      const dark = ctx.openWindow({ theme: 'dark' })
+      watch(dark)
+      const darkShown = await (async (): Promise<boolean> => {
+        try {
+          await loadAndWait(dark)
+          const opened = await openBruno(dark.webContents)
+          await settle(dark.webContents)
+          shots.push(await capture(dark, ctx.outDir, 'whatsapp-arquivo-dark'))
+          return opened
+        } finally {
+          dark.destroy()
+        }
+      })()
+      return {
+        ok: shown && view.open && view.save && view.name && !view.saved && darkShown,
+        detail: `open=${view.open} save=${view.save} nome=${view.name} salvo=${view.saved} escuro=${darkShown}`,
+      }
+    })
+
+    let pdfHash = ''
+    await whatsappArquivoStep(checks, 'docOpen', async () => {
+      const before = ctx.fixtures.openedFiles.length
+      await clickSelector(contents, `${M9} [data-wa-open]`)
+      const opened = await openedSince(before)
+      const path = opened[0]?.path ?? ''
+      const ext = path.includes('.') ? (path.split('.').pop() ?? '') : ''
+      const naPasta = opened[0]?.action === 'open' && path.startsWith(`${filesDir}/`)
+      pdfHash = await routeHash(contents)
+      const bytesOk = naPasta && existsSync(path) && pdfHash !== '' && sha(readFileSync(path)) === pdfHash
+      const semErro = await evaluate<boolean>(contents, `!document.querySelector('${M9} [data-wa-media-error]')`)
+      return { ok: opened.length === 1 && naPasta && ext === 'pdf' && bytesOk && semErro, detail: `opened=${opened.length} ext=${ext.slice(0, 8)} bytesOk=${bytesOk} naPasta=${naPasta} semErro=${semErro}` }
+    })
+
+    await whatsappArquivoStep(checks, 'docSave', async () => {
+      mkdirSync(downloads, { recursive: true })
+      ctx.fixtures.savePath = savePath
+      const dialogsBefore = ctx.fixtures.saveDialogs.length
+      try {
+        await clickSelector(contents, `${M9} [data-wa-save]`)
+        const shown = await waitFor(contents, `document.querySelector('${M9} [data-wa-saved]') && document.querySelector('${M9} [data-wa-reveal]') && !document.querySelector('${M9} [data-wa-save]')`, 8000)
+        const dialogs = ctx.fixtures.saveDialogs.slice(dialogsBefore)
+        const sugestao = dialogs.length === 1 && dialogs[0] === join(downloads, WA_DOCUMENT_NAME)
+        const gravado = existsSync(savePath) && pdfHash !== '' && sha(readFileSync(savePath)) === pdfHash
+        const rotulo = (await text(contents, `${M9} [data-wa-saved]`)) === 'Salvo em ~/Downloads'
+        await settle(contents)
+        shots.push(await capture(win, ctx.outDir, 'whatsapp-arquivo-salvo-light'))
+        return {
+          ok: shown && sugestao && gravado && rotulo && mode(savePath) === '600',
+          detail: `dialogos=${dialogs.length} sugestaoEmDownloads=${sugestao} gravado=${gravado} modo=${mode(savePath)} salvoEm=${rotulo} finder=${shown}`,
+        }
+      } finally {
+        ctx.fixtures.savePath = savePathBefore
+      }
+    })
+
+    await whatsappArquivoStep(checks, 'docReveal', async () => {
+      const before = ctx.fixtures.openedFiles.length
+      await clickSelector(contents, `${M9} [data-wa-reveal]`)
+      const opened = await openedSince(before)
+      const reveal = opened.length === 1 && opened[0]?.action === 'reveal' && opened[0].path === savePath
+      return { ok: reveal, detail: `aberturas=${opened.length} reveal=${opened[0]?.action === 'reveal'} caminhoSalvo=${opened[0]?.path === savePath}` }
+    })
+
+    await whatsappArquivoStep(checks, 'docNotOpenable', async () => {
+      const incoming = (await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', type: 'document', media: { name: 'script.command', mime: 'application/octet-stream', size: 64 } })) as { id?: string }
+      const id = incoming.id ?? ''
+      const message = `[data-whatsapp-message="${id}"]`
+      const shown = Boolean(id) && (await waitFor(contents, `document.querySelector('${message} [data-wa-document] [data-wa-save]')`, 8000))
+      const semAbrir = await evaluate<boolean>(contents, `!document.querySelector('${message} [data-wa-open]')`)
+      const before = ctx.fixtures.openedFiles.length
+      const pelaPonte = await evaluate<{ ok?: boolean; error?: string }>(contents, `window.__scribeApi.invoke('scribe:whatsapp-file-open', { chatId: '${WA_BRUNO}', messageId: '${id}' })`)
+      await wait(300)
+      const nadaAberto = ctx.fixtures.openedFiles.length === before
+      return {
+        ok: shown && semAbrir && pelaPonte.ok === false && pelaPonte.error === 'not-openable' && nadaAberto,
+        detail: `save=${shown} open=${!semAbrir} canalRecusa=${pelaPonte.error === 'not-openable'} nadaAberto=${nadaAberto}`,
+      }
+    })
+
+    await whatsappArquivoStep(checks, 'sticker', async () => {
+      await centerIn(contents, '[data-whatsapp-messages]', `document.querySelector('${M10}')`)
+      const baixar = await evaluate<boolean>(contents, `Boolean(document.querySelector('${M10} [data-wa-download]'))`)
+      await clickSelector(contents, `${M10} [data-wa-download]`)
+      const image = await waitFor(contents, `(() => { const img = document.querySelector('${M10} img[data-wa-image]'); return img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0 })()`, 8000)
+      // A figurinha não tem a linha de Abrir e Salvar… (contrato 175): só a imagem.
+      const acoes = await evaluate<boolean>(contents, `Boolean(document.querySelector('${M10} [data-wa-file-actions]'))`)
+      return { ok: baixar && image && !acoes, detail: `baixar=${baixar} imagem=${image} linhaDeAcoes=${acoes}` }
+    })
+
+    await whatsappArquivoStep(checks, 'savedReload', async () => {
+      await clickSelector(contents, `[data-whatsapp-chat="${WA_ANA}"]`)
+      const outra = await waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message]') && !document.querySelector('${M9}')`, 8000)
+      await clickSelector(contents, `[data-whatsapp-chat="${WA_BRUNO}"]`)
+      const voltou = await waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${WA_BRUNO}"] ${M9} [data-wa-document]')`, 8000)
+      const salvo = await waitFor(contents, `(document.querySelector('${M9} [data-wa-saved]')?.textContent ?? '') === 'Salvo em ~/Downloads' && document.querySelector('${M9} [data-wa-reveal]')`, 5000)
+      const listado = await evaluate<boolean>(
+        contents,
+        `window.__scribeApi.invoke('scribe:whatsapp-files', { chatId: '${WA_BRUNO}' }).then((list) => list.length === 1 && list[0].messageId === 'm9' && list[0].saved.folderLabel === '~/Downloads')`,
+      )
+      return { ok: outra && voltou && salvo && listado, detail: `outraConversa=${outra} voltou=${voltou} salvoEm=${salvo} listadoPeloMain=${listado}` }
+    })
+
+    // O Assistente com o agente ACP falso, numa conversa nova (o WhatsApp e o email como fontes, como no contrato 151).
+    await evaluate(contents, "window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'acp' }).then(() => true)")
+    const ask = async (question: string): Promise<{ done: boolean; answer: string }> => {
+      const before = await evaluate<number>(contents, `document.querySelectorAll('[data-chat-message="assistant"]:not([data-chat-streaming])').length`)
+      await setValue(contents, '[data-chat-input]', question)
+      await pressEnterIn(contents, '[data-chat-input]')
+      const done = await waitFor(contents, `${CHAT_DONE} && document.querySelectorAll('[data-chat-message="assistant"]:not([data-chat-streaming])').length > ${before}`, 40_000)
+      return { done, answer: await evaluate<string>(contents, LAST_ANSWER) }
+    }
+    await showAssistantLevel(contents)
+    await clickSelector(contents, '[data-action="chat-new"]')
+    await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+
+    await whatsappArquivoStep(checks, 'cartao', async () => {
+      const reply = await ask('Abra o PDF que o Bruno mandou')
+      const card = `[...document.querySelectorAll('[data-chat-action="whatsapp-arquivo"]')].at(-1)`
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const view = await evaluate<{ name: boolean; open: boolean; chat: boolean }>(
+        contents,
+        `(() => { const c = ${card}; return { name: (c?.querySelector('[data-chat-file-name]')?.textContent ?? '') === ${JSON.stringify(WA_DOCUMENT_NAME)}, open: Boolean(c?.querySelector('[data-chat-file-open]')), chat: c?.getAttribute('data-chat-action-chat') === '${WA_BRUNO}' } })()`,
+      )
+      await centerIn(contents, '[data-chat-scroll]', card)
+      await evaluate(contents, `document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+      await settle(contents)
+      shots.push(await capture(win, ctx.outDir, 'assistente-whatsapp-arquivo-light'))
+      const before = ctx.fixtures.openedFiles.length
+      await evaluate(contents, `${card}?.querySelector('[data-chat-file-open]')?.click(), true`)
+      const opened = await openedSince(before)
+      const abriu = opened.length === 1 && opened[0]?.action === 'open' && (opened[0]?.path ?? '').startsWith(`${filesDir}/`)
+      const feito = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done'`, 5000)
+      return {
+        ok: reply.done && shown && view.name && view.open && view.chat && abriu && feito,
+        detail: `resposta=${reply.done} cartao=${shown} nome=${view.name} abrir=${view.open} conversa=${view.chat} aberturas=${opened.length} naPasta=${abriu} done=${feito}`,
+      }
+    })
+
+    await whatsappArquivoStep(checks, 'emailAnexoWhatsApp', async () => {
+      // O email do Michel (contrato 169) ainda na Caixa de Entrada; se não estiver, entregue de novo.
+      const accountId = await evaluate<string>(contents, `window.__scribeApi.invoke('scribe:email-accounts').then((list) => list[0]?.account.id ?? '')`)
+      const hasEmail = (): Promise<boolean> => evaluate<boolean>(contents, `window.__scribeApi.invoke('scribe:email-messages', { accountId: '${accountId}' }).then((list) => list.some((item) => item.subject === ${JSON.stringify(PASTAS_EMAIL.subject)}))`)
+      if (!(await hasEmail())) {
+        await fake.deliver(PASTAS_EMAIL)
+        for (let attempt = 0; attempt < 50 && !(await hasEmail()); attempt++) await wait(200)
+      }
+      const sentAt = fake.sent.length
+      const reply = await ask('Responda ao Michel anexando o PDF que o Bruno mandou')
+      const card = `[...document.querySelectorAll('[data-chat-action="email-resposta"]')].at(-1)`
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const view = await evaluate<{ attachments: string; whatsapp: number; name: boolean; send: boolean }>(
+        contents,
+        `(() => { const c = ${card}; return { attachments: c?.getAttribute('data-email-reply-attachments') ?? '', whatsapp: c?.querySelectorAll('[data-email-reply-source="whatsapp"]').length ?? 0, name: (c?.querySelector('[data-email-reply-source="whatsapp"] [data-email-reply-name]')?.textContent ?? '').includes(${JSON.stringify(WA_DOCUMENT_NAME)}), send: Boolean(c?.querySelector('[data-action="chat-action-email-send"]')) } })()`,
+      )
+      await evaluate(contents, `${card}?.querySelector('[data-email-reply-open-composer]')?.click(), true`)
+      const composer = await waitFor(contents, `${routeIs('email')} && document.querySelector('[data-email-composer="reply"]')`, 8000)
+      const chips = composer ? ((await waitFor(contents, `document.querySelectorAll('[data-email-compose-attachments] li').length === 1`, 8000)) ? 1 : await evaluate<number>(contents, `document.querySelectorAll('[data-email-compose-attachments] li').length`)) : 0
+      await wait(300)
+      const emailSendCalls = fake.sent.length - sentAt
+      return {
+        ok: reply.done && shown && view.attachments === '1' && view.whatsapp === 1 && view.name && !view.send && composer && chips === 1 && emailSendCalls === 0,
+        detail: `resposta=${reply.done} cartao=${shown} anexos=${Number(view.attachments)} linhaWhatsApp=${view.whatsapp} nome=${view.name} semEnviar=${!view.send} composer=${composer} chips=${chips} emailSendCalls=${emailSendCalls}`,
+      }
+    })
+  } finally {
+    ctx.fixtures.savePath = savePathBefore
+    await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`).catch(() => undefined)
+    win.destroy()
   }
 }
 
@@ -18891,6 +19148,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const midia: Record<string, Check> = {}
   // Contrato 169: as pastas do Assistente.
   const pastas: Record<string, Check> = {}
+  /** Contrato 178: os arquivos do WhatsApp (balão, cartão e anexo do email). */
+  const whatsappArquivo: Record<string, Check> = {}
   /** Contrato 126: as reuniões gravadas no laço por tema (uma por tema, com o resumo falso), para o Resumo com as tarefas. */
   const gravadas: Meeting[] = []
   let analysisMeasured: AnalysisMeasured | null = null
@@ -19390,6 +19649,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // bloqueio (que recusa os canais das pastas). Termina com a pasta sintética na lista e a fonte só na conversa dela.
     await pastasChecks(ctx, watch, pastas, screenshots)
 
+    // Contrato 178: os arquivos do WhatsApp, com o WhatsApp falso, o agente ACP falso e a conta do email falso ainda
+    // conectados (o email do Michel do contrato 169); antes do bloqueio (que recusa os canais novos pelo prefixo).
+    await whatsappArquivoChecks(ctx, watch, whatsappArquivo, screenshots)
+
     // Contrato 158: o Painel de e-mail com a INBOX falsa só com as 6 mensagens dele (o resto volta no fim); antes do
     // bloqueio. Termina com a análise ligada e as 6 lidas em "Newsletters".
     await emailDashboardChecks(ctx, watch, email, screenshots, failures)
@@ -19589,6 +19852,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 169: as pastas do Assistente.
   for (const [name, check] of Object.entries(pastas)) if (!check.ok) failures.push(`pastas ${name}: ${check.detail}`)
   for (const name of PASTAS_CHECKS) if (!pastas[name]) failures.push(`pastas ${name}: não executado`)
+  // Contrato 178: os arquivos do WhatsApp.
+  for (const [name, check] of Object.entries(whatsappArquivo)) if (!check.ok) failures.push(`whatsapp-arquivo ${name}: ${check.detail}`)
+  for (const name of WHATSAPP_ARQUIVO_CHECKS) if (!whatsappArquivo[name]) failures.push(`whatsapp-arquivo ${name}: não executado`)
   for (const [name, check] of Object.entries(invite)) if (!check.ok) failures.push(`convites ${name}: ${check.detail}`)
   for (const name of ['convite-1', 'convite-2', 'convite-3', 'convite-4', 'convite-5', 'convite-6', 'convite-7', 'convite-8', 'convite-9', 'convite-10', 'convite-11', 'convite-estados', 'convite-lista', 'convite-configuracoes', 'convite-regra-1', 'convite-regra-2', 'convite-regra-3', 'convite-sugestao-4', 'convite-sugestao-5']) if (!invite[name]) failures.push(`convites ${name}: não executado`)
   for (const [name, check] of Object.entries(lock)) if (!check.ok) failures.push(`bloqueio ${name}: ${check.detail}`)
@@ -19656,7 +19922,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 164: o `configuracoes-claude-midia-light` do contrato 151 saiu do +1 acima e foi para `SCREENS`, com o escuro.
   // Contrato 169: +8 telas (as Configurações com a pasta e com a recusa, o Contexto com a linha Pastas ligada e vazia, a
   // resposta com a citação, o cartão com anexos, o cartão aberto e o Composer com os anexos, nos dois temas), em `SCREENS`.
-  const expectedShots = SCREENS.length * THEMES.length + 251
+  // Contrato 178: +4 (o balão do PDF com Abrir e Salvar…, nos dois temas; o balão depois de salvo e o cartão "Arquivo do
+  // WhatsApp" do Assistente, no claro).
+  const expectedShots = SCREENS.length * THEMES.length + 255
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -19733,14 +20001,23 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     midia,
     // Contrato 169: só números e booleanos (nenhum nome de arquivo, de pasta ou conteúdo).
     pastas,
+    // Contrato 178: só números, booleanos e a extensão (nenhum nome de arquivo nem de conversa).
+    whatsappArquivo,
     instagramFakeCalls: ctx.fixtures.instagram.calls,
     s3FakeCalls: ctx.fixtures.s3.calls,
     // Contrato 23: os resultados, as notificações, o Dock e os itens de login substitutos; nenhum texto de reunião.
     automations,
     automationsFixtures: { notifications: ctx.fixtures.automations.notifications.map((notice) => notice.title), trayImages: ctx.fixtures.automations.trayImages, dock: ctx.fixtures.automations.dock, loginItems: ctx.fixtures.automations.loginItems, quitRequests: ctx.fixtures.automations.quitRequests },
     meetingFolder: folderFiles(defaultMeetingFolder(ctx)).map((file) => ({ ...file, name: redactCalendar(file.name) })),
-    // Contrato 169: o arquivo revelado das pastas do Assistente sai sem o nome.
-    openedFiles: ctx.fixtures.openedFiles.map((item) => ({ action: item.action, file: item.path.includes('/smoke-pastas/') ? '(arquivo das pastas do Assistente)' : redactCalendar(basename(item.path)) })),
+    // Contrato 169: o arquivo revelado das pastas do Assistente sai sem o nome. Contrato 178: o do WhatsApp também.
+    openedFiles: ctx.fixtures.openedFiles.map((item) => ({
+      action: item.action,
+      file: item.path.includes('/smoke-pastas/')
+        ? '(arquivo das pastas do Assistente)'
+        : item.path.startsWith(join(ctx.userDataDir, 'whatsapp', 'arquivos')) || WHATSAPP_ARQUIVO_PROIBIDOS.some((term) => basename(item.path).includes(term))
+          ? '(arquivo do WhatsApp)'
+          : redactCalendar(basename(item.path)),
+    })),
     claudeFakeSpawns: ctx.fixtures.claudeSpawns.map((spawn) => ({ ...spawn, args: spawn.args.filter((arg) => arg.startsWith('--')) })),
     openedExternally: ctx.fixtures.openedUrls.map(redactCalendar),
     updateFixtureCalls: ctx.fixtures.updates.calls,
@@ -19770,6 +20047,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 169 (CA2): nenhum nome da pasta sintética nem do email do Michel no relatório.
   const pastasLeaked = PASTAS_PROIBIDOS.filter((term) => JSON.stringify(report).includes(term))
   if (pastasLeaked.length) failures.push(`${pastasLeaked.length} nome(s) da pasta sintética ou do email do Michel no relatório`)
+  // Contrato 178 (CA11): nenhum nome de arquivo do WhatsApp no relatório, e nem o do Bruno nos checks dos arquivos.
+  const whatsappArquivoLeaked = WHATSAPP_ARQUIVO_PROIBIDOS.filter((term) => JSON.stringify(report).includes(term)).length + (JSON.stringify(whatsappArquivo).includes('Bruno') ? 1 : 0)
+  if (whatsappArquivoLeaked) failures.push(`${whatsappArquivoLeaked} nome(s) de arquivo ou de conversa do WhatsApp no relatório`)
   writeFileSync(join(ctx.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
 
   clearTimeout(timer)
