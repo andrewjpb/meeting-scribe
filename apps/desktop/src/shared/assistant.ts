@@ -18,12 +18,15 @@
 // Contrato 163: os cartões da triagem do WhatsApp (`triagem-agente`, `triagem-etiqueta`), pelo canal único
 // `scribe:chat-action-triagem`; a triagem só etiqueta: nenhum dos dois envia mensagem. O "Abrir" ganha Notificações e as
 // abas do WhatsApp como alvo.
+// Contrato 176: o arquivo de uma mensagem do WhatsApp (`whatsapp-arquivo`); o cartão chama os canais `scribe:whatsapp-file-*`
+// e grava o estado pelo `scribe:chat-action-state`. Nada é enviado daqui.
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
 import type { Chat } from './chat'
 import { CAPTION_MAX } from './redes-rules'
 import { EMAIL_ATTACH_MAX_FILES, type EmailOutgoingAttachment } from './email'
 import type { WhatsAppNavigationState } from './routes'
 import type { Etiqueta, TriagemAba, TriagemAmbito } from './triagem'
+import type { WhatsAppFileError, WhatsAppMessageType } from './whatsapp'
 
 /** Linguagem da cerca do bloco de ação: ```lap-acao ... ```. */
 export const ACTION_FENCE = 'lap-acao'
@@ -65,6 +68,10 @@ export const FUNIL_CARD_NOTA_MAX = 1000
 export const FUNIL_CARD_CONTATOS_MAX = 10
 /** A frase do erro de um cartão `failed`. */
 export const CHAT_ACTION_ERROR_MAX = 300
+/** Contrato 176: a nota do cartão do arquivo do WhatsApp. */
+export const WHATSAPP_FILE_NOTE_MAX = 300
+/** Contrato 176: a pasta onde o arquivo foi salvo, como o main devolve (`~/Downloads`). */
+export const WHATSAPP_FILE_FOLDER_LABEL_MAX = 200
 /**
  * Contrato 76: a legenda que o cartão do rascunho aceita (em unidades UTF-16). Acima dos 2.200 caracteres do Instagram o
  * cartão aparece com o contador marcando o problema (dá para editar); acima disto, o bloco fica como texto.
@@ -139,6 +146,8 @@ export const CHAT_ACTION_KINDS = [
   // Contrato 163.
   'triagem-agente',
   'triagem-etiqueta',
+  // Contrato 176.
+  'whatsapp-arquivo',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -549,6 +558,25 @@ export interface ChatActionTriagemEtiqueta extends ActionBase {
   error: string | null
 }
 
+/**
+ * Contrato 176: o arquivo de uma mensagem do WhatsApp. Nome, tipo, tamanho e conversa lidos do app quando a resposta
+ * terminou (nunca do texto do modelo); o caminho fica só no main. `done` depois de abrir ou salvar (o cartão continua com
+ * as ações); `savedFolderLabel`: a pasta onde foi salvo (`~/Downloads`), `null` enquanto não salvo; `failed` com a frase
+ * em `error` quando a ação falhou.
+ */
+export interface WhatsAppFileAction extends ActionBase {
+  kind: 'whatsapp-arquivo'
+  chatId: string
+  messageId: string
+  name: string
+  mediaKind: WhatsAppMessageType
+  size: number | null
+  chatName: string
+  note?: string | null | undefined
+  savedFolderLabel: string | null
+  error: string | null
+}
+
 export type ChatAction =
   | ReminderAction
   | WhatsAppReplyAction
@@ -570,6 +598,7 @@ export type ChatAction =
   | ChatActionTarefaAdiar
   | ChatActionTriagemAgente
   | ChatActionTriagemEtiqueta
+  | WhatsAppFileAction
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar
@@ -668,8 +697,13 @@ export type ChatActionTriagemRequest = ChatActionRef
  * Automações (`task-created`).
  */
 export interface ChatActionStateRequest extends ChatActionRef {
-  state: 'dismissed' | 'sent' | 'task-created'
+  /** Contrato 176: `file-opened`, `file-saved` e `file-failed` no cartão `whatsapp-arquivo`, depois do `scribe:whatsapp-file-*`. */
+  state: 'dismissed' | 'sent' | 'task-created' | 'file-opened' | 'file-saved' | 'file-failed'
   text?: string | undefined
+  /** Contrato 176 (`file-saved`): a pasta devolvida pelo `scribe:whatsapp-file-save` (`~/Downloads`). */
+  folderLabel?: string | undefined
+  /** Contrato 176 (`file-failed`): o erro devolvido pelo canal; o main escreve a frase. */
+  error?: Exclude<WhatsAppFileError, 'cancelled'> | undefined
 }
 
 /**

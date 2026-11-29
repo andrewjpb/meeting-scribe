@@ -105,7 +105,8 @@ interface ChatState {
   /** Contrato 25: "Criar lembrete" num cartão (com a data e o texto do "Editar", quando mudaram). */
   createReminder: (ref: ChatActionRef, edit?: { at?: string; text?: string }) => Promise<ChatActionResult>
   /** Contrato 25: "Descartar", "Enviada" (depois do envio do WhatsApp) e "Agendamento criado". */
-  setActionState: (ref: ChatActionRef, state: ChatActionStateRequest['state'], text?: string) => Promise<ChatActionResult>
+  /** Contrato 176: `file` leva a pasta (`file-saved`) ou o erro (`file-failed`) do cartão do arquivo do WhatsApp. */
+  setActionState: (ref: ChatActionRef, state: ChatActionStateRequest['state'], text?: string, file?: Pick<ChatActionStateRequest, 'folderLabel' | 'error'>) => Promise<ChatActionResult>
   /** Contrato 78: "Pôr na agenda" (e "Tentar de novo"), na agenda escolhida e com o que o "Editar" mudou. */
   createEvent: (ref: ChatActionRef, calendarId: string, fields?: ChatActionEventFields) => Promise<ChatActionResult>
   /** Contrato 78: "Salvar" (`update`, com a hora e o texto do "Editar") ou "Apagar lembrete" (`delete`). */
@@ -376,9 +377,15 @@ export const useChat = create<ChatState>()((set, get) => {
       }
     },
 
-    setActionState: async (ref, state, text) => {
+    setActionState: async (ref, state, text, file) => {
       try {
-        const result = await window.__scribeApi.invoke('scribe:chat-action-state', { ...ref, state, ...(text !== undefined ? { text } : {}) })
+        const result = await window.__scribeApi.invoke('scribe:chat-action-state', {
+          ...ref,
+          state,
+          ...(text !== undefined ? { text } : {}),
+          ...(file?.folderLabel !== undefined ? { folderLabel: file.folderLabel } : {}),
+          ...(file?.error !== undefined ? { error: file.error } : {}),
+        })
         if (result.ok) keepChat(result.chat)
         return result
       } catch {

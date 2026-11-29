@@ -1,7 +1,7 @@
 // Contrato 174: o nome do arquivo de uma mensagem do WhatsApp é dado de quem mandou. Antes de virar arquivo no Mac
 // (no cache do "Abrir" ou no "Salvar…"), fica só o último segmento, sem caracteres de controle, sem ponto no começo e
 // com no máximo 120 caracteres, mantendo a extensão.
-import { WHATSAPP_OPENABLE_EXTENSIONS, type WhatsAppMessageType } from './whatsapp'
+import { WHATSAPP_OPENABLE_EXTENSIONS, type WhatsAppFileError, type WhatsAppMessageType } from './whatsapp'
 
 /** O maior nome gravado, com a extensão. */
 export const WHATSAPP_FILE_NAME_MAX = 120
@@ -83,4 +83,27 @@ export function safeFileName(name: string | null, mime: string | null, kind: Wha
 export function isOpenableFileName(name: string): boolean {
   const extension = fileExtension(name)?.toLowerCase()
   return extension !== undefined && (WHATSAPP_OPENABLE_EXTENSIONS as readonly string[]).includes(extension)
+}
+
+/**
+ * Contrato 176: a frase de um erro de Abrir, Salvar… ou Mostrar no Finder (o `cancelled` não mostra nada). As três novas
+ * do contrato 175; as da mídia (`too-big`, `gone`, `unavailable`) são as mesmas do `mediaErrorText` da tela do WhatsApp.
+ */
+export function whatsappFileErrorText(error: Exclude<WhatsAppFileError, 'cancelled'>): string {
+  switch (error) {
+    case 'not-openable':
+      return 'Esse tipo de arquivo não abre pelo app; salve e abra você mesmo.'
+    case 'open-failed':
+      return 'O Mac não conseguiu abrir o arquivo.'
+    case 'write-failed':
+      return 'Não foi possível gravar o arquivo.'
+    case 'missing':
+      return 'Arquivo não encontrado'
+    case 'gone':
+      return 'Este arquivo não está mais disponível no WhatsApp'
+    case 'too-big':
+      return 'Arquivo grande demais'
+    case 'unavailable':
+      return 'Não foi possível baixar agora. Tente de novo.'
+  }
 }

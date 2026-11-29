@@ -60,6 +60,8 @@ import {
   REMINDER_TEXT_MAX,
   TRIAGEM_AGENTE_ACOES,
   TRIAGEM_AGENTE_AVISOS,
+  WHATSAPP_FILE_FOLDER_LABEL_MAX,
+  WHATSAPP_FILE_NOTE_MAX,
 } from '../../shared/assistant'
 import { FUNIL_ETAPA_NOME_MAX, FUNIL_NOME_MAX, FUNIL_NOTAS_MAX } from '../../shared/funil'
 import { TRIAGEM_AMBITOS, TRIAGEM_ESPERA_SEG } from '../../shared/triagem'
@@ -71,7 +73,7 @@ import { automationIdSchema, scheduleSchema } from '../../shared/automations-sch
 import { MCP_SERVERS_MAX } from '../../shared/mcp'
 import { PUBLICATION_ID_PATTERN, REDES_ACCOUNT_ID_PATTERN } from '../../shared/redes'
 import { CHAT_MODELS } from '../../shared/settings-defaults'
-import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_DEFAULT_SCOPE_DAYS, WHATSAPP_SCOPE_CHATS_MAX, WHATSAPP_SCOPE_DAYS, WHATSAPP_SEND_TEXT_MAX } from '../../shared/whatsapp'
+import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_DEFAULT_SCOPE_DAYS, WHATSAPP_DOWNLOADABLE_KINDS, WHATSAPP_MESSAGE_ID_PATTERN, WHATSAPP_SCOPE_CHATS_MAX, WHATSAPP_SCOPE_DAYS, WHATSAPP_SEND_TEXT_MAX } from '../../shared/whatsapp'
 
 export const CHATS_DIR = 'chats'
 
@@ -477,6 +479,22 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       depois: z.object({ urgente: z.boolean(), ambito: z.enum(TRIAGEM_AMBITOS).nullable() }).strict(),
       pedido: z.object({ urgente: z.boolean().nullable(), ambito: z.enum([...TRIAGEM_AMBITOS, 'nenhum']).nullable() }).strict(),
       avisos: z.array(z.literal('conversa-nao-encontrada')).max(1),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
+  // Contrato 176: o arquivo de uma mensagem do WhatsApp (sem caminho: só o nome e a pasta onde foi salvo, com `~`).
+  z
+    .object({
+      kind: z.literal('whatsapp-arquivo'),
+      ...actionBase,
+      chatId: chatIdOfWhatsApp,
+      messageId: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN),
+      name: z.string().max(1000),
+      mediaKind: z.enum(WHATSAPP_DOWNLOADABLE_KINDS),
+      size: z.number().int().min(0).nullable(),
+      chatName: z.string().max(200),
+      note: z.string().max(WHATSAPP_FILE_NOTE_MAX).nullable().optional(),
+      savedFolderLabel: z.string().max(WHATSAPP_FILE_FOLDER_LABEL_MAX).nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),

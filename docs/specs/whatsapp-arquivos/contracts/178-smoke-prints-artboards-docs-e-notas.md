@@ -25,8 +25,10 @@ Caminhos relativos a `apps/desktop/src` salvo indicação. Modelos: `whatsappMed
 - **CA11** `pnpm gates` da raiz verde; `report.json` sem `failures`; `apps/desktop/out/` só com `main`, `preload`, `renderer`, `smoke`; nenhum download real (tudo da ponte fake); `detail` sem nome de arquivo nem de conversa (extensão fixa pode). Guarda: o smoke reprova se o `report.json` citar `contrato-revisado` ou `Bruno` (como a guarda de `pastasLeaked`).
 - **CA12** Docs do item Superfície todos atualizados; nenhum código de produto além do smoke e das fixtures.
 
+- **CA13 (limpeza aprovada na revisão do 176)**: em `renderer/src/features/whatsapp/media.ts`, `fileErrorText` passa a delegar a `whatsappFileErrorText` de `@shared/whatsapp-files` (`error === 'cancelled' ? null : whatsappFileErrorText(error)`), removendo as frases duplicadas; `mediaErrorText` continua (a transcrição usa). Testes existentes continuam verdes.
+
 ## Fora de escopo
-- Qualquer mudança de produto: achou bug, relate; não conserte.
+- Qualquer outra mudança de produto: achou bug, relate; não conserte.
 
 ## Gates
 `pnpm gates` (da raiz do worktree, tela desbloqueada, `caffeinate -d -i -u` em paralelo). Relatório: checks com `detail`, prints novos e contagem total, arquivos tocados, o que não foi feito, bugs vistos. Não commitar.

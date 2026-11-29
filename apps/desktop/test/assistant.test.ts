@@ -1692,4 +1692,12 @@ describe('contrato 163 (CA8): a triagem do WhatsApp na instrução', () => {
     expect(WHEN_LOCKED['scribe:chat-action-triagem']).toBe('refused')
     expect(INVOKE_CHANNELS).toContain('scribe:chat-action-triagem')
   })
+
+  it('contrato 176: o cartão do arquivo do WhatsApp entra na lista e usa os canais do 174, recusados com o app bloqueado', () => {
+    expect(CHAT_ACTION_KINDS).toContain('whatsapp-arquivo')
+    for (const channel of ['scribe:whatsapp-file-open', 'scribe:whatsapp-file-save', 'scribe:whatsapp-file-reveal', 'scribe:chat-action-state'] as const) {
+      expect(INVOKE_CHANNELS).toContain(channel)
+      expect(WHEN_LOCKED[channel]).toBe('refused')
+    }
+  })
 })

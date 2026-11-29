@@ -1832,6 +1832,8 @@ function createAppServices(userData: string): AppServices {
       return { status, agent: situacao.agent, task: situacao.task }
     },
     triagemEtiquetas: async () => (lockService?.isLocked() ? null : triagemStore.list()),
+    // Contrato 176: a mídia da mensagem do cartão do arquivo, pelo mesmo `findMedia` dos `scribe:whatsapp-file-*`.
+    whatsappMedia: async (chatId: string, messageId: string) => (lockService?.isLocked() ? null : whatsapp.findMedia(chatId, messageId)),
     now: Date.now,
     timeZone,
   }

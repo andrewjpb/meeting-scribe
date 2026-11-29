@@ -30,6 +30,9 @@
 // Contrato 163: a triagem do WhatsApp. `triagem-agente` lê o agente e a tarefa da triagem nas Automações e, no clique, cria
 // pelo modelo pronto, edita, pausa ou retoma pelas funções injetadas das Automações; `triagem-etiqueta` lê a conversa e a
 // etiqueta de agora e, no clique, grava pelo `set` da triagem (a escolha do dono). Nenhum dos dois envia mensagem.
+// Contrato 176: o arquivo de uma mensagem do WhatsApp (`whatsapp-arquivo`). O modelo só escreve a conversa e o id da
+// mensagem; o main confere pela ponte (`findMedia`) que ela tem mídia que baixa e lê o nome, o tipo, o tamanho e a conversa.
+// O clique no cartão vai direto aos `scribe:whatsapp-file-*`; aqui só grava o estado depois (aberto, salvo, falhou).
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -96,6 +99,8 @@ import {
   triagemEtiquetaText,
   triagemTabOpenLabel,
   WHATSAPP_CHOICES_MAX,
+  WHATSAPP_FILE_FOLDER_LABEL_MAX,
+  WHATSAPP_FILE_NOTE_MAX,
   type ChatAction,
   type ChatActionCalendar,
   type ChatActionEvent,
@@ -141,7 +146,15 @@ import { SETTINGS_TABS } from '../../shared/routes'
 import { TAREFA_DETALHE_MAX, TAREFA_ID_CURTO, TAREFA_TITULO_MAX, type Tarefa } from '../../shared/tarefas'
 import { chipsDe, etiquetaVazia, TRIAGEM_ESPERA_SEG, type Etiqueta, type EtiquetaPatch, type TriagemStatus } from '../../shared/triagem'
 import { diaNoFuso, diaValido } from '../../shared/tarefas-logic'
-import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_SEND_TEXT_MAX, type WhatsAppChatKind } from '../../shared/whatsapp'
+import {
+  WHATSAPP_CHAT_ID_PATTERN,
+  WHATSAPP_DOWNLOADABLE_KINDS,
+  WHATSAPP_MESSAGE_ID_PATTERN,
+  WHATSAPP_SEND_TEXT_MAX,
+  type WhatsAppChatKind,
+  type WhatsAppMedia,
+} from '../../shared/whatsapp'
+import { safeFileName, whatsappFileErrorText } from '../../shared/whatsapp-files'
 import { normalizeWhen } from '../invites/map'
 import type { MacCalendar } from '../mac-calendar/process'
 import type { MacCalendarCreateArgs, MacCalendarError } from '../mac-calendar/protocol'
@@ -290,6 +303,8 @@ const proposedSchema = z.discriminatedUnion('tipo', [
   z
     .object({ tipo: z.literal('triagem-etiqueta'), chatId: whatsappChatId, urgente: z.boolean().optional(), ambito: z.enum(['pessoal', 'profissional', 'nenhum']).optional() })
     .refine((value) => value.urgente !== undefined || value.ambito !== undefined, 'urgente ou ambito'),
+  // Contrato 176: `midia` é o id da mensagem (o que vem depois de "mídia" na linha do anexo).
+  z.object({ tipo: z.literal('whatsapp-arquivo'), conversa: whatsappChatId, midia: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN), nota: funilOpcional(WHATSAPP_FILE_NOTE_MAX) }),
 ])
 type Proposed = z.infer<typeof proposedSchema>
 type FunilProposed = Extract<Proposed, { tipo: ChatActionFunil['kind'] }>
@@ -327,6 +342,8 @@ export interface ActionResolver {
   triagem?: () => Promise<{ status: TriagemStatus; agent: Agent | null; task: ScheduledTask | null } | null>
   /** Contrato 163: as etiquetas de agora, por conversa; `null` com o app bloqueado. */
   triagemEtiquetas?: () => Promise<Readonly<Record<string, Etiqueta>> | null>
+  /** Contrato 176: a mídia de uma mensagem da conversa (o `findMedia` da ponte); `null` se não existe ou bloqueado. */
+  whatsappMedia?: (chatId: string, messageId: string) => Promise<WhatsAppMedia | null>
   now: () => number
   timeZone: () => string
   newId?: () => string
@@ -1060,6 +1077,26 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
         error: null,
       }
     }
+    // Contrato 176: só a mensagem que existe na conversa, com mídia de um tipo que baixa e as chaves guardadas.
+    case 'whatsapp-arquivo': {
+      const chat = await resolver.whatsappChat?.(proposed.conversa).catch(() => null)
+      if (!chat) return null
+      const media = await resolver.whatsappMedia?.(proposed.conversa, proposed.midia).catch(() => null)
+      if (!media || media.downloadable !== true || !(WHATSAPP_DOWNLOADABLE_KINDS as readonly string[]).includes(media.kind)) return null
+      return {
+        ...base,
+        kind: 'whatsapp-arquivo',
+        chatId: proposed.conversa,
+        messageId: proposed.midia,
+        name: safeFileName(media.name, media.mime, media.kind),
+        mediaKind: media.kind,
+        size: media.size !== null && Number.isInteger(media.size) && media.size >= 0 ? media.size : null,
+        chatName: chat.name.slice(0, 200),
+        note: proposed.nota,
+        savedFolderLabel: null,
+        error: null,
+      }
+    }
   }
 }
 
@@ -1156,6 +1193,9 @@ export function actionsHistory(actions: readonly ChatAction[] | undefined): stri
         const chips = chipsDe({ ...etiquetaVazia(0), ...action.depois })
         return `- etiquetar a conversa ${action.chat?.name ?? action.chatId} como ${chips.length ? chips.join(' · ') : 'sem etiqueta'} (${state})`
       }
+      // Contrato 176.
+      case 'whatsapp-arquivo':
+        return `- arquivo "${action.name}" da conversa do WhatsApp ${action.chatName}${action.savedFolderLabel ? `, salvo em ${action.savedFolderLabel}` : ''} (${state})`
     }
   })
   return ['[Cartões propostos nesta resposta:', ...lines, ']'].join('\n')
@@ -1292,7 +1332,26 @@ const refFields = { chatId: chatIdSchema, index: z.number().int().min(0).max(10_
 const reminderRequestSchema = z.object({ ...refFields, at: zonedIso.optional(), text: z.string().max(REMINDER_TEXT_MAX * 2).optional() }).strict()
 /** Contrato 168: o "Abrir no Composer", com o texto do cartão (a edição da pessoa). */
 const composeRequestSchema = z.object({ ...refFields, text: z.string().max(EMAIL_TEXT_MAX).optional() }).strict()
-const stateRequestSchema = z.object({ ...refFields, state: z.enum(['dismissed', 'sent', 'task-created']), text: z.string().max(Math.max(WHATSAPP_SEND_TEXT_MAX, EMAIL_TEXT_MAX)).optional() }).strict()
+const stateRequestSchema = z
+  .object({
+    ...refFields,
+    state: z.enum(['dismissed', 'sent', 'task-created', 'file-opened', 'file-saved', 'file-failed']),
+    text: z.string().max(Math.max(WHATSAPP_SEND_TEXT_MAX, EMAIL_TEXT_MAX)).optional(),
+    // Contrato 176: o que o `scribe:whatsapp-file-*` devolveu ao cartão do arquivo.
+    // Só exibido, mas vem do renderer: uma linha, sem caracteres de controle.
+    folderLabel: z
+      .string()
+      .min(1)
+      .max(WHATSAPP_FILE_FOLDER_LABEL_MAX)
+      // eslint-disable-next-line no-control-regex
+      .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]+$/)
+      .optional(),
+    error: z.enum(['too-big', 'gone', 'unavailable', 'not-openable', 'open-failed', 'write-failed', 'missing']).optional(),
+  })
+  .strict()
+/** Contrato 176: a frase do estado do cartão do arquivo (para o histórico; o cartão mostra as ações). */
+const WHATSAPP_FILE_OPENED_TEXT = 'Aberto'
+const WHATSAPP_FILE_SAVED_TEXT = 'Salvo'
 const isoText = z.string().max(40)
 const eventRequestSchema = z
   .object({
@@ -1404,7 +1463,9 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
   }
 
   /** Contrato 78: o cartão ainda aceita o clique (o evento que falhou aceita "Tentar de novo" e "Descartar"). */
-  const open = (action: ChatAction, retry: boolean): boolean => action.status === 'proposed' || (retry && action.status === 'failed' && action.kind === 'evento')
+  // Contrato 176: o cartão do arquivo continua aceitando Abrir, Salvar… e Mostrar no Finder depois de feito ou de falhar.
+  const open = (action: ChatAction, retry: boolean): boolean =>
+    action.status === 'proposed' || (retry && action.status === 'failed' && action.kind === 'evento') || (retry && action.kind === 'whatsapp-arquivo' && action.status !== 'dismissed')
 
   /**
    * Troca a ação (e, com `others`, as outras da mesma resposta) na conversa, na mesma vez da fila. `retry`: vale também
@@ -1530,10 +1591,27 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
       const { state, text } = parsed.data
       const ref = parsed.data
       if (busy.has(keyOf(ref))) return { ok: false, error: 'done' }
+      // Contrato 176: o arquivo já foi aberto, salvo ou falhou pelo `scribe:whatsapp-file-*`; aqui só o estado do cartão.
+      if (state === 'file-opened' || state === 'file-saved' || state === 'file-failed') {
+        const { folderLabel, error } = parsed.data
+        if ((state === 'file-saved' && !folderLabel) || (state === 'file-failed' && !error)) return { ok: false, error: 'invalid' }
+        return write(
+          ref,
+          (action) => {
+            if (action.kind !== 'whatsapp-arquivo') return null
+            if (state === 'file-opened') return { ...action, status: 'done', result: action.savedFolderLabel ? WHATSAPP_FILE_SAVED_TEXT : WHATSAPP_FILE_OPENED_TEXT, error: null }
+            if (state === 'file-saved') return { ...action, status: 'done', result: WHATSAPP_FILE_SAVED_TEXT, savedFolderLabel: folderLabel ?? null, error: null }
+            // O arquivo salvo que sumiu volta a "Salvar…".
+            return { ...action, status: 'failed', result: null, savedFolderLabel: error === 'missing' ? null : action.savedFolderLabel, error: error ? whatsappFileErrorText(error) : null }
+          },
+          undefined,
+          true,
+        )
+      }
       // Contrato 56: o cartão do lote não se descarta (o Desfazer é o caminho dele). Contrato 78: o evento que falhou
       // também se descarta.
       if (state === 'dismissed')
-        return write(ref, (action) => (action.kind === 'abrir' || action.kind === 'emails' || action.kind === 'email-lote' ? null : { ...action, status: 'dismissed', result: DISMISSED_TEXT }), undefined, true)
+        return write(ref, (action) => (action.kind === 'abrir' || action.kind === 'emails' || action.kind === 'email-lote' || action.kind === 'whatsapp-arquivo' ? null : { ...action, status: 'dismissed', result: DISMISSED_TEXT }), undefined, true)
       if (state === 'task-created') return write(ref, (action) => (action.kind === 'agendamento' ? { ...action, status: 'done', result: TASK_CREATED_TEXT } : null))
       // "Enviar" passou pelo contrato 24: grava o texto que foi e a hora; as outras escolhas "É esta conversa?" com o
       // mesmo texto saem.

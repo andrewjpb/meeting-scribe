@@ -19,6 +19,8 @@
 // Composer" pede ao main o rascunho com os bytes, põe no store do email e abre a tela Email (o envio é o do Composer).
 // Contrato 163: os cartões da triagem do WhatsApp (o agente e a etiqueta de uma conversa), pelo `scribe:chat-action-triagem`
 // só no clique; nenhum dos dois envia mensagem. O "Abrir" leva também a Notificações e às abas do WhatsApp.
+// Contrato 176: o arquivo de uma mensagem do WhatsApp: "Abrir", "Salvar…" e "Mostrar no Finder" chamam direto os
+// `scribe:whatsapp-file-*` (o caminho fica no main) e o estado vai para o `scribe:chat-action-state`. Nada é enviado.
 import {
   ArrowRight,
   Bell,
@@ -31,14 +33,19 @@ import {
   CircleAlert,
   CircleCheck,
   Clock,
+  Download,
   ExternalLink,
   FilePlus,
+  FileText,
   Flag,
+  Folder,
   Globe,
+  Image as ImageIcon,
   ListChecks,
   Mail,
   MapPin,
   MessageSquare,
+  Mic,
   Paperclip,
   Pause,
   Pencil,
@@ -47,12 +54,16 @@ import {
   RotateCcw,
   Send,
   Settings,
+  Smartphone,
   SquareCheck,
+  Sticker,
   Tag,
   Trash2,
   TriangleAlert,
   UserPlus,
+  Video,
   X,
+  type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
@@ -97,6 +108,7 @@ import {
   type OpenAction,
   type ReminderAction,
   type TaskAction,
+  type WhatsAppFileAction,
   type WhatsAppReplyAction,
   whatsappOpenState,
 } from '@shared/assistant'
@@ -107,7 +119,9 @@ import { formatarBRL } from '@shared/funil-logic'
 import { emailPath, funilPath, meetingPath, redesPath, ROUTE_PATHS, settingsPath, isSettingsTab, tarefasPath, type EmailNavigationState, type WhatsAppNavigationState } from '@shared/routes'
 import { TAREFA_TITULO_MAX } from '@shared/tarefas'
 import { CAPTION_MAX, captionStats } from '@shared/redes-rules'
-import { WHATSAPP_SEND_TEXT_MAX } from '@shared/whatsapp'
+import { mediaSizeLabel, WHATSAPP_SEND_TEXT_MAX, type WhatsAppFileError, type WhatsAppMessageType } from '@shared/whatsapp'
+import { isOpenableFileName, whatsappFileErrorText } from '@shared/whatsapp-files'
+import { ActionButton } from '../../design/ActionButton'
 import { Button } from '../../design/Button'
 import { CONTROL_CLASS } from '../../design/Field'
 import { Icon } from '../../design/Icon'
@@ -2283,6 +2297,126 @@ function TriagemEtiquetaCard({ action, actionRef }: { action: ChatActionTriagemE
   )
 }
 
+// --- Contrato 176: o arquivo de uma mensagem do WhatsApp ----------------------------------------------------------
+
+/** Os ícones do tipo, os mesmos do balão de mídia da tela do WhatsApp. */
+const WHATSAPP_FILE_ICONS: Record<WhatsAppMessageType, LucideIcon> = {
+  text: Paperclip,
+  image: ImageIcon,
+  video: Video,
+  audio: Mic,
+  document: FileText,
+  sticker: Sticker,
+  other: Paperclip,
+}
+/** A recusa do main (o app bloqueado) ou a falha do canal: o mesmo aviso dos outros cartões. */
+const WHATSAPP_FILE_FAILED_TEXT = 'Não foi possível concluir. Tente de novo.'
+
+/**
+ * Contrato 176 (mockup 05): o arquivo de uma mensagem do WhatsApp, com o nome, o tamanho e a conversa lidos pelo main.
+ * "Abrir" e "Salvar…" pedem o arquivo ao main pelo id da mensagem; depois de salvo, "Salvo em ~/Downloads" e "Mostrar no
+ * Finder" (o "Abrir" continua). O cartão fica `done` ao abrir ou salvar e `failed` só quando a ação falha.
+ */
+function WhatsAppFileCard({ action, actionRef }: { action: WhatsAppFileAction; actionRef: ChatActionRef }) {
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  // A pasta onde foi salvo: a gravada no cartão, ou a do último clique nesta tela (o estado gravado chega depois).
+  const [savedHere, setSaved] = useState<string | null | undefined>(undefined)
+  const saved = savedHere === undefined ? action.savedFolderLabel : savedHere
+  const request = { chatId: action.chatId, messageId: action.messageId }
+  const size = mediaSizeLabel(action.size)
+  const openable = isOpenableFileName(action.name)
+  const shownFailure = failure ?? (action.status === 'failed' ? action.error : null)
+
+  const persist = (state: 'file-opened' | 'file-saved' | 'file-failed', file?: { folderLabel?: string; error?: Exclude<WhatsAppFileError, 'cancelled'> }): void => {
+    void useChat.getState().setActionState(actionRef, state, undefined, file)
+  }
+  const failed = (error: WhatsAppFileError): void => {
+    // Fechar o diálogo de salvar não muda nada.
+    if (error === 'cancelled') return
+    setFailure(whatsappFileErrorText(error))
+    if (error === 'missing') setSaved(null)
+    persist('file-failed', { error })
+  }
+  const run = (step: () => Promise<void>): void => {
+    if (busy) return
+    setBusy(true)
+    setFailure(null)
+    void step().then(
+      () => setBusy(false),
+      () => {
+        setBusy(false)
+        setFailure(WHATSAPP_FILE_FAILED_TEXT)
+      },
+    )
+  }
+  const open = (): void =>
+    run(async () => {
+      const result = await window.__scribeApi.invoke('scribe:whatsapp-file-open', request)
+      if (result.ok) persist('file-opened')
+      else failed(result.error)
+    })
+  const save = (): void =>
+    run(async () => {
+      const result = await window.__scribeApi.invoke('scribe:whatsapp-file-save', request)
+      if (result.ok) {
+        setSaved(result.folderLabel)
+        persist('file-saved', { folderLabel: result.folderLabel })
+      } else failed(result.error)
+    })
+  const reveal = (): void =>
+    run(async () => {
+      const result = await window.__scribeApi.invoke('scribe:whatsapp-file-reveal', request)
+      if (!result.ok) failed(result.error)
+    })
+
+  return (
+    <div data-chat-action="whatsapp-arquivo" data-chat-action-status={action.status} data-chat-action-chat={action.chatId} className={CARD}>
+      <p className="flex items-center gap-2 text-13 font-medium text-title">
+        <Icon icon={Smartphone} size={14} className="shrink-0 text-text-muted" />
+        Arquivo do WhatsApp
+      </p>
+      <p className="flex min-w-0 items-center gap-2 text-13">
+        <Icon icon={WHATSAPP_FILE_ICONS[action.mediaKind]} size={14} className="shrink-0 text-text-muted" />
+        <span className="min-w-0 truncate" title={action.name}>
+          <span data-chat-file-name className="font-medium text-title">
+            {action.name}
+          </span>
+          {size && <span className="text-text-muted"> · {size}</span>}
+          <span data-chat-file-chat className="text-text-muted">
+            {' '}
+            · {action.chatName}
+          </span>
+        </span>
+      </p>
+      {action.note && (
+        <p data-chat-file-note className="text-13 text-text-muted select-text">
+          {action.note}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Fora da lista fechada do "Abrir", só salvar (como na tela do WhatsApp). */}
+        {openable && <ActionButton icon={ExternalLink} label="Abrir" action="chat-action-file-open" data={{ 'data-chat-file-open': '' }} disabled={busy} onClick={open} />}
+        {saved ? (
+          <>
+            <span role="status" data-chat-file-saved className="text-12 text-text-muted">
+              Salvo em {saved}
+            </span>
+            <ActionButton icon={Folder} label="Mostrar no Finder" action="chat-action-file-reveal" data={{ 'data-chat-file-reveal': '' }} disabled={busy} onClick={reveal} />
+          </>
+        ) : (
+          <ActionButton icon={Download} label="Salvar…" action="chat-action-file-save" data={{ 'data-chat-file-save': '' }} disabled={busy} onClick={save} />
+        )}
+      </div>
+      {shownFailure && (
+        <p role="alert" data-chat-action-failure className="text-12 text-rec">
+          {shownFailure}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** O cartão de uma ação, pelo tipo. */
 function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionRef: ChatActionRef; choice: boolean }) {
   if (action.kind === 'lembrete') return <ReminderCard action={action} actionRef={actionRef} />
@@ -2310,6 +2444,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   // Contrato 163.
   if (action.kind === 'triagem-agente') return <TriagemAgenteCard action={action} actionRef={actionRef} />
   if (action.kind === 'triagem-etiqueta') return <TriagemEtiquetaCard action={action} actionRef={actionRef} />
+  // Contrato 176.
+  if (action.kind === 'whatsapp-arquivo') return <WhatsAppFileCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />
 }
 
