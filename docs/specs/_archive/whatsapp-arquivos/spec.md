@@ -1,6 +1,6 @@
 ---
 feature: whatsapp-arquivos
-status: aprovada pelo Andrew em 29/11/2026 ("Aprovo, segue", via sessão coordenadora); mockups em mockups/png/
+status: arquivada em 29/11/2026 (versão 0.27.0, commit 567ac0a); aprovada pelo Andrew em 29/11/2026 ("Aprovo, segue")
 criado: 2026-11-24
 semana: 2026-W48
 base: main 22c488a (0.26.2)
