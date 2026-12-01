@@ -64,7 +64,7 @@ describe('catálogo dos boards (CA1)', () => {
 
   it('os arquivos dos boards, menos o schema, não importam zod nem node, e nenhum tem literal de cor', () => {
     const arquivos = readdirSync(join(ROOT, 'src/shared')).filter((f) => /^boards.*\.ts$/.test(f))
-    expect(arquivos.sort()).toEqual(['boards-catalogo.ts', 'boards-exemplos.ts', 'boards-grade.ts', 'boards-schema.ts', 'boards.ts'])
+    expect(arquivos.sort()).toEqual(['boards-catalogo.ts', 'boards-exemplos.ts', 'boards-grade.ts', 'boards-linhas.ts', 'boards-query.ts', 'boards-schema.ts', 'boards.ts'])
     for (const arquivo of arquivos) {
       const fonte = readFileSync(join(ROOT, 'src/shared', arquivo), 'utf8')
       expect(fonte, arquivo).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)
