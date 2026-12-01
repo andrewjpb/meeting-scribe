@@ -140,6 +140,17 @@ A primeira tela da barra lateral e a que aparece ao abrir o app: o que tem na ag
 - Só lê o que você já conectou: nenhuma rede nova, nada guardado além da preferência. Fonte desligada não aparece.
 - **Configurações › Geral › Início**: a tela inicial (Início ou Reuniões) e quais blocos aparecem.
 
+### Boards: painéis montados pela IA
+
+**Boards**, logo abaixo do Início na barra lateral, junta numa página só os números, listas e gráficos que você quer acompanhar, com os dados do próprio app: WhatsApp e triagem, Painel de e-mail, tarefas, funil, reuniões, automações e notificações. Você pede o painel em uma frase e a IA monta; ela só descreve o que mostrar, a partir de uma lista fechada de dados e de sete tipos de widget (número, lista, tabela, barras, linha no tempo, rosca e texto), e o app desenha com o design dele. Nada é salvo sem o seu clique.
+
+- **Dois exemplos prontos**: sem nenhum board, a tela oferece "WhatsApp ao vivo" (não lidas, triagem, não lidas por etiqueta, últimas mensagens e urgentes) e "Minha semana" (tarefas vencidas e de hoje, funil por etapa, tarefas por responsável, e-mails que precisam de atenção e reuniões dos últimos 7 dias), cada um criado com um clique em "Criar".
+- **Pedir na tela**: escreva no campo "Pedir um board…" ("só e-mails que precisam de atenção, por conta") e a prévia aparece já com os dados reais, com "Salvar" e "Descartar". Se o pedido citar um dado que o app não tem, a IA monta o mais próximo e diz o que faltou.
+- **Pelo Assistente**: "monte um board com as tarefas vencidas por responsável" propõe o cartão "Criar board", e "adicione as reuniões da semana ao board" propõe o cartão "Editar board", com o que entra e o que sai. Os dois só gravam no "Confirmar", que abre o board. Com a fonte **Boards** ligada no Contexto (vem ligada), ele sabe quais boards existem e responde "o que tem no meu board?" em texto.
+- **Ao vivo**: o board se atualiza sozinho quando os dados mudam (uma mensagem nova no WhatsApp aparece em até 1 segundo), sem consultar nada de novo; "Atualizar" relê na hora. Com o WhatsApp desligado, os widgets dele dizem isso e levam às Configurações.
+- **Organizar**: com boards salvos, o item Boards abre um nível próprio na barra com "Novo board" e a lista. O nome muda clicando nele; "Mais…" tem Duplicar, Renomear e Apagar (com confirmação na própria linha). ⌘⇧B abre o último board aberto. Até 20 boards, com até 16 widgets cada.
+- **Onde ficam os dados**: num arquivo só, `boards.json`, na pasta de dados do app, só neste Mac, com uma cópia por dia dos últimos 7 dias. O arquivo guarda só a descrição de cada board, nunca os dados que ele mostra.
+
 ### Notificações: tudo o que não foi lido
 
 Logo abaixo do Início, na barra lateral, com o total ao lado: cada conversa do WhatsApp com mensagens não lidas e cada email não lido da Caixa de Entrada de todas as contas, numa lista só, do mais novo para o mais antigo, com o filtro Todas · WhatsApp · Email. O clique abre a conversa ou o email; **Marcar como lida** (só no email, ao passar o mouse ou pelo teclado) marca sem abrir. A conversa urgente para a triagem do WhatsApp (abaixo) leva a etiqueta "Urgente". Os grupos ficam de fora quando as notificações do WhatsApp estão em "Só pessoas". No Início, o cartão Pendências tem "Ver notificações".
@@ -163,7 +174,7 @@ Logo abaixo do Início, na barra lateral, com o total ao lado: cada conversa do 
 
 ### Do seu jeito
 - **Configurações em abas** (Geral, Gravação, Claude, Arquivos, Contas, Email, Plugins, Conexões, Sobre) com busca (⌘F). As abas ficam na barra lateral, e ⌘1 a ⌘9 trocam de aba com Configurações aberta.
-- **Barra lateral em dois níveis**, como os Ajustes do iOS: na raiz, Reuniões, Tarefas (com o número de vencidas), Assistente, Email (com o total de não lidas), Funil, Redes (com uma conta do Instagram conectada), Automações, WhatsApp e Configurações. Email, Funil, Redes, Configurações e Assistente têm nível próprio, que entra deslizando com as contas e pastas, as telas do funil, as contas e seções, as abas ou as conversas. O cabeçalho no topo do nível volta ao menu sem trocar a tela aberta.
+- **Barra lateral em dois níveis**, como os Ajustes do iOS: na raiz, Início, Boards, Notificações, Reuniões, Tarefas (com o número de vencidas), Assistente, Email (com o total de não lidas), Funil, Redes (com uma conta do Instagram conectada), Automações, WhatsApp e Configurações. Email, Funil, Redes, Configurações e Assistente têm nível próprio, que entra deslizando com as contas e pastas, as telas do funil, as contas e seções, as abas ou as conversas; Boards ganha o dele quando existe ao menos um board, com "Novo board" e a lista. O cabeçalho no topo do nível volta ao menu sem trocar a tela aberta.
 - **Sua marca**: troque o nome e o logo do app.
 - Tema claro, escuro ou do sistema.
 - **Atualização pelo GitHub**: o app avisa quando sai versão nova, baixa, confere o arquivo e abre o instalador.
@@ -206,6 +217,7 @@ Reuniões em Markdown no seu Mac ─> agente de IA via ACP ─> resumo · análi
 | Instagram | o app só fala com `graph.instagram.com` e `rupload.facebook.com`, e só baixa as miniaturas dos servidores de imagem da Meta (`*.cdninstagram.com`, `*.fbcdn.net`, só JPEG). O token e a chave secreta do S3 ficam cifrados pelo Chaveiro do macOS |
 | Funil (contatos, empresas, oportunidades) | ficam no seu Mac, em `funil.json`; só vão ao Claude com a fonte "Funil" ligada no Assistente ou com "Pode ler o funil" ligado no agente |
 | Tarefas | ficam no seu Mac, em `tarefas.json`; só vão ao Claude com a fonte "Tarefas" ligada no Assistente (vem ligada) ou com "Pode ler as tarefas" ligado no agente |
+| Boards | a descrição de cada board fica no seu Mac, em `userData/boards.json`, sem os dados que ele mostra; ela só vai ao Claude com a fonte "Boards" ligada no Assistente (vem ligada). Ao pedir um board, só a frase do pedido e a lista dos dados que existem vão ao Claude, nenhum dado das suas telas |
 | Imagens a publicar | só para o bucket S3 que você configurou, de onde saem depois que o Instagram publica |
 | Arquivos das pastas do Assistente | ficam onde estão, só lidos; com a fonte "Pastas" ligada, a lista dos arquivos (sem conteúdo) e os arquivos que o Assistente lê para responder vão para o Claude. As cópias lidas ficam na pasta da conversa e somem com a fonte, a pasta ou a conversa. Os anexos de uma resposta só saem pelo seu clique em "Enviar" no Composer |
 | Triagem do WhatsApp | só as últimas mensagens da conversa que recebeu a mensagem vão ao modelo escolhido no agente de triagem; as etiquetas ficam em `triagem.json` no seu Mac e saem ao remover o WhatsApp; nada é enviado |

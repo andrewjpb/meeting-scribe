@@ -5,7 +5,7 @@
   "launch": { "view": "canvas" },
   "pages": [],
   "boards": {
-    "SidebarRaiz.dc.html": { "x": 0, "y": 0, "w": 224, "h": 740, "title": "Sidebar · raiz (com Tarefas e as vencidas)" },
+    "SidebarRaiz.dc.html": { "x": 0, "y": 0, "w": 224, "h": 740, "title": "Sidebar · raiz (com Boards, Tarefas e as vencidas)" },
     "SidebarEmail.dc.html": { "x": 304, "y": 0, "w": 224, "h": 740, "title": "Sidebar · nível Email" },
     "SidebarConfig.dc.html": { "x": 608, "y": 0, "w": 224, "h": 740, "title": "Sidebar · nível Configurações" },
     "SidebarAssistente.dc.html": { "x": 912, "y": 0, "w": 224, "h": 740, "title": "Sidebar · nível Assistente" },
@@ -100,7 +100,12 @@
     "PastasContexto.dc.html": { "x": 1200, "y": 17020, "w": 1120, "h": 740, "title": "Assistente · Contexto com a fonte Pastas" },
     "PastasResposta.dc.html": { "x": 2400, "y": 17020, "w": 1120, "h": 740, "title": "Assistente · resposta com a citação de pasta" },
     "PastasEmailAnexos.dc.html": { "x": 3600, "y": 17020, "w": 1120, "h": 740, "title": "Assistente · Responder por email com anexos" },
-    "PastasComposer.dc.html": { "x": 4800, "y": 17020, "w": 1120, "h": 740, "title": "Email · Composer com os anexos das pastas" }
+    "PastasComposer.dc.html": { "x": 4800, "y": 17020, "w": 1120, "h": 740, "title": "Email · Composer com os anexos das pastas" },
+    "BoardsVazio.dc.html": { "x": 0, "y": 18220, "w": 1120, "h": 740, "title": "Boards · sem nenhum board, com os exemplos" },
+    "Boards.dc.html": { "x": 1200, "y": 18220, "w": 1120, "h": 1480, "title": "Boards · WhatsApp ao vivo, claro e escuro (um abaixo do outro)" },
+    "BoardsSemana.dc.html": { "x": 2400, "y": 18220, "w": 1120, "h": 740, "title": "Boards · Minha semana" },
+    "BoardsPrevia.dc.html": { "x": 3600, "y": 18220, "w": 1120, "h": 740, "title": "Boards · prévia do board pedido" },
+    "AssistenteBoards.dc.html": { "x": 4800, "y": 18220, "w": 1120, "h": 1480, "title": "Assistente · cartões Criar board e Editar board (um abaixo do outro)" }
   },
   "order": [
     "Main.dc.html",
@@ -144,6 +149,11 @@
     "PastasResposta.dc.html",
     "PastasEmailAnexos.dc.html",
     "PastasComposer.dc.html",
+    "BoardsVazio.dc.html",
+    "Boards.dc.html",
+    "BoardsSemana.dc.html",
+    "BoardsPrevia.dc.html",
+    "AssistenteBoards.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",
@@ -204,6 +214,7 @@
     "t-tarefas-telas": { "x": 0, "y": 14390, "text": "Tarefas nas telas existentes (Funil, Email, WhatsApp, Assistente, Configurações)", "kind": "title1", "maxW": 4800 },
     "t-notificacoes": { "x": 0, "y": 15590, "text": "Notificações e triagem do WhatsApp", "kind": "title1", "maxW": 4800 },
     "t-pastas": { "x": 0, "y": 16790, "text": "Pastas do Assistente", "kind": "title1", "maxW": 5920 },
+    "t-boards": { "x": 0, "y": 17990, "text": "Boards (vazio, WhatsApp ao vivo, Minha semana, prévia e cartões do Assistente)", "kind": "title1", "maxW": 5920 },
     "s-sobre": { "x": 1216, "y": 0, "w": 420, "fill": "blue", "text": "Telas recriadas do código em 19/11/2026 e adensadas em 20/11/2026 (feature densidade: controles de 32, linhas de 44, títulos de página de 20, rótulos de seção de 11 em caixa normal), conferidas contra os prints do smoke. Sidebar em pilha com os níveis Email, Configurações e Assistente (o nível Redes fica na última linha). Penúltima linha: prints reais do README. Depois: Redes (Instagram), contrato 77, e as duas linhas do Funil de vendas (feature funil-vendas, contrato 118)." }
   },
   "designSystems": [

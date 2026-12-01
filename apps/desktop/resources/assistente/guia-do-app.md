@@ -24,7 +24,21 @@ Em Configurações › Geral › Início: "Tela inicial" (Início, o padrão, ou
 <!-- tela: boards -->
 ## Boards
 
-Um board junta numa página só os números, listas e gráficos que você quer acompanhar, montados com os dados do próprio app (WhatsApp, triagem, email, tarefas, funil, reuniões, automações e notificações), e se atualiza sozinho quando esses dados mudam; "Atualizar" relê na hora. Sem nenhum board, a tela mostra dois exemplos para criar com um clique, "WhatsApp ao vivo" e "Minha semana"; com boards, o item Boards da barra abre um nível próprio com "Novo board" e a lista dos boards. Em "Mais…" ficam Duplicar, Renomear e Apagar (com confirmação na própria linha), e o nome também muda clicando nele. ⌘⇧B abre o último board aberto. Criar ou mudar um board pelo Assistente é sempre por um cartão que você confirma.
+Um board é uma página com os números, listas e gráficos que você quer acompanhar, montados com os dados que o próprio app já mostra, e que se atualiza sozinho quando esses dados mudam (uma mensagem nova do WhatsApp aparece em até 1 segundo, sem clique). O item Boards fica logo abaixo do Início na barra lateral. A IA só descreve o board: escolhe os widgets e o que cada um mostra numa lista fechada, e o app desenha. Ela nunca escreve tela, código ou dado inventado, e nada é salvo sem o seu clique.
+
+Os 7 tipos de widget: número (um total com uma linha de apoio, como "a mais antiga há 6 dias"), lista (linhas com título, apoio e um valor à direita), tabela (até 6 colunas), barras (uma barra por categoria), linha (a evolução dia a dia, até 90 dias), rosca (a proporção por categoria, até 6 fatias) e texto (uma nota fixa escrita na hora de criar, com a data).
+
+Os dados que um board pode mostrar: as conversas do WhatsApp (não lidas, etiqueta da triagem, última mensagem); as mensagens do WhatsApp dos últimos dias (até 30) das conversas mais recentes; a triagem do WhatsApp (ligada ou pausada, quantas execuções hoje e o limite do dia); os e-mails do Painel de e-mail (quem mandou, assunto, conta, se precisa de atenção, a sugestão de resposta ou de pasta); as contas de e-mail (não lidos e pendentes de cada uma); as tarefas (status, prazo, vencida, importante, responsável, origem); o funil (oportunidade, etapa, valor, empresa, próximo passo, dias na etapa); as reuniões (título, data, duração, se tem resumo, tarefas abertas do resumo); as automações (estado, última execução e se deu erro, próxima execução); e as notificações (o que está por ler no WhatsApp e no email). O board não mostra nada que as telas do app já não mostrem; o texto completo dos e-mails e os arquivos das pastas ficam de fora.
+
+Sem nenhum board, a tela mostra "Nenhum board ainda", o campo "Pedir um board…" e dois exemplos para criar com um clique em "Criar": "WhatsApp ao vivo" (não lidas, triagem, não lidas por etiqueta, últimas mensagens e urgentes) e "Minha semana" (tarefas vencidas e de hoje, funil por etapa, tarefas por responsável, e-mails que precisam de atenção e reuniões dos últimos 7 dias). Com boards salvos, o item Boards abre um nível próprio da barra, com a seta "Boards" no topo, "Novo board" (os exemplos e o campo de pedido) e a lista dos boards; o item sem um board escolhido abre o último aberto.
+
+Pedir um board: escreva no campo "Pedir um board…" o que quer ver ("só e-mails que precisam de atenção, por conta") e clique em "Pedir" (ou Enter). O pedido vai ao Claude junto com a lista dos dados que existem, nenhum dado das suas telas; em seguida aparece a prévia "Prévia do board pedido · N widgets", já com os dados reais, com "Salvar" e "Descartar". Nada é salvo antes de "Salvar". Se o pedido citar um dado que o app não tem ("por cor da conversa"), a IA monta o mais próximo e explica numa linha abaixo da faixa; se nada do pedido existir, a tela diz isso.
+
+O board aberto tem no topo o nome (clique para mudar), "Atualizado há N s" e os botões "Atualizar" (relê na hora), "Pedir ao Assistente…" (abre uma conversa nova do Assistente com o campo já começado por `No board "<nome>", `) e "Mais…", com Duplicar, Renomear e Apagar. Apagar pede a confirmação na própria linha ("Apagar o board <nome>? Isto não pode ser desfeito."), nunca numa janela por cima. Um widget sem dado diz "Nada por aqui."; com o WhatsApp desligado, os widgets dele dizem "WhatsApp desligado" com "Abrir Configurações"; um widget que deixou de valer aparece como "Este widget não pôde ser montado", sem derrubar o board.
+
+Pelo Assistente: "monte um board com as tarefas vencidas por responsável e o funil por etapa" propõe o cartão "Criar board", com uma linha por widget (o título, o tipo e de onde vêm os dados); "adicione as reuniões da semana ao board Minha semana" propõe o cartão "Editar board", com o que entra, o que sai e quantos widgets ficam. Os dois só gravam no "Confirmar", que abre o board; "Descartar" deixa tudo como estava. É no máximo um cartão de board por resposta. A fonte Boards do Contexto (vem ligada) leva ao Assistente a lista dos boards com os widgets de cada um, só a descrição e nenhum dado, para ele editar o board certo e responder "o que tem no meu board?" em texto; o cartão "Abrir" também leva a um board.
+
+Atalho: ⌘⇧B abre o último board aberto. Limites: até 20 boards, com até 16 widgets cada; um pedido monta de 1 a 8 widgets. Os boards ficam neste Mac, em `boards.json`, só com a descrição de cada um.
 
 <!-- tela: notificacoes -->
 ## Notificações
@@ -288,6 +302,7 @@ A versão instalada, a versão do Electron e do Chrome e a licença (código abe
 
 - ⌘N: nova gravação.
 - ⌘⇧T: nova tarefa (abre Tarefas com o formulário no topo).
+- ⌘⇧B: abre o último board aberto.
 - ⌘, : Configurações.
 - ⌘1 a ⌘9: as abas de Configurações (as linhas do nível Configurações da barra lateral).
 - No Email: ⇧⌘M move a mensagem aberta (ou as escolhidas) para outra pasta; ⌘ clique e ⇧ clique escolhem várias; Esc limpa.

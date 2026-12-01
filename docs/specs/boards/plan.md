@@ -1,5 +1,5 @@
 ---
-status: especificado
+status: em-teste
 feature: boards
 tipo: plan
 data: 2026-12-01
@@ -184,6 +184,8 @@ Verde = typecheck (node, preload, web), eslint `--max-warnings 0`, vitest, build
 ## Fechamento
 
 Por contrato: `implementador` (Opus, só o contrato e este plan) → gates verdes → `revisor` cego (Opus, diff + contrato) → no máximo uma devolução → commit **pelo agente de commits** (nunca `git commit` à mão, nem para doc) → merge do `boards-<NN>` na `boards` → linha datada (hora real de `date`) no Andamento da nota-índice do cofre (`~/Documents/LAP/OBSIDIAN/<cliente>/…/Implementacoes/boards/Implementacao - boards.md`, cliente pela tabela `PROJETOS.md`). Sem push. Ao fim da wave 6: merge da `boards` na `main`, versão 0.28.0 publicada (memória "Testar depois da release"), teste navegado numa **sessão nova** com a skill `relatorio-teste-navegado` seguindo a "Verificação end-to-end" da spec, correções em contrato próprio (190 em diante) se houver, e só então `git mv docs/specs/boards docs/specs/_archive/boards` com `status: arquivado` (passo do coordenador).
+
+**Pendente depois do 189 (01/12/2026):** a auditoria dos prints (`auditoria-prints.md`) achou dois defeitos de tela, devolvidos ao coordenador para contrato próprio (190 em diante): os cabeçalhos da tabela com o rótulo do catálogo em minúsculas e as colunas de texto com a mesma largura (board "WhatsApp ao vivo"), e o corte no meio da linha quando a lista ou as barras passam da altura do widget (board "Minha semana": "Tarefas por responsável" e "Reuniões dos últimos 7 dias"). Ajustes menores no mesmo arquivo. A rosca não aparece desenhada em nenhum print (a fixture do smoke não tem não lidas nem etiquetas); o teste navegado precisa vê-la com dados.
 
 ## Worktrees
 
