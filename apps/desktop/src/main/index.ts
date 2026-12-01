@@ -81,6 +81,11 @@ import { tarefasMarkdown } from './tarefas/markdown'
 import { migrarTarefas } from './tarefas/migracao'
 import { createTarefasService, type TarefasService } from './tarefas/service'
 import { createTarefasStore } from './tarefas/store'
+// 182: boards
+import { registerBoardsIpc } from './boards/ipc'
+import { boardsMensagens, type BoardsMensagensResult } from './boards/mensagens'
+import { createBoardsStore, type BoardsStore } from './boards/store'
+// fim 182
 import { createAiNotesService, type AiNotesService } from './meetings/ai-notes-service'
 import { createAnalysisService, type AnalysisService } from './meetings/analysis-service'
 import { createMeetingsIndex, type MeetingsIndex } from './meetings/overview'
@@ -1039,6 +1044,12 @@ interface AppServices {
   funilProposta: FunilPropostaIpcDeps
   /** Contrato 122: as tarefas (`tarefas.json`), com os lembretes no tick das Automações. */
   tarefas: TarefasService
+  // 182: boards
+  /** Contrato 182: os boards (`boards.json`); o `save` já manda o `scribe:boards-changed` (só desbloqueado). */
+  boards: BoardsStore
+  /** Contrato 182 (D9): as mensagens do domínio `whatsapp-mensagens`, sem zerar as não lidas. */
+  boardsMensagens: (dias: number) => Promise<BoardsMensagensResult>
+  // fim 182
   /** Contrato 134: a view da tela Início (agenda do dia das contas e do Mac, pendências), só leitura. */
   inicio: InicioService
   /** Contrato 156: o Painel de e-mail (a passada, a visão, ignorar, mover e o agendamento diário). */
@@ -2389,6 +2400,21 @@ function createAppServices(userData: string): AppServices {
     ...devLog,
   })
   tarefasService = tarefas
+  // 182: boards (D5, D9): bloqueado, a view não vai às janelas; as mensagens nunca pelo `messages()`.
+  const boards = createBoardsStore({
+    dir: userData,
+    onChange: (view) => {
+      if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:boards-changed', view)
+    },
+    ...devLog,
+  })
+  const boardsMensagensDeps = {
+    status: async () => whatsapp.status(),
+    chats: () => whatsapp.chats(),
+    lastMessages: (chatId: string, max: number) => whatsapp.lastMessages(chatId, max),
+    now: () => Date.now(),
+  }
+  // fim 182
   // Contrato 115: o `FUNIL.md` dos agentes com "Pode ler o funil" (contrato 124, R16: com as tarefas abertas).
   const funilMarkdownText = async (): Promise<string> => {
     const [view, { funil: config }, lista, abertas] = await Promise.all([funil.view(), settings.get(), meetings.list(), tarefas.todas().catch(() => [])])
@@ -2550,6 +2576,10 @@ function createAppServices(userData: string): AppServices {
     funnel,
     funilProposta: { funnel, proposals: funilPropostas, store: funilStore, meetings, onChange: notifyProposta },
     tarefas,
+    // 182: boards
+    boards,
+    boardsMensagens: (dias) => boardsMensagens(boardsMensagensDeps, dias),
+    // fim 182
     inicio,
     emailDashboard,
     atendimento,
@@ -2803,6 +2833,9 @@ function registerIpc(services: AppServices): void {
   handle('scribe:capture-mode', appOrigin, () => (smoke ? 'synthetic' : 'real'))
   registerFunilIpc({ appOrigin, funil: services.funil, proposta: services.funilProposta, log: (message) => console.error(message) })
   registerTarefasIpc({ appOrigin, tarefas: services.tarefas, log: (message) => console.error(message) })
+  // 182: boards
+  registerBoardsIpc({ appOrigin, store: services.boards, mensagens: services.boardsMensagens, log: (message) => console.error(message) })
+  // fim 182
   registerInicioIpc({ appOrigin, inicio: services.inicio })
   registerEmailDashboardIpc({ appOrigin, dashboard: services.emailDashboard })
   createTriagemIpc({ appOrigin, triagem: services.triagem })

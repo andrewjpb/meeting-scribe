@@ -71,6 +71,9 @@ describe('esquema de configurações (CA1)', () => {
       inicio: { telaInicial: 'inicio', blocos: { agenda: true, tarefas: true, pendencias: true, ultimaReuniao: true, automacoes: true } },
       emailDashboard: { enabled: true, model: 'haiku' },
       assistant: { media: true, folders: [] },
+      // 182: boards
+      boardsUltimoAberto: null,
+      // fim 182
     })
     expect(parseSettings(undefined)).toEqual(DEFAULT_SETTINGS)
     expect(parseSettings({})).toEqual(DEFAULT_SETTINGS)
@@ -151,6 +154,9 @@ describe('esquema de configurações (CA1)', () => {
       inicio: { telaInicial: 'reunioes', blocos: { agenda: true, tarefas: false, pendencias: true, ultimaReuniao: false, automacoes: true } },
       emailDashboard: { enabled: false, model: 'sonnet' },
       assistant: { media: false, folders: [{ id: '5d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d', path: '/Users/x/Documentos', addedAt: '2026-11-23T10:00:00.000Z' }] },
+      // 182: boards
+      boardsUltimoAberto: '0b6f2c1e-3a4d-4c5b-8e9f-0a1b2c3d4e5f',
+      // fim 182
     }
     expect(parseSettings(saved)).toEqual(saved)
     // 73: comentários
@@ -197,7 +203,7 @@ describe('esquema de configurações (CA1)', () => {
   it('Claude CLI (contrato 05, CA1): motor, modelo e caminho com padrão próprio cada um', () => {
     // `settings.json` do contrato 04, sem os campos novos: carrega com os padrões deles e mantém o resto.
     const old = { translationEnabled: false, translationModel: 'gpt-oss-120b', sourceLanguage: 'es', targetLanguage: 'ja', echoCancellation: true, theme: 'dark', micDeviceId: null }
-    expect(parseSettings(old)).toEqual({ ...old, removeEcho: true, translationEngine: 'assemblyai', claudeModel: 'haiku', chatModel: 'sonnet', claudePath: null, claudeTransport: 'acp', agentProfile: 'claude', saveToFolder: true, audioFolder: null, summarizeOnStop: true, liveCards: false, whatsappInsights: true, whatsappAutoCorrect: false, whatsappNotifications: true, whatsappNotifyGroups: true, whatsappTypingSignal: false, whatsappTriagem: true, identifySpeakers: false, meetSpeakers: true, meetingPrompt: true, navegadorPlugin: false, brandName: null, brandSubtitle: null, brandLogo: null, autoCheckUpdates: true, lockUseTouchId: false, lockAfterMinutes: 0, lockOnSystemLock: true, lockOnLaunch: false, saveToDrive: true, closeBehavior: 'tray', openAtLogin: false, scheduledRunsDailyLimit: 50, calendarAlerts: true, calendarLeadMinutes: 5, calendarNotRecordingAlert: true, calendarIds: { google: null, microsoft: null }, emailPollMinutes: 5, emailNotifications: true, emailCollapsed: [], emailFoldersCollapsed: [], emailRecentFolders: {}, inviteCalendarId: null, inviteAddOnAccept: true, inviteSuggest: false, claudeConnectors: {}, redesPollMinutes: 5, funil: { detectarNasReunioes: true, diasEsfriar: 7, avisarEsfriadas: true }, tarefas: { horaLembrete: '09:00', lembrarNoPrazo: true, avisoDiario: true, sugerirDasReunioes: true }, inicio: { telaInicial: 'inicio', blocos: { agenda: true, tarefas: true, pendencias: true, ultimaReuniao: true, automacoes: true } }, emailDashboard: { enabled: true, model: 'haiku' }, assistant: { media: true, folders: [] } })
+    expect(parseSettings(old)).toEqual({ ...old, removeEcho: true, translationEngine: 'assemblyai', claudeModel: 'haiku', chatModel: 'sonnet', claudePath: null, claudeTransport: 'acp', agentProfile: 'claude', saveToFolder: true, audioFolder: null, summarizeOnStop: true, liveCards: false, whatsappInsights: true, whatsappAutoCorrect: false, whatsappNotifications: true, whatsappNotifyGroups: true, whatsappTypingSignal: false, whatsappTriagem: true, identifySpeakers: false, meetSpeakers: true, meetingPrompt: true, navegadorPlugin: false, brandName: null, brandSubtitle: null, brandLogo: null, autoCheckUpdates: true, lockUseTouchId: false, lockAfterMinutes: 0, lockOnSystemLock: true, lockOnLaunch: false, saveToDrive: true, closeBehavior: 'tray', openAtLogin: false, scheduledRunsDailyLimit: 50, calendarAlerts: true, calendarLeadMinutes: 5, calendarNotRecordingAlert: true, calendarIds: { google: null, microsoft: null }, emailPollMinutes: 5, emailNotifications: true, emailCollapsed: [], emailFoldersCollapsed: [], emailRecentFolders: {}, inviteCalendarId: null, inviteAddOnAccept: true, inviteSuggest: false, claudeConnectors: {}, redesPollMinutes: 5, funil: { detectarNasReunioes: true, diasEsfriar: 7, avisarEsfriadas: true }, tarefas: { horaLembrete: '09:00', lembrarNoPrazo: true, avisoDiario: true, sugerirDasReunioes: true }, inicio: { telaInicial: 'inicio', blocos: { agenda: true, tarefas: true, pendencias: true, ultimaReuniao: true, automacoes: true } }, emailDashboard: { enabled: true, model: 'haiku' }, assistant: { media: true, folders: [] }, boardsUltimoAberto: null })
     expect(parseSettings({ translationEngine: 'claude-cli', claudeModel: 'sonnet' })).toMatchObject({ translationEngine: 'claude-cli', claudeModel: 'sonnet' })
     // Fora da lista cai no padrão: só `haiku` e `sonnet`, só os dois motores.
     expect(parseSettings({ translationEngine: 'openai' }).translationEngine).toBe('assemblyai')
@@ -550,6 +556,21 @@ describe('esquema de configurações (CA1)', () => {
     expect(entry).toMatchObject({ tab: 'claude', description: 'Pastas do Mac que o Assistente lê, só leitura. Pastas ocultas, a pasta pessoal inteira e as do sistema não podem ser escolhidas.' })
   })
 
+  it('Boards no arquivo (contrato 182, CA8, D8): padrão null; arquivo antigo sem a chave lê null; lixo volta a null; o patch confere 1 a 64', () => {
+    expect(DEFAULT_SETTINGS.boardsUltimoAberto).toBeNull()
+    const old: Record<string, unknown> = { ...DEFAULT_SETTINGS }
+    delete old['boardsUltimoAberto']
+    expect(parseSettings(old).boardsUltimoAberto).toBeNull()
+    expect(parseSettings({ boardsUltimoAberto: 'abc' }).boardsUltimoAberto).toBe('abc')
+    expect(parseSettings({ boardsUltimoAberto: 12 }).boardsUltimoAberto).toBeNull()
+    expect(parseSettings({ boardsUltimoAberto: 'x'.repeat(65) }).boardsUltimoAberto).toBeNull()
+    expect(parseSettingsPatch({ boardsUltimoAberto: 'abc' })).toEqual({ boardsUltimoAberto: 'abc' })
+    expect(parseSettingsPatch({ boardsUltimoAberto: null })).toEqual({ boardsUltimoAberto: null })
+    expect(() => parseSettingsPatch({ boardsUltimoAberto: 'x'.repeat(65) })).toThrow()
+    expect(() => parseSettingsPatch({ boardsUltimoAberto: 1 })).toThrow()
+    expect(() => parseSettingsPatch({ boardsUltimoAberto: 'x'.repeat(65), theme: 'dark' })).toThrow()
+  })
+
   it('Triagem do WhatsApp (contrato 159, CA8): padrão ligado; arquivo de antes ganha o padrão; lixo volta ao padrão; pelo renderer, booleano estrito', () => {
     expect(DEFAULT_SETTINGS.whatsappTriagem).toBe(true)
     const old: Record<string, unknown> = { ...DEFAULT_SETTINGS }
@@ -704,6 +725,20 @@ describe('store de configurações (CA2)', () => {
     // `null` não grava; mudança inválida lança.
     expect((await allow('Figma', 'x')).claudeConnectors['Figma']).toBeUndefined()
     await expect(store.mutate(() => ({ theme: 'sepia' }) as never)).rejects.toThrow()
+  })
+
+  it('Boards (contrato 182, CA8, D8): o último board aberto grava e relê; 65 caracteres ou número recusa o patch inteiro e o arquivo não muda', async () => {
+    const store = createFileSettingsStore({ dir })
+    expect((await store.get()).boardsUltimoAberto).toBeNull()
+    expect((await store.update({ boardsUltimoAberto: 'abc' })).boardsUltimoAberto).toBe('abc')
+    expect(onDisk().settings.boardsUltimoAberto).toBe('abc')
+    expect((await createFileSettingsStore({ dir }).get()).boardsUltimoAberto).toBe('abc')
+    const before = readFileSync(join(dir, SETTINGS_FILE), 'utf8')
+    await expect(store.update({ boardsUltimoAberto: 'x'.repeat(65), theme: 'dark' })).rejects.toThrow()
+    await expect(store.update({ boardsUltimoAberto: 7, theme: 'dark' } as never)).rejects.toThrow()
+    await expect(store.update({ boardsUltimoAberto: '' })).rejects.toThrow()
+    expect(readFileSync(join(dir, SETTINGS_FILE), 'utf8')).toBe(before)
+    expect((await store.update({ boardsUltimoAberto: null })).boardsUltimoAberto).toBeNull()
   })
 
   it('Tarefas (contrato 128, CA15 da spec): grava e relê; hora inválida ou campo a mais é recusado e o arquivo não muda', async () => {

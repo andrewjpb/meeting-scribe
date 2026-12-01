@@ -62,6 +62,9 @@ import type {
 // 161: triagem
 import type { Etiqueta, EtiquetaPatch, TriagemStatus } from './triagem'
 // fim 161
+// 182: boards
+import type { Board, BoardInput, BoardMensagem, BoardsActionResult, BoardsFalha, BoardsView } from './boards'
+// fim 182
 import type { AnalysisRunRequest, AnalysisRunResult, MeetingAnalysis } from './meeting-analysis'
 import type { MeetingNote } from './meeting-notes'
 import type { SummaryStatus } from './meeting-summary'
@@ -793,6 +796,18 @@ export interface InvokeChannels {
   /** Cria (ou religa) o agente e a tarefa do modelo pronto "Triagem do WhatsApp". */
   'scribe:triagem-create-from-template': { request: undefined; response: { ok: true; agentId: string; taskId: string } | { ok: false; error: string } }
   // fim 161
+  // 182: boards
+  /** Contrato 182 (D6): a lista dos boards na ordem do arquivo; os widgets que deixaram de valer vêm com `erro`. */
+  'scribe:boards-list': { request: undefined; response: BoardsView | BoardsFalha }
+  'scribe:boards-get': { request: { id: string }; response: Board | null }
+  /** Cria (sem `id` ou com id desconhecido) ou troca nome e widgets (D7); o main valida o board inteiro. */
+  'scribe:boards-save': { request: { board: BoardInput }; response: BoardsActionResult }
+  'scribe:boards-delete': { request: { id: string }; response: BoardsActionResult }
+  /** "<nome> (cópia)" logo depois do original; `id` do novo. */
+  'scribe:boards-duplicate': { request: { id: string }; response: BoardsActionResult }
+  /** Contrato 182 (D9): as mensagens das 10 conversas mais recentes da janela (1 a 30 dias), sem zerar as não lidas. */
+  'scribe:boards-whatsapp-mensagens': { request: { dias: number }; response: { estado: 'ligado'; mensagens: BoardMensagem[] } | { estado: 'desligado' } }
+  // fim 182
 }
 
 /** renderer -> main, sem resposta (`__scribeApi.send` / `ipcMain.on`). */
@@ -970,6 +985,10 @@ export interface MainEvents {
   /** Contrato 171 (C10): uma triagem terminou (`ok`: gravou a etiqueta); solta o "Triando…". Não chega bloqueado. */
   'scribe:triagem-done': { chatId: string; ok: boolean }
   // fim 161
+  // 182: boards
+  /** Contrato 182 (D6): `boards.json` foi gravado; vai a view inteira. Não chega bloqueado. */
+  'scribe:boards-changed': BoardsView
+  // fim 182
 }
 
 export type InvokeChannel = keyof InvokeChannels
@@ -1297,6 +1316,14 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:triagem-run': true,
   'scribe:triagem-create-from-template': true,
   // fim 161
+  // 182: boards
+  'scribe:boards-list': true,
+  'scribe:boards-get': true,
+  'scribe:boards-save': true,
+  'scribe:boards-delete': true,
+  'scribe:boards-duplicate': true,
+  'scribe:boards-whatsapp-mensagens': true,
+  // fim 182
 }
 const RENDERER_EVENTS: Record<RendererEvent, true> = {
   'scribe:csp-violation': true,
@@ -1388,6 +1415,9 @@ const MAIN_EVENTS: Record<MainEvent, true> = {
   'scribe:triagem-status-changed': true,
   'scribe:triagem-done': true,
   // fim 161
+  // 182: boards
+  'scribe:boards-changed': true,
+  // fim 182
 }
 
 /**
@@ -1777,6 +1807,14 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:triagem-run': 'refused',
   'scribe:triagem-create-from-template': 'refused',
   // fim 161
+  // 182: boards (R5: todos recusados; o `scribe:boards-changed` só sai desbloqueado)
+  'scribe:boards-list': 'refused',
+  'scribe:boards-get': 'refused',
+  'scribe:boards-save': 'refused',
+  'scribe:boards-delete': 'refused',
+  'scribe:boards-duplicate': 'refused',
+  'scribe:boards-whatsapp-mensagens': 'refused',
+  // fim 182
 })
 
 /**
