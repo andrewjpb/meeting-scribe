@@ -1,5 +1,6 @@
 ---
-status: em-teste
+status: arquivado
+arquivado_em: 2026-12-01
 feature: boards
 tipo: plan
 data: 2026-12-01
@@ -241,3 +242,9 @@ Cada contrato aceito e commitado é mesclado na `boards` antes da wave seguinte;
 - Botão do cartão: **"Descartar"**, o mesmo dos cartões existentes (os mockups 05 e 06 dizem "Dispensar"; a consistência com o app vale mais).
 - Diferenças de R4 (sem "caixa" no email; `email-contas` como domínio; triagem sem "próxima execução"; automações sem execuções por tarefa) **aceitas**; o mockup 02 perde o "próxima 14:05".
 - Risco do smoke na wave 3 (contagem de itens da barra): o contrato 184 reporta o `grep` antes de começar; se houver check contando itens, a correção mínima do `smoke.ts` entra no próprio 184 (exceção registrada), para não segurar o merge até o 188.
+
+## Pendências depois da 0.28.0
+- Exemplo "Minha semana": "Tarefas por responsável" em h:1 mostra 1 barra e "+N" (o mockup 03 mostra 4); resolver com o redimensionamento de widgets da fase 2.
+- "+N" da tabela conta as linhas devolvidas pelo motor, não o total do cabeçalho ("47" com 10 linhas sem "+N").
+- Teste navegado formal em sessão nova (prompt a gerar) e a rosca "Por etiqueta" vista com dados reais.
+- Fase 2: arrastar e redimensionar, editar consulta sem IA, widget "Leitura da IA", board fixado no Início. Fase 3: fontes externas, exportar.

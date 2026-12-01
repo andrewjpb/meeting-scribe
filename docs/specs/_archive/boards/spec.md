@@ -1,5 +1,7 @@
 # Spec — Boards dinâmicos gerados pela IA
 
+status: arquivado · arquivado_em: 2026-12-01 · versão: 0.28.0 · contratos 180–190
+
 Feature: boards · Versão prevista: 0.28.0 · Data: 2026-12-01 · Base: main 0.27.0 · Análise: `analise.md` (aprovada pelo Andrew em 01/12/2026: "Aprovo, escreva a spec").
 Nome na interface: **Boards** (o Andrew usa essa palavra; "Painel" fica para o Painel de e-mail).
 
