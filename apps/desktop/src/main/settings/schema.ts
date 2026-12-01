@@ -248,6 +248,9 @@ const lenientSchema = z.object({
   inicio: lenientInicioSchema,
   emailDashboard: lenientEmailDashboardSchema,
   assistant: lenientAssistantSchema,
+  // 182: boards
+  boardsUltimoAberto: z.string().min(1).max(64).nullable().catch(null),
+  // fim 182
 })
 
 const patchSchema = z
@@ -309,6 +312,9 @@ const patchSchema = z
     inicio: inicioPatchSchema,
     emailDashboard: emailDashboardPatchSchema,
     assistant: assistantPatchSchema,
+    // 182: boards
+    boardsUltimoAberto: z.string().min(1).max(64).nullable(),
+    // fim 182
   })
   .partial()
   .strict()

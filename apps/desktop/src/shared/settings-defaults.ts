@@ -281,6 +281,10 @@ export interface AppSettings {
   emailDashboard: EmailDashboardSettings
   /** Contrato 149: as ferramentas de mídia do Assistente. */
   assistant: AssistantSettings
+  // 182: boards
+  /** Contrato 182 (D8): o id do último board aberto; ⌘⇧B e o item Boards sem id abrem esse. Sem tela. */
+  boardsUltimoAberto: string | null
+  // fim 182
 }
 
 /**
@@ -356,6 +360,9 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   }) as InicioSettings,
   emailDashboard: Object.freeze({ enabled: true, model: 'haiku' }) as EmailDashboardSettings,
   assistant: Object.freeze({ media: true, folders: Object.freeze([]) as unknown as AssistantFolder[] }) as AssistantSettings,
+  // 182: boards
+  boardsUltimoAberto: null,
+  // fim 182
 })
 
 /** Prefixo do modelo gravado na reunião quando a tradução veio do Claude CLI (`claude-cli:haiku`). */
