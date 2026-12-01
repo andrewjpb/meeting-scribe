@@ -1,11 +1,16 @@
 // Rotas do renderer. O main só conhece o id; o caminho é detalhe do roteador em memória.
 import type { TriagemAba } from './triagem'
 
-export type RouteId = 'inicio' | 'notificacoes' | 'reunioes' | 'tarefas' | 'assistente' | 'automacoes' | 'whatsapp' | 'email' | 'funil' | 'redes' | 'gravacao' | 'detalhe' | 'configuracoes'
+export type RouteId = 'inicio' | 'boards' | 'notificacoes' | 'reunioes' | 'tarefas' | 'assistente' | 'automacoes' | 'whatsapp' | 'email' | 'funil' | 'redes' | 'gravacao' | 'detalhe' | 'configuracoes'
 
 export const ROUTE_PATHS: Record<RouteId, string> = {
   /** Início (contrato 135): o dashboard do dia, primeiro item da barra lateral. `/` continua sendo Reuniões. */
   inicio: '/inicio',
+  /**
+   * Boards (contrato 184, R10): os painéis montados com os dados do app, logo depois do Início. Padrão do roteador; o
+   * caminho concreto sai de `boardsPath(id)`.
+   */
+  boards: '/boards/:id?',
   /** Notificações (contrato 160): as conversas do WhatsApp e os e-mails da Entrada por ler, logo abaixo do Início. */
   notificacoes: '/notificacoes',
   reunioes: '/',
@@ -175,6 +180,17 @@ export interface TarefasNavigationState {
   nova?: boolean
   agrupar?: 'oportunidade'
   visao?: 'todas' | 'feitas'
+}
+
+/** Destino do item "Boards" da barra lateral (contrato 184): sem id, a tela abre o último board aberto (D8). */
+export const BOARDS_ROOT_PATH = '/boards'
+
+/** `/boards/novo`: a página "Boards" com os exemplos (e o pedido, contrato 186), mesmo havendo boards. */
+export const BOARDS_NOVO = 'novo'
+
+/** Caminho da tela (`/boards`), da página de criar (`/boards/novo`) ou de um board (`/boards/<id>`). */
+export function boardsPath(id?: string): string {
+  return id === undefined ? BOARDS_ROOT_PATH : `${BOARDS_ROOT_PATH}/${encodeURIComponent(id)}`
 }
 
 /** Destino do item "Redes" da barra lateral (contrato 72) na primeira vez da sessão: a tela abre a primeira conta. */

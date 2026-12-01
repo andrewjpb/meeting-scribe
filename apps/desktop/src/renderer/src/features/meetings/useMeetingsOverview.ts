@@ -29,14 +29,16 @@ export interface MeetingsOverviewView {
 
 /**
  * Reuniões com a prévia do resumo, numa chamada só (contrato 10). Um `scribe:summary-state` atualiza a linha
- * da reunião na hora (CA5), sem pedir a lista de novo.
+ * da reunião na hora (CA5), sem pedir a lista de novo. Contrato 184: `ativo` falso não lê nem ouve nada (o board que
+ * não mostra reuniões chama o hook sem assinar); o padrão é o de sempre.
  */
-export function useMeetingsOverview(): MeetingsOverviewView {
+export function useMeetingsOverview(ativo = true): MeetingsOverviewView {
   const [list, setList] = useState<MeetingOverview[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    if (!ativo) return
     let alive = true
     const api = window.__scribeApi
     // Recusada com o app bloqueado (contrato 22): relê no desbloqueio em vez de mostrar a falha.
@@ -69,7 +71,7 @@ export function useMeetingsOverview(): MeetingsOverviewView {
       off()
       offDrive()
     }
-  }, [attempt])
+  }, [attempt, ativo])
 
   const retry = (): void => {
     setFailed(false)

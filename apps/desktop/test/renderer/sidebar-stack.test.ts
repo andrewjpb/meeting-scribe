@@ -1,10 +1,11 @@
 // Barra lateral em pilha (contrato 65, CA20; contrato 66, CA11, o nível Configurações; contrato 67, CA13, o nível Assistente; contrato 112, CA1, o nível Funil): o nível de cada rota, o "voltar" que vale só para a navegação dele, o
 // deslize entre os níveis, o último email aberto na sessão e o número do item "Email" na raiz. Contrato 123 (CA1): Tarefas,
-// item da raiz sem nível próprio. Contrato 135 (D1): Início, o primeiro item da raiz, também sem nível.
+// item da raiz sem nível próprio. Contrato 135 (D1): Início, o primeiro item da raiz, também sem nível. Contrato 184 (CA1):
+// Boards, logo depois do Início, com nível próprio.
 import { beforeEach, describe, expect, it } from 'vitest'
 import { EMAIL_INBOX_MAILBOX, EMAIL_SENT_MAILBOX, type EmailMessage } from '../../src/shared/email'
-import { emailFolderFromSlug, emailFolderSegment, emailPath, FUNIL_SECTIONS, funilPath, isFunilSection, isRedesSection, NOTIFICACOES_ROOT_PATH, REDES_SECTIONS, redesPath, ROUTE_PATHS, ROUTE_REDIRECTS, TAREFAS_ROOT_PATH, tarefasPath } from '../../src/shared/routes'
-import { activeNavId, lastEmailPath, lastRedesPath, levelFor, rememberEmailPath, rememberRedesPath, resetSidebarMemory, sectionOf, SIDEBAR_SECTIONS, SIDEBAR_SLIDE_FALLBACK_MS, SIDEBAR_SLIDE_MS, transitionOf } from '../../src/renderer/src/app/sidebarLevels'
+import { boardsPath, emailFolderFromSlug, emailFolderSegment, emailPath, FUNIL_SECTIONS, funilPath, isFunilSection, isRedesSection, NOTIFICACOES_ROOT_PATH, REDES_SECTIONS, redesPath, ROUTE_PATHS, ROUTE_REDIRECTS, TAREFAS_ROOT_PATH, tarefasPath } from '../../src/shared/routes'
+import { activeNavId, focusOnOpen, lastEmailPath, lastRedesPath, levelFor, rememberEmailPath, rememberRedesPath, resetSidebarMemory, sectionOf, SIDEBAR_SECTIONS, SIDEBAR_SLIDE_FALLBACK_MS, SIDEBAR_SLIDE_MS, transitionOf } from '../../src/renderer/src/app/sidebarLevels'
 import { totalUnread } from '../../src/renderer/src/features/email/format'
 // A tabela de rotas importa todas as telas (JSX): o teste lê a ordem dos `nav` no texto do próprio arquivo.
 import tabelaDeRotas from '../../src/renderer/src/app/routes.tsx?raw'
@@ -189,7 +190,7 @@ describe('Início, primeiro item da raiz sem nível (contrato 135, D1)', () => {
 
   it('a tabela de rotas põe "Início" (ícone House) antes de todos os outros itens da barra', () => {
     const itens = [...tabelaDeRotas.matchAll(/nav: \{ label: '([^']+)', icon: (\w+) \}/g)].map((match) => `${match[1]}:${match[2]}`)
-    expect(itens).toEqual(['Início:House', 'Notificações:Bell', 'Reuniões:NotebookText', 'Tarefas:SquareCheck', 'Assistente:Sparkles', 'Email:Mail', 'Funil:Funnel', 'Redes:AtSign', 'Automações:Bot', 'WhatsApp:Smartphone', 'Configurações:Settings'])
+    expect(itens).toEqual(['Início:House', 'Boards:LayoutDashboard', 'Notificações:Bell', 'Reuniões:NotebookText', 'Tarefas:SquareCheck', 'Assistente:Sparkles', 'Email:Mail', 'Funil:Funnel', 'Redes:AtSign', 'Automações:Bot', 'WhatsApp:Smartphone', 'Configurações:Settings'])
   })
 })
 
@@ -200,6 +201,32 @@ describe('Notificações, item plano logo depois do Início (contrato 160, CA5)'
     expect(sectionOf('/notificacoes')).toBeNull()
     expect(levelFor('/notificacoes', null, 'k')).toBe('root')
     expect(activeNavId('/notificacoes', 'notificacoes')).toBe('notificacoes')
+  })
+})
+
+describe('Boards, nível próprio logo depois do Início (contrato 184, CA1)', () => {
+  it('sectionOf: /boards e /boards/* são a seção Boards; o item marcado é Boards', () => {
+    expect(SIDEBAR_SECTIONS).toContain('boards')
+    expect(sectionOf('/boards')).toBe('boards')
+    expect(sectionOf('/boards/x')).toBe('boards')
+    expect(sectionOf('/boards/novo')).toBe('boards')
+    expect(levelFor('/boards/x', null, 'k')).toBe('boards')
+    expect(activeNavId('/boards/x', 'boards')).toBe('boards')
+    expect(activeNavId('/boards', 'boards')).toBe('boards')
+  })
+
+  it('sem board nenhum, o clique em Boards não pede foco no cabeçalho-voltar (a raiz fica); com boards, pede', () => {
+    expect(focusOnOpen('boards', true)).toBeNull()
+    expect(focusOnOpen('boards', false)).toBe('[data-sidebar-back]')
+    expect(focusOnOpen('funil', true)).toBe('[data-sidebar-back]')
+  })
+
+  it('boardsPath: a tela, a página de criar e o id codificado; nenhum redirecionamento novo', () => {
+    expect(ROUTE_PATHS.boards).toBe('/boards/:id?')
+    expect(boardsPath()).toBe('/boards')
+    expect(boardsPath('novo')).toBe('/boards/novo')
+    expect(boardsPath('a/b c')).toBe('/boards/a%2Fb%20c')
+    expect(ROUTE_REDIRECTS).toEqual([{ from: '/perguntar', to: '/assistente' }])
   })
 })
 
