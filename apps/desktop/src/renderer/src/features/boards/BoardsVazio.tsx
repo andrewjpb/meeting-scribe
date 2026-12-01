@@ -1,5 +1,5 @@
 import { Calendar, LayoutDashboard, Plus, Smartphone } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { BOARDS_EXEMPLOS, type BoardExemplo } from '@shared/boards-exemplos'
 import { boardsPath } from '@shared/routes'
@@ -7,6 +7,8 @@ import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
 import { useBoards } from './boardsStore'
 import { classesDaPosicao } from './grade'
+import { PedirBoard } from './PedirBoard'
+import { PreviaBoard } from './PreviaBoard'
 
 const ICONE_DO_EXEMPLO = { whatsapp: Smartphone, semana: Calendar } as const
 
@@ -63,14 +65,18 @@ function CartaoExemplo({ exemplo }: { exemplo: BoardExemplo }) {
 }
 
 /**
- * O estado vazio dos Boards (contrato 184, R13, mockup 01): o quadro tracejado, "Nenhum board ainda", a frase, o lugar
- * do pedido (o campo entra no contrato 186) e os dois exemplos com "+ Criar". Em `/boards/novo` (`comTitulo` falso) só a
- * frase, o pedido e os exemplos.
+ * O estado vazio dos Boards (contrato 184, R13, mockup 01): o quadro tracejado, "Nenhum board ainda", a frase, o
+ * "Pedir um board…" (contrato 186) e os dois exemplos com "+ Criar". Em `/boards/novo` (`comTitulo` falso) só a frase, o
+ * pedido e os exemplos. Com um rascunho pedido (mockup 04), o quadro, o título, a frase e os exemplos saem e a prévia
+ * entra abaixo do campo; sair da página descarta o rascunho (nada gravado).
  */
 export function BoardsVazio({ comTitulo = true }: { comTitulo?: boolean }) {
+  const rascunho = useBoards((state) => (state.pedido.estado === 'previa' ? state.pedido.rascunho : null))
+  useEffect(() => () => useBoards.getState().descartar(), [])
+  // O campo fica no mesmo lugar da árvore nos dois estados: não perde o foco quando a prévia chega.
   return (
-    <section data-boards-vazio aria-label={comTitulo ? 'Nenhum board ainda' : 'Novo board'} className="flex max-w-[1040px] flex-col">
-      {comTitulo && (
+    <section data-boards-vazio aria-label={rascunho ? 'Prévia do board pedido' : comTitulo ? 'Nenhum board ainda' : 'Novo board'} className={`flex flex-col ${rascunho ? '' : 'max-w-[1040px]'}`}>
+      {comTitulo && !rascunho && (
         <>
           <div aria-hidden="true" className="flex size-14 items-center justify-center rounded-[var(--radius-panel)] border border-dashed border-line-strong text-text-muted">
             <Icon icon={LayoutDashboard} />
@@ -78,16 +84,28 @@ export function BoardsVazio({ comTitulo = true }: { comTitulo?: boolean }) {
           <h2 className="mt-6 text-17 leading-6 font-semibold text-title">Nenhum board ainda</h2>
         </>
       )}
-      <p className={`${comTitulo ? 'mt-2' : ''} max-w-[640px] text-15 leading-6 text-pretty text-text-muted`}>
-        Um board junta numa página só o que você quer acompanhar, com os dados do app se atualizando sozinhos. Peça em uma frase ou comece por um exemplo.
-      </p>
-      <div data-boards-pedir-slot className="mt-4" />
-      <h3 className="label mt-4 mb-2 text-text-muted">Exemplos</h3>
-      <div className="flex gap-4">
-        {BOARDS_EXEMPLOS.map((exemplo) => (
-          <CartaoExemplo key={exemplo.chave} exemplo={exemplo} />
-        ))}
+      {!rascunho && (
+        <p className={`${comTitulo ? 'mt-2' : ''} max-w-[640px] text-15 leading-6 text-pretty text-text-muted`}>
+          Um board junta numa página só o que você quer acompanhar, com os dados do app se atualizando sozinhos. Peça em uma frase ou comece por um exemplo.
+        </p>
+      )}
+      <div data-boards-pedir-slot className={rascunho ? '' : 'mt-4'}>
+        <PedirBoard />
       </div>
+      {rascunho ? (
+        <div className="mt-4">
+          <PreviaBoard rascunho={rascunho} />
+        </div>
+      ) : (
+        <>
+          <h3 className="label mt-4 mb-2 text-text-muted">Exemplos</h3>
+          <div className="flex gap-4">
+            {BOARDS_EXEMPLOS.map((exemplo) => (
+              <CartaoExemplo key={exemplo.chave} exemplo={exemplo} />
+            ))}
+          </div>
+        </>
+      )}
     </section>
   )
 }

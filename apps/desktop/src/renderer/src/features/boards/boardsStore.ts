@@ -2,13 +2,30 @@
 // `scribe:boards-list` e troca a view a cada `scribe:boards-changed` (o main manda a view inteira depois de cada
 // gravação). As ações chamam um canal cada e devolvem o resultado como veio; o pedido que nem chega ao main vira
 // `falhou` com o texto de sempre. O último board aberto fica nas Configurações (`boardsUltimoAberto`, D8).
+// O "Pedir um board…" (contrato 186, R14, N1) mora aqui também: o pedido vai ao `scribe:boards-pedir`, o rascunho fica
+// só na memória para a prévia, e o único caminho que grava é o `salvarRascunho` (o clique em Salvar).
 import { create } from 'zustand'
-import { BOARDS_ERRO_TEXTO, type Board, type BoardInput, type BoardsActionResult, type BoardsView } from '@shared/boards'
+import { BOARDS_ERRO_TEXTO, type Board, type BoardInput, type BoardRascunho, type BoardsActionResult, type BoardsView } from '@shared/boards'
 import { BOARDS_NOVO } from '@shared/routes'
 import { rereadWhenUnlocked } from '../../app/lockStore'
 import { useSettings } from '../../app/settingsStore'
 
 const FALHA: BoardsActionResult = { ok: false, erro: 'falhou', mensagem: BOARDS_ERRO_TEXTO.falhou }
+
+/** O pedido que nem chegou ao main (canal recusado, janela fechando): o mesmo texto do `falhou` do main. */
+export const PEDIDO_SEM_IA_TEXTO = 'Não foi possível falar com a IA agora.'
+
+export interface PedidoBoard {
+  texto: string
+  estado: 'parado' | 'pedindo' | 'previa' | 'erro'
+  rascunho: BoardRascunho | null
+  /** Valeu na segunda chamada (D15); a prévia não mostra nada a mais por isso. */
+  reparado: boolean
+  /** A frase do erro do pedido ou da gravação do rascunho; `null` sem erro. */
+  erro: string | null
+}
+
+const PEDIDO_VAZIO: PedidoBoard = { texto: '', estado: 'parado', rascunho: null, reparado: false, erro: null }
 
 interface BoardsStoreState {
   view: BoardsView | null
@@ -27,6 +44,14 @@ interface BoardsStoreState {
   duplicar: (id: string) => Promise<BoardsActionResult>
   /** Grava o board aberto como o último (só quando muda). */
   lembrar: (id: string) => void
+  pedido: PedidoBoard
+  setTextoPedido: (texto: string) => void
+  /** Manda o texto ao `scribe:boards-pedir`; vazio, com outro pedido em andamento ou com a prévia aberta, não faz nada. */
+  pedir: () => Promise<void>
+  /** Grava o rascunho da prévia (o único caminho que grava, N1); devolve o id do board, ou `null` se não gravou. */
+  salvarRascunho: () => Promise<string | null>
+  /** Joga fora o pedido e o rascunho; nada vai ao main. */
+  descartar: () => void
 }
 
 /** A chamada ao main; a promessa rejeitada (canal recusado, janela fechando) vira `falhou`. */
@@ -39,11 +64,15 @@ async function chamar(run: () => Promise<BoardsActionResult>): Promise<BoardsAct
 }
 
 let reread: (() => void) | null = null
+/** Cada pedido ganha um número; a resposta de um pedido descartado (ou trocado por outro) é ignorada. */
+let pedidoAtual = 0
+let salvandoRascunho = false
 
-export const useBoards = create<BoardsStoreState>()((set) => ({
+export const useBoards = create<BoardsStoreState>()((set, get) => ({
   view: null,
   erro: null,
   apagando: null,
+  pedido: PEDIDO_VAZIO,
 
   load: async () => {
     try {
@@ -77,6 +106,50 @@ export const useBoards = create<BoardsStoreState>()((set) => ({
     const settings = useSettings.getState()
     if (settings.settings.boardsUltimoAberto === id) return
     void settings.update({ boardsUltimoAberto: id })
+  },
+
+  setTextoPedido: (texto) => set((state) => ({ pedido: { ...state.pedido, texto } })),
+
+  pedir: async () => {
+    const { texto, estado } = get().pedido
+    const aparado = texto.trim()
+    // Com uma prévia aberta (ou gravando), um novo pedido só depois de Descartar: a página não pula de layout.
+    if (!aparado || estado === 'pedindo' || estado === 'previa' || salvandoRascunho) return
+    const numero = ++pedidoAtual
+    set({ pedido: { texto, estado: 'pedindo', rascunho: null, reparado: false, erro: null } })
+    let pedido: PedidoBoard
+    try {
+      const result = await window.__scribeApi.invoke('scribe:boards-pedir', { pedido: aparado })
+      pedido = result.ok
+        ? { texto, estado: 'previa', rascunho: result.rascunho, reparado: result.reparado, erro: null }
+        : { texto, estado: 'erro', rascunho: null, reparado: false, erro: result.mensagem }
+    } catch {
+      pedido = { texto, estado: 'erro', rascunho: null, reparado: false, erro: PEDIDO_SEM_IA_TEXTO }
+    }
+    // Descartado (ou a página saiu) enquanto a IA respondia: a resposta não volta para a tela.
+    if (numero === pedidoAtual) set({ pedido })
+  },
+
+  salvarRascunho: async () => {
+    const { rascunho, estado } = get().pedido
+    if (estado !== 'previa' || !rascunho || salvandoRascunho) return null
+    salvandoRascunho = true
+    const result = await get().salvar({ nome: rascunho.nome, origem: 'assistente', widgets: rascunho.widgets })
+    salvandoRascunho = false
+    // Descartado enquanto gravava: o board já foi gravado, mas a tela não volta para a prévia.
+    if (get().pedido.rascunho !== rascunho) return result.ok ? result.id : null
+    if (!result.ok) {
+      set((state) => ({ pedido: { ...state.pedido, erro: result.mensagem } }))
+      return null
+    }
+    pedidoAtual++
+    set({ pedido: PEDIDO_VAZIO })
+    return result.id
+  },
+
+  descartar: () => {
+    pedidoAtual++
+    if (get().pedido !== PEDIDO_VAZIO) set({ pedido: PEDIDO_VAZIO })
   },
 }))
 
