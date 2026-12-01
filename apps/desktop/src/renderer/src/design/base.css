@@ -22,6 +22,12 @@
   --color-ok: var(--ok);
   --color-live: var(--live);
   --color-focus: var(--focus);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
   --color-side-bg: var(--side-bg);
   --color-side-text: var(--side-text);
   --color-side-muted: var(--side-muted);
