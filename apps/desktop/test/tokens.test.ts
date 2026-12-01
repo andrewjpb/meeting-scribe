@@ -91,7 +91,7 @@ const RULES = contrastRules(DESIGN)
 
 describe('tokens.css', () => {
   it('a tabela de design.md foi lida', () => {
-    expect(TABLE_VARIABLES).toHaveLength(20)
+    expect(TABLE_VARIABLES).toHaveLength(26)
   })
 
   it('as regras de contraste de design.md foram lidas', () => {
@@ -136,6 +136,24 @@ describe('tokens.css', () => {
     for (const suffix of ['', '-border', '-text']) expect(vars.get(`--note-${color}${suffix}`), `--note-${color}${suffix}`).toMatch(/^#[0-9a-f]{6}$/i)
     const ratio = contrast(vars.get(`--note-${color}-text`) ?? '', vars.get(`--note-${color}`) ?? '')
     expect(ratio, `--note-${color}-text sobre --note-${color} = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // Contrato 183, CA1 (D23): a paleta dos gráficos dos Boards existe nos dois temas, está na tabela de design.md e
+  // cada tom passa 3:1 sobre --bg-raised (WCAG 1.4.11, gráfico, não texto).
+  const CHARTS = [1, 2, 3, 4, 5, 6].map((n) => `--chart-${n}`)
+
+  it('a tabela de design.md tem as seis cores dos gráficos e a frase do contraste', () => {
+    expect(TABLE_VARIABLES.filter((name) => name.startsWith('--chart-'))).toEqual(CHARTS)
+    expect(DESIGN).toContain('`--chart-1` a `--chart-6` 3:1 sobre `--bg-raised` (gráfico, não texto)')
+  })
+
+  const chartPairs = (['light', 'dark'] as const).flatMap((theme) => CHARTS.map((chart) => ({ theme, chart })))
+
+  it.each(chartPairs)('$theme: $chart sobre --bg-raised ≥ 3:1', ({ theme, chart }) => {
+    const vars = THEMES[theme]
+    expect(vars.get(chart), chart).toMatch(/^#[0-9a-f]{6}$/i)
+    const ratio = contrast(vars.get(chart) ?? '', vars.get('--bg-raised') ?? '')
+    expect(ratio, `${chart} sobre --bg-raised = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(3)
   })
 
   it('desliga animação e transição com prefers-reduced-motion: reduce', () => {

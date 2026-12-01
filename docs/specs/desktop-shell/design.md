@@ -32,6 +32,14 @@ Paleta da LAP: azul profundo `#0A2A5E`, azul corporativo `#1E5BB8`, azul vibrant
 | `--side-text` | `#FFFFFF` | `#FFFFFF` | texto sobre a barra lateral |
 | `--side-muted` | `#A8B5CC` | `#A8B5CC` | texto secundário sobre a barra lateral |
 | `--side-active` | `rgba(255,255,255,.12)` | `rgba(255,255,255,.12)` | item ativo da barra lateral |
+| `--chart-1` | `#1E5BB8` | `#5392F7` | série 1 dos gráficos dos Boards |
+| `--chart-2` | `#C62F34` | `#F0656B` | série 2 dos gráficos dos Boards |
+| `--chart-3` | `#3B82F6` | `#A8C5F5` | série 3 dos gráficos dos Boards |
+| `--chart-4` | `#5B6B85` | `#A8B5CC` | série 4 dos gráficos dos Boards |
+| `--chart-5` | `#0A2A5E` | `#E3E9F2` | série 5 dos gráficos dos Boards |
+| `--chart-6` | `#7F8DA6` | `#7C8CAB` | série 6 dos gráficos dos Boards |
+
+`--chart-1` a `--chart-6` 3:1 sobre `--bg-raised` (gráfico, não texto).
 
 `--rec` é a única cor fora da paleta da LAP: vermelho é o sinal universal de gravação e de ação destrutiva. Não há verde nem amarelo.
 

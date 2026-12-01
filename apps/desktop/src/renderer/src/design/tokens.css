@@ -29,6 +29,14 @@
   --live: #1f7a45;
   --focus: #1e5bb8;
 
+  /* Paleta dos gráficos dos Boards (contrato 183, D23): 3:1 sobre --bg-raised (gráfico, não texto). */
+  --chart-1: #1e5bb8;
+  --chart-2: #c62f34;
+  --chart-3: #3b82f6;
+  --chart-4: #5b6b85;
+  --chart-5: #0a2a5e;
+  --chart-6: #7f8da6;
+
   --side-bg: #0a2a5e;
   --side-text: #ffffff;
   --side-muted: #a8b5cc;
@@ -96,6 +104,14 @@
   /* Verde do "Meet conectado": 6,2:1 sobre --bg-raised. */
   --live: #4cc27a;
   --focus: #3b82f6;
+
+  /* Paleta dos gráficos dos Boards no escuro, 3:1 sobre --bg-raised. */
+  --chart-1: #5392f7;
+  --chart-2: #f0656b;
+  --chart-3: #a8c5f5;
+  --chart-4: #a8b5cc;
+  --chart-5: #e3e9f2;
+  --chart-6: #7c8cab;
 
   --side-bg: #0a2a5e;
   --side-text: #ffffff;
