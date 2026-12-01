@@ -44,7 +44,10 @@ import { INVOKE_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 import { ROUTE_PATHS, ROUTE_REDIRECTS, SETTINGS_TABS } from '../src/shared/routes'
 import { DEFAULT_SETTINGS } from '../src/shared/settings-defaults'
 // Contrato 165.
-import { isSourceFile, PASTAS_FILE } from '../src/main/chat/sources'
+import { BOARDS_FILE as BOARDS_MD_FILE, isSourceFile, PASTAS_FILE } from '../src/main/chat/sources'
+import { boardsMarkdown } from '../src/main/boards/markdown'
+import type { Board } from '../src/shared/boards'
+import { catalogoParaPrompt } from '../src/shared/boards-catalogo'
 import { isMediaFile, mediaFileName } from '../src/main/chat/media-files'
 import type { Chat, ChatEvent } from '../src/shared/chat'
 import { TRANSCRIPT_VERSION } from '../src/shared/transcription'
@@ -245,8 +248,9 @@ describe('cartões: só com o clique, uma vez só (CA3, CA5)', () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:chat-action-'))
     // Contrato 78: o evento no Calendário e alterar ou apagar um lembrete. Contrato 76: o rascunho do Instagram.
     // Contrato 117: os cartões do funil, num canal só. Contrato 127: os das tarefas, também. Contrato 163: os da triagem.
-    // Contrato 168: o "Abrir no Composer" da resposta com anexos (lê os anexos; não envia).
+    // Contrato 168: o "Abrir no Composer" da resposta com anexos (lê os anexos; não envia). Contrato 187: os dos boards.
     expect(channels.sort()).toEqual([
+      'scribe:chat-action-board',
       'scribe:chat-action-email-compose',
       'scribe:chat-action-event',
       'scribe:chat-action-funil',
@@ -1698,6 +1702,68 @@ describe('contrato 163 (CA8): a triagem do WhatsApp na instrução', () => {
     for (const channel of ['scribe:whatsapp-file-open', 'scribe:whatsapp-file-save', 'scribe:whatsapp-file-reveal', 'scribe:chat-action-state'] as const) {
       expect(INVOKE_CHANNELS).toContain(channel)
       expect(WHEN_LOCKED[channel]).toBe('refused')
+    }
+  })
+})
+
+// Contrato 187: a fonte Boards (CA5) e as instruções dos boards ao modelo (CA6).
+describe('contrato 187: a fonte Boards e as instruções dos boards', () => {
+  const quadro = (id: string, nome: string): Board => ({
+    id,
+    nome,
+    criadoEm: NOW,
+    atualizadoEm: NOW,
+    origem: 'assistente',
+    widgets: [{ id: 'w0000001', tipo: 'numero', titulo: 'Vencidas', pos: { col: 0, row: 0, w: 3, h: 1 }, consulta: { dominio: 'tarefas', filtros: [{ campo: 'vencida', op: 'igual', valor: true }], metrica: 'contagem' } }],
+  })
+
+  it('CA5: ligada por padrão; com dois boards, o BOARDS.md tem as duas seções; desligada ou bloqueada, não é escrito', async () => {
+    expect(chatSourcesOf({}).boards).toBe(true)
+    expect(chatSourcesOf(chatScopeSchema.parse({ kind: 'all' })).boards).toBe(true)
+    expect(chatSourcesOf({ sources: { boards: false } }).boards).toBe(false)
+    let leitura: string | null = boardsMarkdown({ boards: [quadro('11111111-aaaa-4bbb-8ccc-000000000001', 'Minha semana'), quadro('22222222-aaaa-4bbb-8ccc-000000000002', 'WhatsApp ao vivo')] }, SP)
+    const deps: AssistantSourcesDeps = {
+      state: () => Promise.resolve({ now: NOW, timeZone: SP, version: '1.0.0', recording: null, google: 'não conectada', whatsapp: 'Não instalado', automationsPaused: null, agents: [], tasks: [] }),
+      guide: () => Promise.resolve('# Guia'),
+      automations: () => Promise.resolve({ agents: [], tasks: [], runs: [] }),
+      boards: () => Promise.resolve(leitura),
+    }
+    const folder = join(dir, 'pasta-boards')
+    mkdirSync(folder)
+    const on = await writeSources(deps, folder, { kind: 'all' })
+    expect(on.boards).toBe(true)
+    expect(on.files).toContain(BOARDS_MD_FILE)
+    const md = readFileSync(join(folder, BOARDS_MD_FILE), 'utf8')
+    expect(md.match(/^## .+ · id: .+$/gm)).toEqual(['## Minha semana · id: 11111111-aaaa-4bbb-8ccc-000000000001', '## WhatsApp ao vivo · id: 22222222-aaaa-4bbb-8ccc-000000000002'])
+    expect((statSync(join(folder, BOARDS_MD_FILE)).mode & 0o777).toString(8)).toBe('600')
+    expect(isSourceFile(BOARDS_MD_FILE)).toBe(true)
+    const off = await writeSources(deps, folder, { kind: 'all', sources: { boards: false } })
+    expect(off.boards).toBe(false)
+    expect(existsSync(join(folder, BOARDS_MD_FILE))).toBe(false)
+    leitura = null
+    const bloqueado = await writeSources(deps, folder, { kind: 'all' })
+    expect(bloqueado.boards).toBe(false)
+    expect(existsSync(join(folder, BOARDS_MD_FILE))).toBe(false)
+  })
+
+  it('CA6: o prompt tem os dois blocos, o catálogo e as regras; os exemplos de board viram cartões', async () => {
+    const prompt = assistantSystemPrompt('all', 'cli')
+    expect(prompt).toContain('"board-criar"')
+    expect(prompt).toContain('"board-editar"')
+    expect(prompt).toContain(catalogoParaPrompt())
+    expect(prompt).toContain('no máximo um cartão de board por resposta')
+    expect(prompt).toContain('nunca invente campo fora do catálogo')
+    expect(prompt).toContain('tarefas ou tarefa, ou boards')
+    expect(prompt).toContain('diga para ligar a fonte Boards no Contexto')
+    // Os exemplos do prompt passam pelo esquema e pelo catálogo (o do editar, com um board e um widget de verdade).
+    const exemplos = [...prompt.matchAll(/```lap-acao\n(\{"tipo": "board-[^\n]+)\n```/g)].map((m) => m[1] ?? '')
+    expect(exemplos).toHaveLength(2)
+    const board = quadro('11111111-aaaa-4bbb-8ccc-000000000001', 'Minha semana')
+    const using: ActionResolver = { boards: () => Promise.resolve([board]), now: () => NOW, timeZone: () => SP }
+    for (const json of exemplos) {
+      const bloco = `\`\`\`lap-acao\n${json.replace('<id do board>', board.id).replace('<id do widget>', 'w0000001')}\n\`\`\``
+      const [card] = (await extractActions(bloco, using)).actions
+      expect(card, bloco).toMatchObject({ error: null })
     }
   })
 })

@@ -347,6 +347,15 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     await expect(invoke('scribe:chat-action-tarefa')).resolves.toBe('resposta')
   })
 
+  it('contrato 187 (CA8): o canal dos cartões dos boards é recusado bloqueado, antes do handler', async () => {
+    locked = true
+    expect(WHEN_LOCKED['scribe:chat-action-board']).toBe('refused')
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:chat-action-board')?.(trusted, { chatId: 'c1', index: 1, actionId: 'a1' }))).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:chat-action-board')).resolves.toBe('resposta')
+  })
+
   // 182: boards
   it('contrato 182 (CA7): os canais dos boards são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:boards-'))

@@ -186,6 +186,24 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
     input.current?.focus()
   }, [chatId])
 
+  // Contrato 187: a conversa nova aberta por outra tela com o pedido começado ("No board "Minha semana", "): o texto entra
+  // no campo uma vez (ajustado no próprio render, sem efeito em cascata) e sai do store; o foco fica no campo, com o cursor
+  // no fim. Nada é enviado.
+  const initialText = useChat((state) => (chatId ? undefined : state.initialText[listKey(meetingId)]))
+  const [seenInitialText, setSeenInitialText] = useState<string | undefined>(undefined)
+  if (initialText !== seenInitialText) {
+    setSeenInitialText(initialText)
+    if (initialText !== undefined) setText(initialText)
+  }
+  useEffect(() => {
+    if (initialText === undefined) return
+    useChat.getState().takeInitialText(meetingId)
+    const node = input.current
+    if (!node) return
+    node.focus()
+    node.setSelectionRange(initialText.length, initialText.length)
+  }, [initialText, meetingId])
+
   // Saindo da conversa com uma troca esperando os 300 ms: ela vai agora.
   const latestScope = useRef<{ chatId: string | null; scope: ChatScope | null }>({ chatId, scope: null })
   useEffect(() => {

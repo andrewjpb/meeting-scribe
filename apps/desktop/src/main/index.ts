@@ -88,6 +88,8 @@ import { boardsMensagens, type BoardsMensagensResult } from './boards/mensagens'
 import { createBoardsStore, type BoardsStore } from './boards/store'
 // 185: pedir um board
 import { PEDIDO_TEXTO, pedirBoard } from './boards/pedir'
+// 187: boards
+import { boardsMarkdown } from './boards/markdown'
 import type { BoardsPedidoResult } from '../shared/boards'
 // fim 185
 // fim 182
@@ -1733,6 +1735,8 @@ function createAppServices(userData: string): AppServices {
     funil: async () => (lockService?.isLocked() ? null : funilMarkdownText()),
     // Contrato 127 (R27): o `TAREFAS.md` do gerador do contrato 121; bloqueado, nada.
     tarefas: async () => (lockService?.isLocked() ? null : tarefasMarkdownText()),
+    // 187: boards (R17): o `BOARDS.md` do gerador do contrato 182; bloqueado, nada.
+    boards: async () => (lockService?.isLocked() ? null : boardsMarkdown(await boards.list(), timeZone())),
     // Contrato 165: o `PASTAS.md`, só com a fonte Pastas ligada e alguma pasta na lista.
     pastas: { index: (chatId: string) => folderIndex.markdown(chatId) },
     // Contrato 149 (CA10): a função de mídia desligada leva os arquivos de mídia da pasta.
@@ -1840,6 +1844,8 @@ function createAppServices(userData: string): AppServices {
     preferredCalendar: async () => (await settings.get()).inviteCalendarId,
     // Contrato 127: as tarefas, só para ler (o lembrete, a tarefa de concluir, adiar ou abrir); bloqueado, o bloco fica como texto.
     tarefas: async () => (lockService?.isLocked() ? null : tarefas.todas()),
+    // 187: boards (D16, D17): só para ler o board do editar e do "Abrir"; bloqueado, o bloco fica como texto.
+    boards: async () => (lockService?.isLocked() ? null : (await boards.list()).boards),
     // Contrato 76: as contas do Instagram conectadas (o id e o @).
     instagramAccounts: async () => redes.state().accounts.map((account) => ({ id: account.id, username: account.username })),
     // Contrato 117: o funil, só para ler os ids, as etapas e os contatos do cartão; bloqueado, o bloco fica como texto.
@@ -2297,6 +2303,8 @@ function createAppServices(userData: string): AppServices {
     },
     // Contrato 117: os cartões do funil gravam só pelo serviço do funil (110), no clique.
     funil: { view: () => funil.view(), contatoSave: (request) => funil.contatoSave(request), oportunidadeSave: (request) => funil.oportunidadeSave(request), oportunidadeMove: (request) => funil.oportunidadeMove(request), eventoAdd: (request) => funil.eventoAdd(request) },
+    // 187: boards (D16): o "Confirmar" grava pelo store dos boards (o `save` já manda o `scribe:boards-changed`).
+    boards: { list: () => boards.list(), save: (input) => boards.save(input) },
     // Contrato 168: o "Abrir no Composer" relê os anexos pelo índice das pastas (sem seguir link, com o tamanho gravado).
     folderIndex,
     // Contrato 177: o "Abrir no Composer" baixa a mídia do WhatsApp anexa pelo mesmo caminho do `scribe:whatsapp-media`.
@@ -3054,6 +3062,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-action-email-compose', appOrigin, (_event, request) => chatActions.emailCompose(request).catch((): EmailComposeFromAction => ({ ok: false, error: 'nao-encontrado' })))
   // Contrato 163: os cartões da triagem do WhatsApp (o agente e a etiqueta), recusados com o app bloqueado.
   handle('scribe:chat-action-triagem', appOrigin, (_event, request) => chatActions.triagem(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
+  // 187: boards (D16): "Confirmar" nos cartões dos boards, recusado com o app bloqueado.
+  handle('scribe:chat-action-board', appOrigin, (_event, request) => chatActions.board(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 21: o cartão de aprovação de uma ferramenta MCP e a aba "Conexões". Nenhum segredo volta por aqui.
   handle('scribe:chat-approval', appOrigin, (_event, request) => chat.answerApproval(request))
   handle('scribe:mcp-chat-servers', appOrigin, () => mcp.chatServers())
