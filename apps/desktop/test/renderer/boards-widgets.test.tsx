@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { ResultadoWidget, TipoWidget, Widget } from '../../src/shared/boards'
 import { WidgetCartao } from '../../src/renderer/src/features/boards/widgets/WidgetCartao'
-import { classesDaPosicao } from '../../src/renderer/src/features/boards/grade'
+import { alturaDoCorpo, classesDaPosicao, linhasQueCabem } from '../../src/renderer/src/features/boards/grade'
 
 const TZ = 'America/Sao_Paulo'
 const AGORA = Date.parse('2026-12-01T13:50:00-03:00')
@@ -250,5 +250,156 @@ describe('grade (CA7)', () => {
   it('classes literais da posição', () => {
     expect(classesDaPosicao({ col: 7, row: 2, w: 5, h: 2 })).toBe('col-start-8 col-span-5 row-start-3 row-span-2')
     expect(classesDaPosicao({ col: 10, row: 1, w: 5, h: 1 })).toBe('col-start-1 col-span-12 row-start-2 row-span-1')
+  })
+})
+
+// --- Contrato 190: os defeitos da auditoria dos prints ------------------------------------------------------------
+
+const cabecalhosDe = (saida: string): { classe: string; texto: string }[] =>
+  [...saida.matchAll(/<th scope="col" class="([^"]+)">([^<]*)<\/th>/g)].map((m) => ({ classe: m[1] ?? '', texto: m[2] ?? '' }))
+const linhasDe = (saida: string): number => (saida.match(/data-board-linha=""/g) ?? []).length
+const maisDe = (saida: string): string | null => /data-board-mais="(\d+)"[^>]*>\+(\d+)</.exec(saida)?.[2] ?? null
+
+describe('tabela: cabeçalhos curtos e a coluna longa (CA1, CA2)', () => {
+  const widget: Widget = { ...WIDGETS.tabela, pos: { col: 0, row: 1, w: 7, h: 3 }, opcoes: { colunas: ['conversa', 'de', 'texto', 'em'] } }
+  // As colunas como o motor manda: o rótulo do catálogo, em minúscula.
+  const resultado: ResultadoWidget = {
+    tipo: 'linhas',
+    colunas: [
+      { campo: 'conversa', rotulo: 'conversa', tipo: 'texto' },
+      { campo: 'de', rotulo: 'autor', tipo: 'texto' },
+      { campo: 'texto', rotulo: 'texto', tipo: 'texto' },
+      { campo: 'em', rotulo: 'hora', tipo: 'data' },
+    ],
+    linhas: [{ id: 'a', celulas: ['Ana Souza', 'Ana Souza', 'Consegue revisar o orçamento?', AS_1342] }],
+    total: 1,
+  }
+
+  it('os quatro cabeçalhos do mockup 02', () => {
+    expect(cabecalhosDe(html(widget, resultado)).map((c) => c.texto)).toEqual(['Conversa', 'De', 'Mensagem', 'Hora'])
+  })
+
+  it('sem rótulo curto no catálogo, o rótulo com a primeira letra maiúscula', () => {
+    const funil: Widget = { ...WIDGETS.tabela, consulta: { dominio: 'funil', filtros: [] }, opcoes: { colunas: ['oportunidade', 'proximoPasso'] } }
+    const saida = html(funil, {
+      tipo: 'linhas',
+      colunas: [
+        { campo: 'oportunidade', rotulo: 'oportunidade', tipo: 'texto' },
+        { campo: 'proximoPasso', rotulo: 'próximo passo', tipo: 'texto' },
+      ],
+      linhas: [{ id: 'a', celulas: ['Portal', 'Enviar proposta'] }],
+      total: 1,
+    })
+    expect(cabecalhosDe(saida).map((c) => c.texto)).toEqual(['Oportunidade', 'Próximo passo'])
+  })
+
+  it('só "Mensagem" fica com o espaço que sobra; "Conversa" e "De" têm largura limitada', () => {
+    const [conversa, de, mensagem, hora] = cabecalhosDe(html(widget, resultado)).map((c) => c.classe.split(' '))
+    expect(conversa).toContain('w-[28%]')
+    expect(de).toContain('w-[18%]')
+    expect(mensagem?.some((c) => /^(max-)?w-/.test(c))).toBe(false)
+    expect(hora).toContain('w-16')
+    for (const classes of [conversa, de, mensagem]) expect(classes).toEqual(expect.arrayContaining(['overflow-hidden', 'text-ellipsis', 'whitespace-nowrap']))
+  })
+
+  it('sem coluna longa, as colunas de texto continuam sem largura fixa', () => {
+    const funil: Widget = { ...WIDGETS.tabela, consulta: { dominio: 'funil', filtros: [] }, opcoes: { colunas: ['oportunidade', 'etapa'] } }
+    const saida = html(funil, {
+      tipo: 'linhas',
+      colunas: [
+        { campo: 'oportunidade', rotulo: 'oportunidade', tipo: 'texto' },
+        { campo: 'etapa', rotulo: 'etapa', tipo: 'texto' },
+      ],
+      linhas: [{ id: 'a', celulas: ['Portal', 'Proposta'] }],
+      total: 1,
+    })
+    for (const c of cabecalhosDe(saida)) expect(c.classe.split(' ').some((x) => /^w-/.test(x))).toBe(false)
+  })
+})
+
+describe('nenhuma linha cortada no meio: o que não cabe vira "+N" (CA3)', () => {
+  it('a conta: corpo de 68 numa linha da grade e de 204 em duas; o rodapé só quando sobra', () => {
+    expect(alturaDoCorpo(1)).toBe(68)
+    expect(alturaDoCorpo(2)).toBe(204)
+    expect(alturaDoCorpo(3)).toBe(340)
+    expect(linhasQueCabem(1, 28, 2)).toBe(2)
+    expect(linhasQueCabem(1, 28, 3)).toBe(1)
+    expect(linhasQueCabem(2, 44, 4)).toBe(4)
+    expect(linhasQueCabem(2, 44, 5)).toBe(4)
+    expect(linhasQueCabem(3, 28, 10, 21)).toBe(10)
+  })
+
+  const dez = Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, celulas: [`Conversa ${i}`, 'Texto', AS_1342] }))
+  const lista = (h: number): Widget => ({ ...WIDGETS.lista, pos: { col: 0, row: 0, w: 6, h } })
+
+  it('lista de uma linha (32) com 10 linhas: 1 e "+9" em h 1, 5 e "+5" em h 2', () => {
+    const r: ResultadoWidget = { ...(RESULTADOS.lista as Extract<ResultadoWidget, { tipo: 'linhas' }>), linhas: dez, total: 10 }
+    const h1 = html(lista(1), r)
+    expect([linhasDe(h1), maisDe(h1)]).toEqual([1, '9'])
+    const h2 = html(lista(2), r)
+    expect([linhasDe(h2), maisDe(h2)]).toEqual([5, '5'])
+    expect(h2).toContain('text-11 leading-4 text-text-muted')
+  })
+
+  it('lista de duas linhas (44, reuniões) com 5 em h 2: 4 e "+1"', () => {
+    const widget: Widget = { ...lista(2), consulta: { dominio: 'reunioes', filtros: [] }, opcoes: { titulo: 'titulo', apoio: ['data', 'temResumo'], direita: 'duracao' } }
+    const saida = html(widget, {
+      tipo: 'linhas',
+      colunas: [
+        { campo: 'titulo', rotulo: 'título', tipo: 'texto' },
+        { campo: 'data', rotulo: 'data', tipo: 'data' },
+        { campo: 'temResumo', rotulo: 'tem resumo', tipo: 'booleano' },
+        { campo: 'duracao', rotulo: 'duração', tipo: 'duracao' },
+      ],
+      linhas: Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, celulas: [`Reunião ${i}`, AS_1342, true, 52] })),
+      total: 5,
+    })
+    expect([linhasDe(saida), maisDe(saida)]).toEqual([4, '1'])
+  })
+
+  it('tudo cabe: nenhum rodapé', () => {
+    const saida = html(lista(2), RESULTADOS.lista)
+    expect(linhasDe(saida)).toBe(2)
+    expect(saida).not.toContain('data-board-mais')
+  })
+
+  it('barra com 8 categorias: 1 e "+7" em h 1, 6 e "+2" em h 2', () => {
+    const oito: ResultadoWidget = {
+      tipo: 'series',
+      categorias: Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, rotulo: `Pessoa ${i}`, cor: null })),
+      series: [{ nome: 'contagem', valores: [9, 8, 7, 6, 5, 4, 3, 2] }],
+      total: 44,
+      formato: 'numero',
+    }
+    const barras = (saida: string): number => (saida.match(/<li class="flex h-7/g) ?? []).length
+    const h1 = html({ ...WIDGETS.barra, pos: { col: 0, row: 0, w: 6, h: 1 } }, oito)
+    expect([barras(h1), maisDe(h1)]).toEqual([1, '7'])
+    const h2 = html({ ...WIDGETS.barra, pos: { col: 0, row: 0, w: 6, h: 2 } }, oito)
+    expect([barras(h2), maisDe(h2)]).toEqual([6, '2'])
+  })
+
+  it('tabela com 10 linhas em h 1: 1 e "+9"; em h 3, as 10', () => {
+    const r: ResultadoWidget = { ...(RESULTADOS.tabela as Extract<ResultadoWidget, { tipo: 'linhas' }>), linhas: dez, total: 10 }
+    const h1 = html({ ...WIDGETS.tabela, pos: { col: 0, row: 0, w: 7, h: 1 } }, r)
+    expect([linhasDe(h1), maisDe(h1)]).toEqual([1, '9'])
+    const h3 = html({ ...WIDGETS.tabela, pos: { col: 0, row: 0, w: 7, h: 3 } }, r)
+    expect([linhasDe(h3), maisDe(h3)]).toEqual([10, null])
+  })
+})
+
+describe('número: a contagem zerada não aparece (CA4)', () => {
+  const paraHoje: Widget = {
+    ...WIDGETS.numero,
+    titulo: 'Para hoje',
+    consulta: { dominio: 'tarefas', filtros: [] },
+    opcoes: { apoio: { campo: 'importante', como: 'contagem-verdadeiro', rotulo: 'importante' } },
+  }
+  const com = (n: number): ResultadoWidget => ({ tipo: 'valor', valor: 3, formato: 'numero', apoio: { como: 'contagem-verdadeiro', valor: n, tipo: 'booleano', rotulo: 'importante' } })
+
+  it('0 não diz "0 importante"; 1 diz "1 importante"', () => {
+    const zero = html(paraHoje, com(0))
+    expect(zero).not.toContain('importante')
+    expect(zero).toContain('>3</p>')
+    expect(html(paraHoje, com(1))).toContain('1 importante')
   })
 })

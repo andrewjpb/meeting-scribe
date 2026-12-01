@@ -1,5 +1,7 @@
 // Os dois boards de exemplo do estado vazio (contrato 180, R6, D20), com as posições dos mockups 02 e 03. Sem ids:
-// o store dá um ao board e um a cada widget na hora de gravar.
+// o store dá um ao board e um a cada widget na hora de gravar. Contrato 190: em "Minha semana", "Tarefas por responsável"
+// fica em 1 linha, como no mockup 03: mostra as barras que cabem inteiras e o resto em "+N" (em 2 linhas a grade passaria
+// de 5 linhas e não caberia na janela).
 import type { BoardInput } from './boards'
 
 export interface BoardExemplo {

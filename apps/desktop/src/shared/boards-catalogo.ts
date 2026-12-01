@@ -53,6 +53,10 @@ export interface CampoCatalogo {
   falso?: string
   /** Calculado pelo motor, não vem pronto da view. */
   derivado?: true
+  /** O cabeçalho curto da coluna na tabela ("De", "Mensagem"); sem ele, o rótulo com a primeira letra maiúscula. */
+  rotuloColuna?: string
+  /** Texto longo (mensagem, assunto, título de tarefa): na tabela, a coluna que fica com o espaço que sobra. */
+  longo?: true
 }
 
 export interface DominioCatalogo {
@@ -107,7 +111,7 @@ export const CATALOGO: Readonly<Record<Dominio, DominioCatalogo>> = {
         valores: valores(['pessoal', 'Pessoal'], ['profissional', 'Profissional'], ['nenhum', 'Nenhum']),
       }),
       campo('pendente', 'booleano', 'pendente', 'a conversa espera resposta sua'),
-      campo('ultimaMensagem', 'texto', 'última mensagem', 'texto da última mensagem'),
+      campo('ultimaMensagem', 'texto', 'última mensagem', 'texto da última mensagem', { longo: true }),
       campo('ultimaEm', 'data', 'hora da última mensagem', 'quando chegou a última mensagem'),
       campo('ultimaDe', 'texto', 'autor da última mensagem', 'quem mandou a última mensagem'),
       campo('telefone', 'texto', 'telefone', 'número da conversa, quando se sabe'),
@@ -123,10 +127,10 @@ export const CATALOGO: Readonly<Record<Dominio, DominioCatalogo>> = {
     campos: [
       campo('conversa', 'texto', 'conversa', 'nome da conversa'),
       campo('tipoConversa', 'enum', 'tipo da conversa', 'contato ou grupo', { valores: TIPO_CONVERSA }),
-      campo('em', 'data', 'hora', 'quando a mensagem chegou ou saiu'),
+      campo('em', 'data', 'hora', 'quando a mensagem chegou ou saiu', { rotuloColuna: 'Hora' }),
       campo('deMim', 'booleano', 'de mim', 'a mensagem foi enviada por você'),
-      campo('de', 'texto', 'autor', 'quem mandou a mensagem'),
-      campo('texto', 'texto', 'texto', 'texto da mensagem'),
+      campo('de', 'texto', 'autor', 'quem mandou a mensagem', { rotuloColuna: 'De' }),
+      campo('texto', 'texto', 'texto', 'texto da mensagem', { rotuloColuna: 'Mensagem', longo: true }),
       campo('tipo', 'enum', 'tipo', 'tipo da mensagem', { valores: valores(['texto', 'Texto'], ['midia', 'Mídia'], ['documento', 'Documento']) }),
     ],
   },
@@ -156,7 +160,7 @@ export const CATALOGO: Readonly<Record<Dominio, DominioCatalogo>> = {
     campos: [
       campo('conta', 'texto', 'conta', 'nome da conta de e-mail'),
       campo('remetente', 'texto', 'remetente', 'quem mandou o e-mail'),
-      campo('assunto', 'texto', 'assunto', 'assunto do e-mail'),
+      campo('assunto', 'texto', 'assunto', 'assunto do e-mail', { longo: true }),
       campo('data', 'data', 'data', 'quando o e-mail chegou'),
       campo('importancia', 'numero', 'importância', 'nota de importância que o Painel deu'),
       campo('motivo', 'texto', 'motivo', 'por que o e-mail precisa de atenção'),
@@ -188,7 +192,7 @@ export const CATALOGO: Readonly<Record<Dominio, DominioCatalogo>> = {
     linha: 'uma linha por tarefa',
     campoTempo: 'criadaEm',
     campos: [
-      campo('titulo', 'texto', 'título', 'título da tarefa'),
+      campo('titulo', 'texto', 'título', 'título da tarefa', { longo: true }),
       campo('status', 'enum', 'status', 'situação da tarefa', { valores: valores(['aberta', 'Aberta'], ['feita', 'Feita'], ['cancelada', 'Cancelada']) }),
       campo('importante', 'booleano', 'importante', 'a tarefa foi marcada como importante'),
       campo('prazo', 'dia', 'prazo', 'dia do prazo'),
@@ -699,14 +703,22 @@ function filtroEmPalavras(dom: DominioCatalogo | null, f: Filtro): string {
   return `${rotulo} ${op} ${valorEmPalavras(c, f.valor)}`
 }
 
-/** `<domínio> · <filtros> · por <agrupar> · <métrica>`; o `texto` (consulta nula) é "Texto fixo". */
-export function descreverConsulta(consulta: Consulta | null): string {
+/** Lista e tabela mostram linhas, não um número: a frase delas não diz métrica (contrato 190). */
+const SEM_METRICA: readonly TipoWidget[] = ['lista', 'tabela']
+
+/**
+ * `<domínio> · <filtros> · últimos N dias · por <agrupar> · <métrica>`; o `texto` (consulta nula) é "Texto fixo". Com o
+ * `tipo` do widget, a lista e a tabela saem sem a métrica ("Reuniões · últimos 7 dias"); sem ele (o `BOARDS.md`), sempre com.
+ */
+export function descreverConsulta(consulta: Consulta | null, tipo?: TipoWidget): string {
   if (consulta === null) return 'Texto fixo'
   const dom = dominioDe(consulta.dominio)
   const rotuloDe = (id: string): string => dom?.campos.find((x) => x.id === id)?.rotulo ?? id
   const partes = [dom?.rotulo ?? String(consulta.dominio)]
   if (consulta.filtros.length > 0) partes.push(consulta.filtros.map((f) => filtroEmPalavras(dom, f)).join(', '))
+  if (consulta.janela !== undefined) partes.push(consulta.janela.dias === 1 ? 'último dia' : `últimos ${consulta.janela.dias} dias`)
   if (consulta.agrupar !== undefined) partes.push(`por ${rotuloDe(consulta.agrupar)}`)
+  if (tipo !== undefined && SEM_METRICA.includes(tipo)) return partes.join(' · ')
   if (consulta.metrica === 'soma' && consulta.campo !== undefined) partes.push(`soma de ${rotuloDe(consulta.campo)}`)
   else if (consulta.metrica === 'media' && consulta.campo !== undefined) partes.push(`média de ${rotuloDe(consulta.campo)}`)
   else if (consulta.metrica === undefined && consulta.campo !== undefined) partes.push(`valor de ${rotuloDe(consulta.campo)}`)

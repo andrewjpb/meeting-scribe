@@ -19,7 +19,7 @@ export function WidgetResumo({ widget, marca }: { widget: Pick<Widget, 'tipo' | 
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-13 font-medium text-title">{widget.titulo}</span>
-        <span className="truncate text-12 text-text-muted">{descreverConsulta(widget.consulta)}</span>
+        <span className="truncate text-12 text-text-muted">{descreverConsulta(widget.consulta, widget.tipo)}</span>
       </div>
       <span className="shrink-0 text-12 text-text-muted">{ROTULO_DO_TIPO[widget.tipo]}</span>
     </div>

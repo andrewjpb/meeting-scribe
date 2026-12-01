@@ -74,6 +74,12 @@ describe('estado vazio (CA4, R13, R6)', () => {
     expect(html.match(/data-board-action="criar-exemplo"/g)).toHaveLength(2)
   })
 
+  it('contrato 190 (CA6): o ícone do quadro tracejado tem 24 px', () => {
+    const quadro = /<div aria-hidden="true" class="flex size-14[^"]*">(<svg[^>]*>)/.exec(render('/boards'))?.[1] ?? ''
+    expect(quadro).toContain('width="24"')
+    expect(quadro).toContain('height="24"')
+  })
+
   it('/boards/novo, mesmo com boards: o título e os exemplos, sem "Nenhum board ainda"', () => {
     useBoards.setState({ view: { boards: [doExemplo('whatsapp')] } })
     const html = render(boardsPath('novo'))

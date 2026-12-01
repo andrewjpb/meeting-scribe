@@ -95,7 +95,7 @@ export function WidgetCartao({ widget, resultado, agora, timeZone, onConfigurarW
         <h3 className={`${INICIO_CARTAO_TITULO_CLASS} min-w-0 flex-1 truncate`}>{widget.titulo}</h3>
         {total && <span className="shrink-0 text-12 text-text-muted tabular">{total}</span>}
       </header>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div data-widget-corpo="" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {estado === 'carregando' && <Carregando />}
         {estado === 'desligado' && (
           <div className="flex flex-col items-start gap-2">

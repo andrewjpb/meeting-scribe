@@ -134,7 +134,7 @@ import { WHATSAPP_EXPORT_PREFIX, WHATSAPP_FIXED_WARNING, WHATSAPP_PAIR_HINT, WHA
 import { INSIGHTS_MOOD_NOTE } from '../shared/whatsapp-insights'
 import { ASSEMBLYAI_DASHBOARD_URL } from '../shared/assemblyai'
 import { formatRunAt, type AgentsList, type AutomationRun, type AutomationRunListItem, type ScheduledTask, type TaskInput, type TaskSaveResult } from '../shared/automations'
-import { TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG, type Etiqueta } from '../shared/triagem'
+import { TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG, type Etiqueta, type EtiquetaPatch } from '../shared/triagem'
 import { INVOKE_CHANNELS, WHEN_LOCKED, type CspViolation } from '../shared/ipc'
 // 73: comentários
 import { REDES_COMMENT_CLICK_MESSAGE } from '../shared/ipc'
@@ -7107,6 +7107,16 @@ const BOARDS_CHECKS = ['vazio', 'criarExemplo', 'tempoReal', 'semana', 'renomear
 const BOARDS_PROIBIDOS = ['WhatsApp ao vivo', 'Semana do Andrew', 'Tarefas e funil', 'E-mails por conta', 'Conversas por etiqueta', 'Recado novo para o board']
 /** Contrato 188: o texto da mensagem nova do Bruno no `tempoReal` (fixo, só para achar a linha na tabela). */
 const BOARDS_MENSAGEM = 'Recado novo para o board'
+/**
+ * Contrato 190 (CA8): as não lidas e a etiqueta de cada conversa do WhatsApp falso antes do exemplo "WhatsApp ao vivo"
+ * (urgente, profissional e pessoal), para a rosca e os urgentes saírem desenhados no print. Só as três conversas
+ * semeadas (o `whatsappLockCheck` conta 3); as etiquetas voltam a vazio no fim do `boardsChecks`.
+ */
+const BOARDS_ETIQUETAS_DO_PRINT: readonly { chatId: string; autor: string; textos: readonly string[]; patch: EtiquetaPatch }[] = [
+  { chatId: WA_ANA, autor: 'Ana Souza', textos: ['Consegue revisar o orçamento hoje?', 'Preciso da resposta até as 15h'], patch: { urgente: true } },
+  { chatId: WA_BRUNO, autor: 'Bruno Lima', textos: ['Preciso da assinatura no contrato', 'Mandei a minuta nova', 'Me avisa quando ler'], patch: { ambito: 'profissional' } },
+  { chatId: WA_ATLAS, autor: 'Carla Dias', textos: ['Fotos da fachada em anexo'], patch: { ambito: 'pessoal' } },
+]
 /** Contrato 188 (CA6): os 8 canais dos Boards que o bloqueio recusa (o `lockChecks` confere cada um). */
 const BOARDS_LOCK_CHANNELS = ['scribe:boards-list', 'scribe:boards-get', 'scribe:boards-save', 'scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-whatsapp-mensagens', 'scribe:boards-pedir', 'scribe:chat-action-board'] as const
 /** Contrato 188: o nível Boards da barra lateral à mostra (o que está saindo no deslize não conta). */
@@ -7223,6 +7233,14 @@ async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => vo
     }
     return check()
   }
+  /** Contrato 190 (CA8): as não lidas de todas as conversas do WhatsApp falso e a etiqueta à mão de uma conversa. */
+  const naoLidasWhatsApp = (): Promise<number> =>
+    evaluate<number>(contents, `window.__scribeApi.invoke('scribe:whatsapp-chats').then((list) => list.reduce((soma, chat) => soma + chat.unread, 0), () => -1)`)
+  const etiquetar = (chatId: string, patch: EtiquetaPatch): Promise<unknown> =>
+    evaluate(contents, `window.__scribeApi.invoke('scribe:triagem-set', ${JSON.stringify({ chatId, patch })})`)
+  /** Contrato 190: os cartões dos Boards com o corpo maior que o cartão (alguma linha cortada no meio). */
+  const cortados = (): Promise<number> =>
+    evaluate<number>(contents, `[...document.querySelectorAll('[data-boards-screen] [data-widget-corpo]')].filter((el) => el.scrollHeight > el.clientHeight).length`)
   const pedir = async (texto: string): Promise<void> => {
     await setValue(contents, '[data-boards-pedir]', texto)
     await clickSelector(contents, '[data-board-action="pedir"]')
@@ -7274,6 +7292,15 @@ async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => vo
     })
 
     let whatsappId = ''
+    // Contrato 190 (CA8): não lidas nas três conversas e uma etiqueta da triagem em cada, antes de criar o exemplo, para a
+    // rosca "Por etiqueta" e a lista "Urgentes" do print `boards-whatsapp` saírem desenhadas.
+    const naoLidasAntes = await naoLidasWhatsApp()
+    for (const { chatId, autor, textos, patch } of BOARDS_ETIQUETAS_DO_PRINT) {
+      for (const text of textos) await ctx.whatsapp.fake('incoming', { chatId, author: autor, text })
+      await etiquetar(chatId, patch)
+    }
+    const esperadas = naoLidasAntes + BOARDS_ETIQUETAS_DO_PRINT.reduce((soma, item) => soma + item.textos.length, 0)
+    await gravadoUntil(async () => (await naoLidasWhatsApp()) >= esperadas)
     await boardsStep(checks, 'criarExemplo', async () => {
       await clickSelector(contents, '[data-board-exemplo="whatsapp"] [data-board-action="criar-exemplo"]')
       const abriu = await waitFor(contents, `${BOARD_ABERTO} !== '' && ${BOARD_ABERTO} !== 'novo' && document.querySelector('[data-board-cabecalho]')`, 8000)
@@ -7284,10 +7311,16 @@ async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => vo
       const invalidos = await evaluate<number>(contents, `document.querySelectorAll('[data-board-widget][data-widget-estado="invalido"]').length`)
       const linhas = (await waitFor(contents, `${navRows} === 1`, 8000)) ? 1 : await evaluate<number>(contents, navRows)
       const gravados = savedBoards()
+      // Contrato 190 (CA8): a rosca desenhada com as três etiquetas (as etiquetas chegam ao renderer pelo evento da
+      // triagem, depois do primeiro desenho), e nenhum cartão com linha cortada.
+      const FATIAS = `document.querySelectorAll('[data-board-widget][aria-label="Por etiqueta"] [data-board-fatia]').length`
+      await waitFor(contents, `${FATIAS} >= 3`, 8000)
+      const fatias = await evaluate<number>(contents, FATIAS)
+      const cortes = await cortados()
       const prints = await both('boards-whatsapp')
       return {
-        ok: abriu && rota && cinco === 5 && carregados && invalidos === 0 && linhas === 1 && gravados.length === 1 && gravados[0]?.id === whatsappId && mode(boardsFile) === '600' && prints,
-        detail: `aberto=${abriu} rota=${rota} widgets=${cinco} carregados=${carregados} invalidos=${invalidos} linhasNoNivel=${linhas} boardsJson=${gravados.length} modo=${mode(boardsFile)} temas=${prints}`,
+        ok: abriu && rota && cinco === 5 && carregados && invalidos === 0 && linhas === 1 && gravados.length === 1 && gravados[0]?.id === whatsappId && mode(boardsFile) === '600' && fatias >= 3 && cortes === 0 && prints,
+        detail: `aberto=${abriu} rota=${rota} widgets=${cinco} carregados=${carregados} invalidos=${invalidos} linhasNoNivel=${linhas} boardsJson=${gravados.length} modo=${mode(boardsFile)} fatias=${fatias} cortados=${cortes} temas=${prints}`,
       }
     })
 
@@ -7333,11 +7366,14 @@ async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => vo
         `({ vencidas: document.querySelector('[data-board-widget][aria-label="Vencidas"]')?.getAttribute('data-widget-estado') ?? '', funil: document.querySelector('[data-board-widget][aria-label="Funil por etapa"]')?.getAttribute('data-widget-estado') ?? '' })`,
       )
       const invalidos = await evaluate<number>(contents, `document.querySelectorAll('[data-board-widget][data-widget-estado="invalido"]').length`)
+      // Contrato 190 (CA3, CA8): nenhum cartão com linha cortada e ao menos um com o "+N" das linhas que não couberam.
+      const cortes = await cortados()
+      const comMais = await evaluate<number>(contents, `document.querySelectorAll('[data-boards-screen] [data-board-widget] [data-board-mais]').length`)
       await shotLight('boards-semana')
       const rota = (await path()) === boardPath(semanaId)
       return {
-        ok: pagina && rotaNovo && seis && rota && carregados && estados.vencidas === 'ok' && estados.funil === 'ok' && invalidos === 0 && savedBoards().length === 2,
-        detail: `novo=${pagina} rotaNovo=${rotaNovo} seisWidgets=${seis} rota=${rota} carregados=${carregados} vencidasOk=${estados.vencidas === 'ok'} funilOk=${estados.funil === 'ok'} invalidos=${invalidos} boardsJson=${savedBoards().length}`,
+        ok: pagina && rotaNovo && seis && rota && carregados && estados.vencidas === 'ok' && estados.funil === 'ok' && invalidos === 0 && cortes === 0 && comMais >= 1 && savedBoards().length === 2,
+        detail: `novo=${pagina} rotaNovo=${rotaNovo} seisWidgets=${seis} rota=${rota} carregados=${carregados} vencidasOk=${estados.vencidas === 'ok'} funilOk=${estados.funil === 'ok'} invalidos=${invalidos} cortados=${cortes} comMais=${comMais} boardsJson=${savedBoards().length}`,
       }
     })
 
@@ -7545,6 +7581,8 @@ async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => vo
     })
   } finally {
     ipcMain.removeListener('scribe:csp-violation', onCsp)
+    // Contrato 190 (CA8): as etiquetas do print voltam a vazio, como no `estadoFinal` da triagem.
+    for (const { chatId } of BOARDS_ETIQUETAS_DO_PRINT) await etiquetar(chatId, { urgente: false, ambito: null }).catch(() => undefined)
     await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`).catch(() => undefined)
     if (themeBefore !== 'system') await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { theme: '${themeBefore}' }).then(() => true)`).catch(() => undefined)
     nativeTheme.themeSource = 'system'

@@ -197,4 +197,25 @@ describe('descreverConsulta (CA4)', () => {
     )
     expect(descreverConsulta({ dominio: 'triagem', filtros: [], campo: 'estado' })).toBe('Triagem do WhatsApp · valor de estado')
   })
+
+  it('contrato 190 (CA7): lista e tabela sem a métrica; número, barra, linha e rosca com ela; a janela em palavras', () => {
+    const reunioes: Consulta = { dominio: 'reunioes', filtros: [], ordenar: { campo: 'data', direcao: 'desc' }, limite: 10, janela: { dias: 7 } }
+    expect(descreverConsulta(reunioes, 'lista')).toBe('Reuniões · últimos 7 dias')
+    expect(descreverConsulta({ dominio: 'whatsapp-mensagens', filtros: [], janela: { dias: 1 } }, 'tabela')).toBe('Mensagens do WhatsApp · último dia')
+    expect(descreverConsulta({ dominio: 'email', filtros: [{ campo: 'atencao', op: 'igual', valor: true }] }, 'lista')).toBe('Painel de e-mail · precisa de atenção = sim')
+    const porResponsavel: Consulta = { dominio: 'tarefas', filtros: [], agrupar: 'responsavel' }
+    for (const tipo of ['numero', 'barra', 'linha', 'rosca'] as const) expect(descreverConsulta(porResponsavel, tipo), tipo).toBe('Tarefas · por responsável · contagem')
+    expect(descreverConsulta({ ...porResponsavel, agrupar: 'etiqueta', dominio: 'whatsapp', metrica: 'soma', campo: 'naoLidas' }, 'rosca')).toBe('WhatsApp · por etiqueta · soma de não lidas')
+    // Sem o tipo (o `BOARDS.md`), a frase de sempre, com a métrica.
+    expect(descreverConsulta(reunioes)).toBe('Reuniões · últimos 7 dias · contagem')
+  })
+})
+
+describe('rótulos da tabela no catálogo (contrato 190, CA1, CA2)', () => {
+  it('os cabeçalhos curtos do mockup 02 e os campos de texto longo', () => {
+    expect(['conversa', 'de', 'texto', 'em'].map((id) => campoDe('whatsapp-mensagens', id)?.rotuloColuna ?? null)).toEqual([null, 'De', 'Mensagem', 'Hora'])
+    const longos = Object.values(CATALOGO).flatMap((dom) => dom.campos.filter((c) => c.longo).map((c) => `${dom.id}.${c.id}`))
+    expect(longos.sort()).toEqual(['email.assunto', 'tarefas.titulo', 'whatsapp-mensagens.texto', 'whatsapp.ultimaMensagem'])
+    for (const dom of Object.values(CATALOGO)) for (const c of dom.campos) if (c.longo) expect(c.tipo, `${dom.id}.${c.id}`).toBe('texto')
+  })
 })

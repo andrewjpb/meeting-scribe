@@ -105,7 +105,8 @@ export function BoardsVazio({ comTitulo = true }: { comTitulo?: boolean }) {
       {comTitulo && !rascunho && (
         <>
           <div aria-hidden="true" className="flex size-14 items-center justify-center rounded-[var(--radius-panel)] border border-dashed border-line-strong text-text-muted">
-            <Icon icon={LayoutDashboard} />
+            {/* 24 px no quadro de 56 (mockup 01); o traço e as pontas do `Icon`. */}
+            <LayoutDashboard size={24} strokeWidth={1.5} strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" focusable="false" />
           </div>
           <h2 className="mt-6 text-17 leading-6 font-semibold text-title">Nenhum board ainda</h2>
         </>

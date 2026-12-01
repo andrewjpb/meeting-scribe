@@ -115,6 +115,8 @@ export function formatarApoio(apoio: ApoioResultado, agora: number = Date.now(),
       return juntar(rotulo, dias === 0 ? 'hoje' : `há ${dias} ${dias === 1 ? 'dia' : 'dias'}`)
     }
   }
+  // "0 importante" não diz nada: a contagem zerada some (contrato 190).
+  if (como === 'contagem-verdadeiro' && valor === 0) return null
   if (como === 'soma' || como === 'contagem-verdadeiro') {
     const tipoDoTotal = tipo === 'booleano' ? 'numero' : tipo
     return juntar(formatarCelula(valor, tipoDoTotal, null, agora, timeZone), rotulo)
