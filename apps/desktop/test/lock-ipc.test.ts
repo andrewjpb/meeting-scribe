@@ -348,9 +348,10 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
   })
 
   // 182: boards
-  it('contrato 182 (CA7): os seis canais dos boards são recusados bloqueado, antes do handler', async () => {
+  it('contrato 182 (CA7): os canais dos boards são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:boards-'))
-    expect(channels.sort()).toEqual(['scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-get', 'scribe:boards-list', 'scribe:boards-save', 'scribe:boards-whatsapp-mensagens'])
+    // Contrato 185: mais o `scribe:boards-pedir`.
+    expect(channels.sort()).toEqual(['scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-get', 'scribe:boards-list', 'scribe:boards-pedir', 'scribe:boards-save', 'scribe:boards-whatsapp-mensagens'])
     locked = true
     for (const channel of channels) {
       expect(WHEN_LOCKED[channel]).toBe('refused')
@@ -361,6 +362,17 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     for (const channel of channels) await expect(invoke(channel)).resolves.toBe('resposta')
   })
   // fim 182
+
+  // 185: pedir um board
+  it('contrato 185 (CA7): o scribe:boards-pedir é recusado bloqueado, antes do handler', async () => {
+    locked = true
+    expect(WHEN_LOCKED['scribe:boards-pedir']).toBe('refused')
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:boards-pedir')?.(trusted, { pedido: 'quero ver as tarefas' }))).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:boards-pedir')).resolves.toBe('resposta')
+  })
+  // fim 185
 
   it('contrato 69: todos os canais das redes são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:redes-'))

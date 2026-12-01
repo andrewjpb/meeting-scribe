@@ -1,4 +1,5 @@
 // Processo principal: esquema do app, segurança da sessão, IPC, menu e janela.
+import { randomUUID } from 'node:crypto'
 import { resolveMx } from 'node:dns/promises'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -85,6 +86,10 @@ import { createTarefasStore } from './tarefas/store'
 import { registerBoardsIpc } from './boards/ipc'
 import { boardsMensagens, type BoardsMensagensResult } from './boards/mensagens'
 import { createBoardsStore, type BoardsStore } from './boards/store'
+// 185: pedir um board
+import { PEDIDO_TEXTO, pedirBoard } from './boards/pedir'
+import type { BoardsPedidoResult } from '../shared/boards'
+// fim 185
 // fim 182
 import { createAiNotesService, type AiNotesService } from './meetings/ai-notes-service'
 import { createAnalysisService, type AnalysisService } from './meetings/analysis-service'
@@ -1050,6 +1055,10 @@ interface AppServices {
   /** Contrato 182 (D9): as mensagens do domínio `whatsapp-mensagens`, sem zerar as não lidas. */
   boardsMensagens: (dias: number) => Promise<BoardsMensagensResult>
   // fim 182
+  // 185: pedir um board
+  /** Contrato 185 (D13): o one-shot `board-spec` do "Pedir um board…"; só devolve o rascunho, nunca grava (N1). */
+  boardsPedir: (pedido: string) => Promise<BoardsPedidoResult>
+  // fim 185
   /** Contrato 134: a view da tela Início (agenda do dia das contas e do Mac, pendências), só leitura. */
   inicio: InicioService
   /** Contrato 156: o Painel de e-mail (a passada, a visão, ignorar, mover e o agendamento diário). */
@@ -2415,6 +2424,37 @@ function createAppServices(userData: string): AppServices {
     now: () => Date.now(),
   }
   // fim 182
+  // 185: pedir um board (D13): o mesmo motor do Painel de e-mail, com o modelo das Configurações e sem ferramenta.
+  const boardsPedir = async (pedido: string): Promise<BoardsPedidoResult> => {
+    const found = await claude.locate()
+    if (!found.ok) return { ok: false, erro: 'sem-claude', mensagem: PEDIDO_TEXTO.semClaude }
+    const engine = { settings, spawn: smokeClaude?.spawnSummary ?? nodeSpawnSummary, openAcp, acpAvailable: async () => (await acpAgent.current()).available(), userData, baseEnv: process.env, ...devLog }
+    return pedirBoard(
+      {
+        runOneShot: async (request) => {
+          const { result } = await runClaudeOneShot(engine, {
+            claudePath: found.path,
+            purpose: 'board-spec',
+            acpDir: 'board-spec',
+            systemPrompt: request.systemPrompt,
+            input: request.input,
+            parse: (text, costUsd, durationMs) => ({ ok: true, content: text, costUsd, durationMs }),
+            label: 'board',
+            timeoutMs: request.timeoutMs,
+            signal: request.signal,
+          })
+          return result
+        },
+        now: () => Date.now(),
+        newId: () => randomUUID(),
+        timeZone,
+        isLocked: () => lockService?.isLocked() ?? false,
+        log: (line) => devLog.log?.(line),
+      },
+      pedido,
+    )
+  }
+  // fim 185
   // Contrato 115: o `FUNIL.md` dos agentes com "Pode ler o funil" (contrato 124, R16: com as tarefas abertas).
   const funilMarkdownText = async (): Promise<string> => {
     const [view, { funil: config }, lista, abertas] = await Promise.all([funil.view(), settings.get(), meetings.list(), tarefas.todas().catch(() => [])])
@@ -2580,6 +2620,9 @@ function createAppServices(userData: string): AppServices {
     boards,
     boardsMensagens: (dias) => boardsMensagens(boardsMensagensDeps, dias),
     // fim 182
+    // 185: pedir um board
+    boardsPedir,
+    // fim 185
     inicio,
     emailDashboard,
     atendimento,
@@ -2834,7 +2877,7 @@ function registerIpc(services: AppServices): void {
   registerFunilIpc({ appOrigin, funil: services.funil, proposta: services.funilProposta, log: (message) => console.error(message) })
   registerTarefasIpc({ appOrigin, tarefas: services.tarefas, log: (message) => console.error(message) })
   // 182: boards
-  registerBoardsIpc({ appOrigin, store: services.boards, mensagens: services.boardsMensagens, log: (message) => console.error(message) })
+  registerBoardsIpc({ appOrigin, store: services.boards, mensagens: services.boardsMensagens, pedir: services.boardsPedir, log: (message) => console.error(message) })
   // fim 182
   registerInicioIpc({ appOrigin, inicio: services.inicio })
   registerEmailDashboardIpc({ appOrigin, dashboard: services.emailDashboard })

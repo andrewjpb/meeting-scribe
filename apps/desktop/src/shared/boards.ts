@@ -234,6 +234,11 @@ export type BoardsErro = 'limite' | 'nao-encontrado' | 'invalido' | 'falhou'
 
 export type BoardsActionResult = { ok: true; id: string | null } | { ok: false; erro: BoardsErro; mensagem: string }
 
+/** O "Pedir um board…" (D13): o rascunho para a prévia, nunca gravado pelo canal; `reparado` = valeu na segunda chamada. */
+export type BoardsPedidoResult =
+  | { ok: true; rascunho: BoardRascunho; reparado: boolean }
+  | { ok: false; erro: 'invalido' | 'sem-dado' | 'timeout' | 'falhou' | 'sem-claude'; mensagem: string }
+
 /** `invalido` leva a primeira mensagem dos problemas; o texto daqui é o reserva. */
 export const BOARDS_ERRO_TEXTO: Readonly<Record<BoardsErro, string>> = {
   limite: `Você já tem ${BOARDS_MAX} boards. Apague um para criar outro.`,

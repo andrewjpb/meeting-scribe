@@ -53,9 +53,9 @@ function canal(nome: string): (event: unknown, ...args: unknown[]) => unknown {
 }
 
 describe('canais dos boards', () => {
-  it('registra os seis canais', () => {
+  it('registra os sete canais (o scribe:boards-pedir é do contrato 185)', () => {
     setup()
-    expect([...invokeHandlers.keys()].sort()).toEqual(['scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-get', 'scribe:boards-list', 'scribe:boards-save', 'scribe:boards-whatsapp-mensagens'])
+    expect([...invokeHandlers.keys()].sort()).toEqual(['scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-get', 'scribe:boards-list', 'scribe:boards-pedir', 'scribe:boards-save', 'scribe:boards-whatsapp-mensagens'])
   })
 
   it('CA6: campo a mais é invalido sem chamar o store; save bom emite uma vez a view nova', async () => {

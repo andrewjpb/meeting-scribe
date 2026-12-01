@@ -63,7 +63,7 @@ import type {
 import type { Etiqueta, EtiquetaPatch, TriagemStatus } from './triagem'
 // fim 161
 // 182: boards
-import type { Board, BoardInput, BoardMensagem, BoardsActionResult, BoardsFalha, BoardsView } from './boards'
+import type { Board, BoardInput, BoardMensagem, BoardsActionResult, BoardsFalha, BoardsPedidoResult, BoardsView } from './boards'
 // fim 182
 import type { AnalysisRunRequest, AnalysisRunResult, MeetingAnalysis } from './meeting-analysis'
 import type { MeetingNote } from './meeting-notes'
@@ -808,6 +808,10 @@ export interface InvokeChannels {
   /** Contrato 182 (D9): as mensagens das 10 conversas mais recentes da janela (1 a 30 dias), sem zerar as não lidas. */
   'scribe:boards-whatsapp-mensagens': { request: { dias: number }; response: { estado: 'ligado'; mensagens: BoardMensagem[] } | { estado: 'desligado' } }
   // fim 182
+  // 185: pedir um board
+  /** Contrato 185 (D13): o one-shot `board-spec` com uma tentativa de reparo; devolve o rascunho da prévia, nunca grava. */
+  'scribe:boards-pedir': { request: { pedido: string }; response: BoardsPedidoResult }
+  // fim 185
 }
 
 /** renderer -> main, sem resposta (`__scribeApi.send` / `ipcMain.on`). */
@@ -1324,6 +1328,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:boards-duplicate': true,
   'scribe:boards-whatsapp-mensagens': true,
   // fim 182
+  // 185: pedir um board
+  'scribe:boards-pedir': true,
+  // fim 185
 }
 const RENDERER_EVENTS: Record<RendererEvent, true> = {
   'scribe:csp-violation': true,
@@ -1815,6 +1822,9 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:boards-duplicate': 'refused',
   'scribe:boards-whatsapp-mensagens': 'refused',
   // fim 182
+  // 185: pedir um board (e2e 5)
+  'scribe:boards-pedir': 'refused',
+  // fim 185
 })
 
 /**
