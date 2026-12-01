@@ -13,6 +13,8 @@ import { WhatsAppScopeSection } from './WhatsAppScopeSection'
 const SOURCE_TEXT: Readonly<Record<ChatSourceKind, { name: string; description: string }>> = {
   // Contrato 127 (R27): o texto do artboard 13.
   tarefas: { name: 'Tarefas', description: 'Abertas: vencidas, hoje, próximas e sem prazo (até 200), com os vínculos.' },
+  // Contrato 187 (R17): a linha logo depois de Tarefas.
+  boards: { name: 'Boards', description: 'Os boards salvos e os widgets de cada um (só a especificação, sem os dados).' },
   funil: { name: 'Funil', description: 'Etapas, oportunidades abertas, ganhas e perdidas dos últimos 90 dias e até 500 contatos.' },
   whatsapp: { name: 'WhatsApp', description: `As conversas com mensagem nos últimos ${WHATSAPP_RECENT_DAYS} dias (até ${WHATSAPP_RECENT_CHATS_MAX}), com o que está pendente de resposta.` },
   email: { name: 'Email', description: 'Os emails recebidos nos últimos 30 dias, com o que está pendente de resposta, e a busca em todas as pastas do servidor.' },
@@ -82,6 +84,7 @@ export function SourcesSection({ scope, onScope }: { scope: ChatScope; onScope: 
     <section aria-label="Fontes" data-chat-sources className="flex flex-col gap-2 border-b border-line px-3 py-3">
       <h3 className="label">Fontes</h3>
       <SourceRow kind="tarefas" checked={sources.tarefas} onChange={(on) => toggle('tarefas', on)} />
+      <SourceRow kind="boards" checked={sources.boards} onChange={(on) => toggle('boards', on)} />
       <SourceRow kind="funil" checked={sources.funil} onChange={(on) => toggle('funil', on)} />
       {showWhatsApp && (
         <>

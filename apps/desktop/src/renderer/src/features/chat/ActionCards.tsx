@@ -21,6 +21,7 @@
 // só no clique; nenhum dos dois envia mensagem. O "Abrir" leva também a Notificações e às abas do WhatsApp.
 // Contrato 176: o arquivo de uma mensagem do WhatsApp: "Abrir", "Salvar…" e "Mostrar no Finder" chamam direto os
 // `scribe:whatsapp-file-*` (o caminho fica no main) e o estado vai para o `scribe:chat-action-state`. Nada é enviado.
+// Contrato 187: os cartões dos boards (`BoardCards.tsx`, que usa as peças daqui) e o "Abrir" da tela Boards.
 import {
   ArrowRight,
   Bell,
@@ -118,7 +119,7 @@ import { EMAIL_TEXT_MAX } from '@shared/email'
 import { AGENT_MODEL_LABELS, describeSchedule, TASK_TIMEOUT_DEFAULT_S, TRIAGEM_TEMPLATE } from '@shared/automations'
 import { chipsDe, etiquetaVazia, TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG } from '@shared/triagem'
 import { formatarBRL } from '@shared/funil-logic'
-import { emailPath, funilPath, meetingPath, redesPath, ROUTE_PATHS, settingsPath, isSettingsTab, tarefasPath, type EmailNavigationState, type WhatsAppNavigationState } from '@shared/routes'
+import { boardsPath, emailPath, funilPath, meetingPath, redesPath, ROUTE_PATHS, settingsPath, isSettingsTab, tarefasPath, type EmailNavigationState, type WhatsAppNavigationState } from '@shared/routes'
 import { TAREFA_TITULO_MAX } from '@shared/tarefas'
 import { CAPTION_MAX, captionStats } from '@shared/redes-rules'
 import { mediaSizeLabel, WHATSAPP_SEND_TEXT_MAX, type WhatsAppFileError, type WhatsAppMessageType } from '@shared/whatsapp'
@@ -141,12 +142,13 @@ import { InstagramGlyph } from '../redes/InstagramGlyph'
 import { scheduleWhen } from '../redes/redesFormat'
 import { useRedes } from '../redes/redesStore'
 import { macTimeZone } from '../schedules/TaskForm'
+import { BoardCriarCard, BoardEditarCard } from './BoardCards'
 import { QUIET_BUTTON } from './ChatMessages'
 import { useChat } from './chatStore'
 import { EmailBatchCard } from './EmailBatchCard'
 import { composeDraftOf, composePathOf, emailReplyTotalText } from './emailReplyDraft'
 
-const CARD = 'flex max-w-[72ch] flex-col gap-2 rounded-[var(--radius-panel)] border border-line-strong bg-bg-raised p-3'
+export const CARD = 'flex max-w-[72ch] flex-col gap-2 rounded-[var(--radius-panel)] border border-line-strong bg-bg-raised p-3'
 const FIELD = 'no-drag rounded-[var(--radius-control)] border border-line-strong bg-bg px-2 text-13 text-text select-text'
 
 const REMINDER_ERRORS: Record<string, string> = {
@@ -172,7 +174,7 @@ function localInput(iso: string): string {
 }
 
 /** O estado depois do clique: "Lembrete criado · ter 17/11 09:00", "Enviada às 19:40", "Descartado". */
-function Outcome({ action }: { action: ChatAction }) {
+export function Outcome({ action }: { action: ChatAction }) {
   return (
     <p data-chat-action-result className={`flex items-center gap-1.5 text-12 ${action.status === 'dismissed' ? 'text-text-faint' : 'text-text-muted'}`}>
       <Icon icon={action.status === 'dismissed' ? X : Check} size={14} className="shrink-0" />
@@ -181,7 +183,7 @@ function Outcome({ action }: { action: ChatAction }) {
   )
 }
 
-function DismissButton({ actionRef, disabled }: { actionRef: ChatActionRef; disabled: boolean }) {
+export function DismissButton({ actionRef, disabled }: { actionRef: ChatActionRef; disabled: boolean }) {
   return (
     <button type="button" data-action="chat-action-dismiss" disabled={disabled} onClick={() => void useChat.getState().setActionState(actionRef, 'dismissed')} className={QUIET_BUTTON}>
       Descartar
@@ -452,6 +454,10 @@ function OpenCard({ action }: { action: OpenAction }) {
       // Contrato 163.
       case 'notificacoes':
         void navigate(ROUTE_PATHS.notificacoes)
+        return
+      // Contrato 187 (R18).
+      case 'boards':
+        void navigate(boardsPath(action.target ?? undefined))
     }
   }
   return (
@@ -800,7 +806,7 @@ function nextDayIso(date: string): string | null {
 }
 
 /** O erro do cartão (`failed`): a frase do main em --rec. */
-function CardError({ text }: { text: string }) {
+export function CardError({ text }: { text: string }) {
   return (
     <p role="alert" data-chat-action-error className="flex items-start gap-1.5 text-12 text-rec">
       <Icon icon={CircleAlert} size={14} className="mt-px shrink-0" />
@@ -2486,6 +2492,9 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'triagem-etiqueta') return <TriagemEtiquetaCard action={action} actionRef={actionRef} />
   // Contrato 176.
   if (action.kind === 'whatsapp-arquivo') return <WhatsAppFileCard action={action} actionRef={actionRef} />
+  // Contrato 187.
+  if (action.kind === 'board-criar') return <BoardCriarCard action={action} actionRef={actionRef} />
+  if (action.kind === 'board-editar') return <BoardEditarCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />
 }
 

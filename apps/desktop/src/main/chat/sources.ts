@@ -71,8 +71,10 @@ export const FUNIL_FILE = 'FUNIL.md'
 export const TAREFAS_FILE = 'TAREFAS.md'
 /** Contrato 165: a fonte Pastas (o índice dos arquivos das pastas permitidas). */
 export const PASTAS_FILE = 'PASTAS.md'
+/** Contrato 187: a fonte Boards (a especificação dos boards salvos, sem os dados). */
+export const BOARDS_FILE = 'BOARDS.md'
 /** Arquivos das fontes do app, na ordem em que o `INDICE.md` lista. */
-export const SOURCE_FILES = [STATE_FILE, GUIDE_FILE, AUTOMATIONS_FILE, WHATSAPP_OVERVIEW_FILE, EMAIL_OVERVIEW_FILE, EMAIL_SEARCH_FILE, REDES_FILE, FUNIL_FILE, TAREFAS_FILE, PASTAS_FILE] as const
+export const SOURCE_FILES = [STATE_FILE, GUIDE_FILE, AUTOMATIONS_FILE, WHATSAPP_OVERVIEW_FILE, EMAIL_OVERVIEW_FILE, EMAIL_SEARCH_FILE, REDES_FILE, FUNIL_FILE, TAREFAS_FILE, BOARDS_FILE, PASTAS_FILE] as const
 /** Execuções no `AUTOMACOES.md`. */
 export const AUTOMATION_RUNS_IN_SOURCE = 20
 /** Marca da versão no guia (`resources/assistente/guia-do-app.md`). */
@@ -465,6 +467,8 @@ export interface AssistantSourcesDeps {
   funil?: () => Promise<string | null>
   /** Contrato 127: o texto do `TAREFAS.md` (`tarefasMarkdown`, do contrato 121); `null` com o app bloqueado. */
   tarefas?: () => Promise<string | null>
+  /** Contrato 187 (R17): o texto do `BOARDS.md` (`boardsMarkdown`, do contrato 182); `null` com o app bloqueado. */
+  boards?: () => Promise<string | null>
   /**
    * Contrato 127 (R13): as tarefas abertas com lembrete, para a seção "Lembretes" do `ESTADO.md` (vale com a fonte Tarefas
    * desligada); `null` com o app bloqueado.
@@ -492,6 +496,8 @@ export interface WrittenSources {
   funil: boolean
   /** Contrato 127. */
   tarefas: boolean
+  /** Contrato 187. */
+  boards: boolean
   /** Contrato 165. */
   pastas: boolean
 }
@@ -599,6 +605,18 @@ export async function writeSources(deps: AssistantSourcesDeps, folder: string, s
     tarefas = written.length > 0
     files.push(...written)
   }
+  let boards = false
+  if (sources.boards && deps.boards) {
+    const read = deps.boards
+    const written = await attempt('boards', async () => {
+      const text = await read()
+      if (text === null) return []
+      await writeAtomic(join(folder, BOARDS_FILE), text)
+      return [BOARDS_FILE]
+    })
+    boards = written.length > 0
+    files.push(...written)
+  }
   let pastas = false
   if (sources.pastas && deps.pastas) {
     const read = deps.pastas
@@ -620,5 +638,5 @@ export async function writeSources(deps: AssistantSourcesDeps, folder: string, s
   if (!media || !sources.email) await clearMediaFiles(folder, 'Email')
   // Contrato 166: as cópias das pastas seguem só a fonte Pastas, nunca a função de mídia.
   if (!sources.pastas) await clearMediaFiles(folder, 'Pasta')
-  return { files, whatsapp, email, redes, funil, tarefas, pastas }
+  return { files, whatsapp, email, redes, funil, tarefas, boards, pastas }
 }

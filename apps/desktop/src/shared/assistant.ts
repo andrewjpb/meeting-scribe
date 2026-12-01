@@ -20,7 +20,10 @@
 // abas do WhatsApp como alvo.
 // Contrato 176: o arquivo de uma mensagem do WhatsApp (`whatsapp-arquivo`); o cartão chama os canais `scribe:whatsapp-file-*`
 // e grava o estado pelo `scribe:chat-action-state`. Nada é enviado daqui.
+// Contrato 187: os cartões dos boards (`board-criar`, `board-editar`), pelo canal único `scribe:chat-action-board`; o
+// "Abrir" ganha a tela Boards (com um board como alvo). Os widgets do cartão já vêm validados pelo catálogo, com ids.
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
+import type { Consulta, TipoWidget, Widget } from './boards'
 import type { Chat } from './chat'
 import { CAPTION_MAX } from './redes-rules'
 import { EMAIL_ATTACH_MAX_FILES, type EmailOutgoingAttachment } from './email'
@@ -83,8 +86,9 @@ export const INSTAGRAM_DRAFT_CAPTION_MAX = CAPTION_MAX * 4
  * Contrato 117 (R20): o funil (Oportunidades), uma oportunidade e um contato (`alvo`: o id).
  * Contrato 127 (R30): a lista de tarefas e uma tarefa (`alvo`: o id inteiro ou o curto).
  * Contrato 163: Notificações (sem alvo); no WhatsApp, o `alvo` pode ser também uma aba da triagem (`TRIAGEM_OPEN_TABS`).
+ * Contrato 187 (R18, D17): a tela Boards (`alvo` opcional: o id inteiro, o curto ou o nome de um board; o cartão grava o id).
  */
-export const OPEN_SCREENS = ['reuniao', 'reunioes', 'whatsapp', 'configuracoes', 'automacoes', 'gravacao', 'funil', 'oportunidade', 'contato', 'tarefas', 'tarefa', 'notificacoes'] as const
+export const OPEN_SCREENS = ['reuniao', 'reunioes', 'whatsapp', 'configuracoes', 'automacoes', 'gravacao', 'funil', 'oportunidade', 'contato', 'tarefas', 'tarefa', 'notificacoes', 'boards'] as const
 export type OpenScreen = (typeof OPEN_SCREENS)[number]
 export const OPEN_SCREEN_LABELS: Readonly<Record<OpenScreen, string>> = {
   reuniao: 'a reunião',
@@ -99,6 +103,7 @@ export const OPEN_SCREEN_LABELS: Readonly<Record<OpenScreen, string>> = {
   tarefas: 'Tarefas',
   tarefa: 'a tarefa',
   notificacoes: 'Notificações',
+  boards: 'Boards',
 }
 /** Contrato 163: as abas do WhatsApp que o "Abrir" aceita como `alvo` (a "Todas" é a tela sem alvo). */
 export const TRIAGEM_OPEN_TABS = ['nao-lidas', 'urgentes', 'pessoal', 'profissional'] as const satisfies readonly TriagemAba[]
@@ -148,6 +153,9 @@ export const CHAT_ACTION_KINDS = [
   'triagem-etiqueta',
   // Contrato 176.
   'whatsapp-arquivo',
+  // Contrato 187.
+  'board-criar',
+  'board-editar',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -589,6 +597,46 @@ export interface WhatsAppFileAction extends ActionBase {
   error: string | null
 }
 
+/**
+ * Contrato 187 (R15, D16): `board-criar`. Os widgets já passaram pelo catálogo e têm id e posição (D3); com a proposta
+ * inválida, `error` diz o primeiro problema, `widgets` fica vazio e o "Confirmar" desabilitado. `boardId`: o board criado,
+ * depois do clique.
+ */
+export interface ChatActionBoardCriar extends ActionBase {
+  kind: 'board-criar'
+  nome: string
+  widgets: Widget[]
+  aviso: string | null
+  boardId: string | null
+  error: string | null
+}
+
+/** Contrato 187: um widget do board no cartão do editar (o que sai), sem posição nem opções. */
+export interface ChatActionBoardWidgetResumo {
+  id: string
+  tipo: TipoWidget
+  titulo: string
+  consulta: Consulta | null
+}
+
+/**
+ * Contrato 187 (R15, D16): `board-editar`, sobre um board do app. `antes`: quantos widgets ele tinha quando a resposta
+ * terminou; `entra` e `substitui[].widget` já validados, com ids (as posições definitivas saem na hora do Confirmar, sobre
+ * o board de agora); `sai` e `substitui[].de`, os ids que saem. `nomeNovo` `null`: o nome fica.
+ */
+export interface ChatActionBoardEditar extends ActionBase {
+  kind: 'board-editar'
+  boardId: string
+  boardNome: string
+  nomeNovo: string | null
+  antes: number
+  entra: Widget[]
+  sai: ChatActionBoardWidgetResumo[]
+  /** `antigo`: o widget substituído como estava, para a seção "Sai" do cartão. */
+  substitui: { de: string; widget: Widget; antigo: ChatActionBoardWidgetResumo }[]
+  error: string | null
+}
+
 export type ChatAction =
   | ReminderAction
   | WhatsAppReplyAction
@@ -611,6 +659,8 @@ export type ChatAction =
   | ChatActionTriagemAgente
   | ChatActionTriagemEtiqueta
   | WhatsAppFileAction
+  | ChatActionBoardCriar
+  | ChatActionBoardEditar
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar
@@ -623,6 +673,10 @@ export const TAREFA_ACTION_KINDS = ['tarefa-criar', 'tarefa-concluir', 'tarefa-a
 /** Contrato 163: os cartões da triagem (o canal `scribe:chat-action-triagem` executa pelo tipo gravado). */
 export type ChatActionTriagem = ChatActionTriagemAgente | ChatActionTriagemEtiqueta
 export const TRIAGEM_ACTION_KINDS = ['triagem-agente', 'triagem-etiqueta'] as const satisfies readonly ChatActionTriagem['kind'][]
+
+/** Contrato 187 (D16): os cartões dos boards (o canal `scribe:chat-action-board` executa pelo tipo gravado). */
+export type ChatActionBoard = ChatActionBoardCriar | ChatActionBoardEditar
+export const BOARD_ACTION_KINDS = ['board-criar', 'board-editar'] as const satisfies readonly ChatActionBoard['kind'][]
 
 /** Qual cartão de qual resposta. */
 export interface ChatActionRef {
@@ -846,6 +900,14 @@ export const TRIAGEM_CONVERSA_NAO_ENCONTRADA_TEXT = 'Essa conversa não está no
 /** "Etiqueta aplicada: Urgente · Profissional", ou "Etiqueta limpa" sem etiqueta nenhuma. */
 export const triagemEtiquetaText = (chips: readonly string[]): string => (chips.length ? `Etiqueta aplicada: ${chips.join(' · ')}` : 'Etiqueta limpa')
 
+/** Contrato 187 (D16): os cartões dos boards depois do clique e as frases de quando não dá. */
+export const BOARD_CRIADO_TEXT = 'Board criado'
+export const BOARD_ATUALIZADO_TEXT = 'Board atualizado'
+export const BOARD_SUMIU_TEXT = 'Este board não existe mais.'
+export const BOARD_MUDOU_TEXT = 'O board mudou depois da proposta. Peça de novo.'
+export const BOARD_PASSARIA_TEXT = 'O board passaria de 16 widgets.'
+export const boardWidgetInexistenteText = (id: string): string => `O widget ${id} não existe neste board.`
+
 /** "Enviada às 19:40", na hora local. */
 export function sentText(at: number): string {
   const date = new Date(at)
@@ -888,6 +950,8 @@ export function openLabel(screen: OpenScreen, targetName: string | null): string
   if (screen === 'contato' && targetName) return `Abrir o contato ${targetName}`
   // Contrato 127.
   if (screen === 'tarefa' && targetName) return `Abrir a tarefa «${targetName}»`
+  // Contrato 187.
+  if (screen === 'boards' && targetName) return `Abrir o board «${targetName}»`
   return `Abrir ${OPEN_SCREEN_LABELS[screen]}`
 }
 

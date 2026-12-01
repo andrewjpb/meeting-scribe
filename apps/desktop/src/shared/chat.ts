@@ -124,9 +124,10 @@ export type ChatWhatsAppMode = (typeof CHAT_WHATSAPP_MODES)[number]
  * Fontes do Assistente com interruptor (o estado atual vai sempre). `internet`: contrato 26; `email`: contrato 45; `redes`:
  * contrato 76 (o Instagram, desligada por padrão); `funil`: contrato 117 (o funil de vendas, desligada por padrão: leva
  * nomes, e-mails e telefones ao modelo); `tarefas`: contrato 127 (R27, as tarefas abertas, a primeira do painel e ligada por
- * padrão); `pastas`: contrato 165 (as pastas do Mac escolhidas em Configurações, só leitura; desligada por padrão).
+ * padrão); `pastas`: contrato 165 (as pastas do Mac escolhidas em Configurações, só leitura; desligada por padrão); `boards`:
+ * contrato 187 (R17, os boards salvos, só a especificação; ligada por padrão).
  */
-export const CHAT_SOURCE_KINDS = ['tarefas', 'funil', 'whatsapp', 'email', 'redes', 'pastas', 'automations', 'guide', 'internet'] as const
+export const CHAT_SOURCE_KINDS = ['tarefas', 'boards', 'funil', 'whatsapp', 'email', 'redes', 'pastas', 'automations', 'guide', 'internet'] as const
 export type ChatSourceKind = (typeof CHAT_SOURCE_KINDS)[number]
 export type ChatSources = Record<ChatSourceKind, boolean>
 /** Contrato 76: as fontes que começam desligadas (a conversa guarda só o `true` delas). Contrato 117: e o Funil. Contrato 165: e as Pastas. */
@@ -139,6 +140,7 @@ export const chatSourceDefault = (kind: ChatSourceKind): boolean => !CHAT_SOURCE
 export function chatSourcesOf(scope: Pick<ChatScope, 'sources'>): ChatSources {
   return {
     tarefas: scope.sources?.tarefas !== false,
+    boards: scope.sources?.boards !== false,
     funil: scope.sources?.funil === true,
     whatsapp: scope.sources?.whatsapp !== false,
     email: scope.sources?.email !== false,

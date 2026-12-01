@@ -17,6 +17,9 @@
 // ao main, que avisa quando o cartão sai.
 //
 // Contrato 78: "Pôr na agenda" no cartão de evento e "Salvar"/"Apagar lembrete" nos cartões de lembrete, também pelo main.
+//
+// Contrato 187: "Confirmar" nos cartões dos boards (`boardAction`) e o texto inicial do campo de uma conversa nova
+// (`openNewWithText`), para outra tela abrir o Assistente com o pedido começado ("No board "Minha semana", ").
 import { create } from 'zustand'
 import type { ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
 import {
@@ -86,6 +89,8 @@ interface ChatState {
   selected: Record<string, string | null>
   /** Falha de envio ou de leitura, por `viewKey`. */
   failures: Record<string, string>
+  /** Contrato 187: o texto que o campo da conversa nova recebe uma vez (por lista); o `ChatConversation` consome. */
+  initialText: Record<string, string>
   checkClaude: () => Promise<void>
   loadList: (meetingId: string | null) => Promise<void>
   open: (id: string) => Promise<void>
@@ -119,6 +124,15 @@ interface ChatState {
   tarefaAction: (ref: ChatActionRef, campos?: ChatActionTarefaCampos) => Promise<ChatActionResult>
   /** Contrato 163: "Criar agente", "Salvar", "Pausar", "Retomar" e "Aplicar" num cartão da triagem do WhatsApp. */
   triagemAction: (ref: ChatActionRef) => Promise<ChatActionResult>
+  /** Contrato 187: "Confirmar" num cartão dos boards (criar ou editar). */
+  boardAction: (ref: ChatActionRef) => Promise<ChatActionResult>
+  /**
+   * Contrato 187: escolhe a conversa nova da lista e deixa `text` para o campo dela (quem chama navega para a tela, ex.:
+   * `ROUTE_PATHS.assistente`). Nada é enviado: a pessoa completa e manda.
+   */
+  openNewWithText: (meetingId: string | null, text: string) => void
+  /** Contrato 187: o texto inicial da conversa nova da lista, uma vez só (lido, sai do store). */
+  takeInitialText: (meetingId: string | null) => string | null
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" num cartão de aprovação. */
   answerApproval: (chatId: string, id: string, decision: McpApprovalDecision) => Promise<boolean>
 }
@@ -210,6 +224,7 @@ export const useChat = create<ChatState>()((set, get) => {
     chats: {},
     answers: {},
     drafts: {},
+    initialText: {},
     sending: {},
     redoing: {},
     selected: {},
@@ -451,6 +466,32 @@ export const useChat = create<ChatState>()((set, get) => {
       } catch {
         return { ok: false, error: 'invalid' }
       }
+    },
+
+    boardAction: async (ref) => {
+      try {
+        const result = await window.__scribeApi.invoke('scribe:chat-action-board', { chatId: ref.chatId, index: ref.index, actionId: ref.actionId })
+        if (result.ok) keepChat(result.chat)
+        return result
+      } catch {
+        return { ok: false, error: 'invalid' }
+      }
+    },
+
+    openNewWithText: (meetingId, text) => {
+      const key = listKey(meetingId)
+      // Como o `openChat(null)`: no Assistente, a conversa que estava aberta fecha.
+      const selected = get().selected[key] ?? null
+      if (meetingId === null && selected) window.__scribeApi.send('scribe:chat-close', { id: selected })
+      set((state) => ({ selected: { ...state.selected, [key]: null }, initialText: { ...state.initialText, [key]: text } }))
+    },
+
+    takeInitialText: (meetingId) => {
+      const key = listKey(meetingId)
+      const text = get().initialText[key]
+      if (text === undefined) return null
+      set((state) => ({ initialText: without(state.initialText, key) }))
+      return text
     },
   }
 })

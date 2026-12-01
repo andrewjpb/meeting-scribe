@@ -17400,7 +17400,7 @@ async function funilAssistenteChecks(ctx: SmokeContext, watch: (win: BrowserWind
     const funilMd = join(scopeDir, FUNIL_MD_FILE)
     const absent = !existsSync(funilMd)
     checks['funilFonteDesligada'] = {
-      ok: offByDefault && first === 'tarefas,funil' && sourceText.includes('Etapas, oportunidades abertas, ganhas e perdidas dos últimos 90 dias e até 500 contatos.') && askedOff.done && absent && askedOff.answer.includes('ligue a fonte Funil'),
+      ok: offByDefault && first === 'tarefas,boards' && sourceText.includes('Etapas, oportunidades abertas, ganhas e perdidas dos últimos 90 dias e até 500 contatos.') && askedOff.done && absent && askedOff.answer.includes('ligue a fonte Funil'),
       detail: `desligada=${offByDefault}; primeira fonte "${first}"; "${sourceText}"; resposta=${askedOff.done} "${askedOff.answer.slice(0, 120)}"; sem ${FUNIL_MD_FILE}=${absent}`,
     }
 

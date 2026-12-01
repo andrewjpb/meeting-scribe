@@ -33,11 +33,21 @@
 // Contrato 176: o arquivo de uma mensagem do WhatsApp (`whatsapp-arquivo`). O modelo só escreve a conversa e o id da
 // mensagem; o main confere pela ponte (`findMedia`) que ela tem mídia que baixa e lê o nome, o tipo, o tamanho e a conversa.
 // O clique no cartão vai direto aos `scribe:whatsapp-file-*`; aqui só grava o estado depois (aberto, salvo, falhou).
+// Contrato 187: os boards (`board-criar`, `board-editar`). Os widgets propostos passam pelo catálogo aqui (o inválido vira o
+// cartão com o erro); o board do editar é resolvido pelo id inteiro, o curto ou o nome no store. O clique grava só pelo
+// store dos boards (182): o editar reaplica sobre o board de agora, sem mexer na posição de quem fica.
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   ACTION_FENCE,
   ACTIONS_PER_MESSAGE_MAX,
+  BOARD_ACTION_KINDS,
+  BOARD_ATUALIZADO_TEXT,
+  BOARD_CRIADO_TEXT,
+  BOARD_MUDOU_TEXT,
+  BOARD_PASSARIA_TEXT,
+  BOARD_SUMIU_TEXT,
+  boardWidgetInexistenteText,
   EMAIL_CARD_ITEMS_MAX,
   emailSentText,
   AUTOMATIONS_TABS,
@@ -102,6 +112,8 @@ import {
   WHATSAPP_FILE_FOLDER_LABEL_MAX,
   WHATSAPP_FILE_NOTE_MAX,
   type ChatAction,
+  type ChatActionBoard,
+  type ChatActionBoardEditar,
   type ChatActionCalendar,
   type ChatActionEvent,
   type ChatActionFunil,
@@ -169,6 +181,11 @@ import { locateFolderFile, readNoFollow } from './folder-tools'
 import type { FolderIndex } from './folders'
 import { calendarIdSchema, CHAT_CALENDARS_MAX, chatIdSchema, type ChatStore } from './store'
 import { captionStats } from '../../shared/redes-rules'
+import { AVISO_MAX, BOARD_NOME_MAX, BOARD_WIDGETS_MAX, PROPOSTA_WIDGETS_MAX, WIDGET_ID_TAMANHO, type Board, type PosicaoWidget, type Widget } from '../../shared/boards'
+import { textoDosProblemas } from '../../shared/boards-catalogo'
+import { dentroDaGrade, posicionar, sobrepoe } from '../../shared/boards-grade'
+import { validarBoardProposto } from '../../shared/boards-schema'
+import type { BoardsStore } from '../boards/store'
 
 /** Bloco ```lap-acao … ``` numa linha própria, com o JSON dentro. */
 const FENCE_PATTERN = new RegExp(`(^|\\n)[ \\t]*\`\`\`${ACTION_FENCE}[ \\t]*\\n([\\s\\S]*?)\\n[ \\t]*\`\`\`[ \\t]*(?=\\n|$)`, 'g')
@@ -317,6 +334,27 @@ const proposedSchema = z.discriminatedUnion('tipo', [
     .refine((value) => value.urgente !== undefined || value.ambito !== undefined, 'urgente ou ambito'),
   // Contrato 176: `midia` é o id da mensagem (o que vem depois de "mídia" na linha do anexo).
   z.object({ tipo: z.literal('whatsapp-arquivo'), conversa: whatsappChatId, midia: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN), nota: funilOpcional(WHATSAPP_FILE_NOTE_MAX) }),
+  // Contrato 187 (D16): os boards. Aqui só a forma e as contagens; cada widget passa pelo catálogo na resolução (o widget
+  // inválido vira o cartão com o erro, não o bloco em texto). O board do editar: o id inteiro, o curto ou o nome.
+  z.object({
+    tipo: z.literal('board-criar'),
+    nome: line(BOARD_NOME_MAX),
+    widgets: z.array(z.unknown()).min(1).max(PROPOSTA_WIDGETS_MAX),
+    aviso: z.string().max(AVISO_MAX).nullable().optional(),
+  }),
+  z
+    .object({
+      tipo: z.literal('board-editar'),
+      board: z.string().trim().min(1).max(100),
+      nome: line(BOARD_NOME_MAX).optional(),
+      adicionar: z.array(z.unknown()).max(PROPOSTA_WIDGETS_MAX).optional(),
+      remover: z.array(z.string().trim().min(1).max(64)).max(BOARD_WIDGETS_MAX).optional(),
+      substituir: z
+        .array(z.object({ id: z.string().trim().min(1).max(64), widget: z.unknown() }))
+        .max(PROPOSTA_WIDGETS_MAX)
+        .optional(),
+    })
+    .refine((value) => value.nome !== undefined || Boolean(value.adicionar?.length || value.remover?.length || value.substituir?.length), 'nome, adicionar, remover ou substituir'),
 ])
 type Proposed = z.infer<typeof proposedSchema>
 type FunilProposed = Extract<Proposed, { tipo: ChatActionFunil['kind'] }>
@@ -354,6 +392,8 @@ export interface ActionResolver {
   triagem?: () => Promise<{ status: TriagemStatus; agent: Agent | null; task: ScheduledTask | null } | null>
   /** Contrato 163: as etiquetas de agora, por conversa; `null` com o app bloqueado. */
   triagemEtiquetas?: () => Promise<Readonly<Record<string, Etiqueta>> | null>
+  /** Contrato 187: os boards do app, só para ler (o board do editar e do "Abrir"); `null` com o app bloqueado. */
+  boards?: () => Promise<readonly Board[] | null>
   /** Contrato 176: a mídia de uma mensagem da conversa (o `findMedia` da ponte); `null` se não existe ou bloqueado. */
   whatsappMedia?: (chatId: string, messageId: string) => Promise<WhatsAppMedia | null>
   now: () => number
@@ -407,6 +447,13 @@ async function openTarget(screen: OpenScreen, target: string | null, resolver: A
     const tarefas = await resolver.tarefas?.().catch(() => null)
     const tarefa = tarefas ? tarefaPorId(tarefas, target, () => true) : null
     return tarefa ? { target: tarefa.id, name: tarefa.titulo } : null
+  }
+  // Contrato 187 (R18, D17): sem alvo, a tela Boards; com alvo, o board pelo id inteiro, o curto ou o nome (o alvo vira o id).
+  if (screen === 'boards') {
+    if (!target) return { target: null, name: null }
+    const boards = await resolver.boards?.().catch(() => null)
+    const board = boards ? boardPorRef(boards, target) : null
+    return board ? { target: board.id, name: board.nome } : null
   }
   // Reuniões, Gravação, o Funil e as Tarefas não têm alvo.
   return { target: null, name: null }
@@ -1012,6 +1059,114 @@ function resolveTriagemAgente(proposed: TriagemAgenteProposed, base: { id: strin
 }
 
 /** A ação validada, com o que o app leu; `null` se ela não vale (o bloco fica como texto). */
+// --- Contrato 187: os boards --------------------------------------------------------------------------------------
+
+/** O nome de um board comparável: sem acento, sem caixa e com espaços simples. */
+const chaveBoard = (nome: string): string => semAcento(nome).replace(/\s+/g, ' ').trim().toLocaleLowerCase('pt-BR')
+
+/** D17: o board do id inteiro, do curto (8 caracteres) ou do nome, só se for exatamente um. */
+function boardPorRef(boards: readonly Board[], ref: string): Board | null {
+  const exato = boards.find((board) => board.id === ref)
+  if (exato) return exato
+  const curtos = ref.length === WIDGET_ID_TAMANHO ? boards.filter((board) => board.id.startsWith(ref)) : []
+  if (curtos.length === 1) return curtos[0] ?? null
+  const porNome = boards.filter((board) => chaveBoard(board.nome) === chaveBoard(ref))
+  return porNome.length === 1 ? (porNome[0] ?? null) : null
+}
+
+const isBoardAction = (action: ChatAction): action is ChatActionBoard => (BOARD_ACTION_KINDS as readonly string[]).includes(action.kind)
+
+/** O widget gravado com uma posição que a grade entende (o quebrado pode não ter). */
+const temPosicao = (widget: Widget): boolean => typeof widget.pos === 'object' && widget.pos !== null && dentroDaGrade(widget.pos)
+
+type BoardEditarProposed = Extract<Proposed, { tipo: 'board-editar' }>
+
+/**
+ * D16: o cartão do editar sobre o board de agora. O id a remover ou substituir que não existe, o widget proposto que não
+ * passa no catálogo e o board que passaria de 16 viram `error` (o cartão aparece, o "Confirmar" não vale). `entra` passa com
+ * os que ficam como fixos (ids sem colidir); as substituições, com os que ficam e os que entram.
+ */
+function resolveBoardEditar(proposed: BoardEditarProposed, base: { id: string; status: 'proposed'; result: null }, board: Board, now: number): ChatActionBoardEditar {
+  const existe = new Map(board.widgets.map((widget) => [widget.id, widget]))
+  const resumo = (widget: Widget): ChatActionBoardEditar['sai'][number] => ({ id: widget.id, tipo: widget.tipo, titulo: widget.titulo, consulta: widget.consulta })
+  const substituirIds = [...new Set((proposed.substituir ?? []).map((item) => item.id))]
+  const removerIds = [...new Set(proposed.remover ?? [])].filter((id) => !substituirIds.includes(id))
+  const desconhecido = [...removerIds, ...substituirIds].find((id) => !existe.has(id))
+  const sai = removerIds.flatMap((id) => {
+    const widget = existe.get(id)
+    return widget ? [resumo(widget)] : []
+  })
+  const nomeNovo = proposed.nome !== undefined && proposed.nome !== board.nome ? proposed.nome : null
+  const cartao = (campos: Pick<ChatActionBoardEditar, 'entra' | 'substitui' | 'error'>): ChatActionBoardEditar => ({
+    ...base,
+    kind: 'board-editar',
+    boardId: board.id,
+    boardNome: board.nome,
+    nomeNovo,
+    antes: board.widgets.length,
+    sai,
+    ...campos,
+  })
+  if (desconhecido !== undefined) return cartao({ entra: [], substitui: [], error: boardWidgetInexistenteText(desconhecido) })
+  const saindo = new Set([...removerIds, ...substituirIds])
+  const ficam = board.widgets.filter((widget) => !saindo.has(widget.id))
+  const newId = (): string => randomUUID()
+  const nome = nomeNovo ?? board.nome
+  let entra: Widget[] = []
+  if (proposed.adicionar?.length) {
+    const validado = validarBoardProposto({ nome, widgets: proposed.adicionar, aviso: null }, { fixos: ficam.filter(temPosicao), now, newId })
+    if (!validado.ok) return cartao({ entra: [], substitui: [], error: textoDosProblemas(validado.problemas, 1) })
+    entra = validado.rascunho.widgets
+  }
+  const pedidos = substituirIds.map((id) => (proposed.substituir ?? []).find((item) => item.id === id)?.widget)
+  let substitui: ChatActionBoardEditar['substitui'] = []
+  if (pedidos.length) {
+    const validado = validarBoardProposto({ nome, widgets: pedidos, aviso: null }, { fixos: [...ficam.filter(temPosicao), ...entra], now, newId })
+    if (!validado.ok) return cartao({ entra, substitui: [], error: textoDosProblemas(validado.problemas, 1).replace(/^widgets\[/, 'substituir[') })
+    substitui = validado.rascunho.widgets.map((widget, i) => {
+      const de = substituirIds[i] as string
+      return { de, widget, antigo: resumo(existe.get(de) as Widget) }
+    })
+  }
+  const depois = ficam.length + substitui.length + entra.length
+  return cartao({ entra, substitui, error: depois > BOARD_WIDGETS_MAX ? BOARD_PASSARIA_TEXT : null })
+}
+
+/**
+ * D16: os widgets do board editado sobre o de agora. Quem fica mantém a posição; a substituição herda a do substituído
+ * quando o tamanho dela cabe ali sem sobrepor (senão vai para o primeiro lugar livre); os novos vão para o primeiro lugar
+ * livre, depois. A ordem é a do board, com a substituição no lugar do substituído e os novos no fim.
+ */
+export function aplicarEdicaoDoBoard(atual: Board, action: Pick<ChatActionBoardEditar, 'entra' | 'sai' | 'substitui'>): Widget[] {
+  const sai = new Set(action.sai.map((item) => item.id))
+  const trocas = new Map(action.substitui.map((item) => [item.de, item.widget]))
+  const ocupadas: Pick<Widget, 'pos'>[] = atual.widgets.filter((widget) => !sai.has(widget.id) && !trocas.has(widget.id) && temPosicao(widget))
+  const lugar = new Map<string, PosicaoWidget>()
+  const semLugar: Widget[] = []
+  for (const widget of atual.widgets) {
+    const novo = trocas.get(widget.id)
+    if (!novo) continue
+    const pos = temPosicao(widget) ? { col: widget.pos.col, row: widget.pos.row, w: novo.pos.w, h: novo.pos.h } : null
+    if (pos && dentroDaGrade(pos) && !ocupadas.some((outro) => sobrepoe(outro.pos, pos))) {
+      lugar.set(novo.id, pos)
+      ocupadas.push({ pos })
+    } else semLugar.push(novo)
+  }
+  const fim = [...semLugar, ...action.entra]
+  const livres = posicionar(
+    ocupadas,
+    fim.map((widget) => ({ w: widget.pos.w, h: widget.pos.h })),
+  )
+  fim.forEach((widget, i) => lugar.set(widget.id, livres[i] as PosicaoWidget))
+  const comPos = (widget: Widget): Widget => ({ ...widget, pos: lugar.get(widget.id) ?? widget.pos })
+  const ficam = atual.widgets.flatMap((widget): Widget[] => {
+    if (sai.has(widget.id)) return []
+    const novo = trocas.get(widget.id)
+    return [novo ? comPos(novo) : widget]
+  })
+  return [...ficam, ...action.entra.map(comPos)]
+}
+
 async function resolve(proposed: Proposed, id: string, resolver: ActionResolver): Promise<ChatAction | null> {
   const base = { id, status: 'proposed' as const, result: null }
   switch (proposed.tipo) {
@@ -1169,6 +1324,20 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
         error: null,
       }
     }
+    // Contrato 187 (D16): o criar valida os widgets pelo catálogo (inválido: o cartão com o erro e sem widgets).
+    case 'board-criar': {
+      const aviso = proposed.aviso ?? null
+      const validado = validarBoardProposto({ nome: proposed.nome, widgets: proposed.widgets, aviso }, { fixos: [], now: resolver.now(), newId: () => randomUUID() })
+      if (!validado.ok) return { ...base, kind: 'board-criar', nome: proposed.nome, widgets: [], aviso: aviso?.trim() || null, boardId: null, error: textoDosProblemas(validado.problemas, 1) }
+      const { rascunho } = validado
+      return { ...base, kind: 'board-criar', nome: rascunho.nome, widgets: rascunho.widgets, aviso: rascunho.aviso, boardId: null, error: null }
+    }
+    // Sem os boards (o app bloqueado) ou com o board que não existe, o bloco fica como texto.
+    case 'board-editar': {
+      const boards = await resolver.boards?.().catch(() => null)
+      const board = boards ? boardPorRef(boards, proposed.board) : null
+      return board ? resolveBoardEditar(proposed, base, board, resolver.now()) : null
+    }
     // Contrato 176: só a mensagem que existe na conversa, com mídia de um tipo que baixa e as chaves guardadas.
     case 'whatsapp-arquivo': {
       const file = await resolveWhatsAppMediaFile(resolver, proposed.conversa, proposed.midia)
@@ -1215,7 +1384,10 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
       }
       const parsed = proposedSchema.safeParse(json)
       const choices = actions.filter((known) => known.kind === 'whatsapp-resposta').length
-      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX)) action = await resolve(parsed.data, newId(), resolver)
+      // Contrato 187 (R16): no máximo um cartão de board por resposta; o segundo bloco fica no texto.
+      const boardBlock = parsed.success && (parsed.data.tipo === 'board-criar' || parsed.data.tipo === 'board-editar')
+      const boardTaken = boardBlock && actions.some(isBoardAction)
+      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX) && !boardTaken) action = await resolve(parsed.data, newId(), resolver)
     }
     if (action) actions.push(action)
     else kept.push(text.slice(start, end))
@@ -1289,6 +1461,11 @@ export function actionsHistory(actions: readonly ChatAction[] | undefined): stri
       // Contrato 176.
       case 'whatsapp-arquivo':
         return `- arquivo "${action.name}" da conversa do WhatsApp ${action.chatName}${action.savedFolderLabel ? `, salvo em ${action.savedFolderLabel}` : ''} (${state})`
+      // Contrato 187.
+      case 'board-criar':
+        return `- board "${action.nome}" com ${action.widgets.length} widgets (${state})`
+      case 'board-editar':
+        return `- edição do board "${action.nomeNovo ?? action.boardNome}": entra ${action.entra.length + action.substitui.length}, sai ${action.sai.length + action.substitui.length} (${state})`
     }
   })
   return ['[Cartões propostos nesta resposta:', ...lines, ']'].join('\n')
@@ -1354,6 +1531,8 @@ export interface ChatActionsDeps {
     toggleTask: (input: { id: string; enabled: boolean }) => Promise<TaskToggleResult>
     set: (chatId: string, patch: EtiquetaPatch) => Promise<{ ok: true; etiqueta: Etiqueta } | { ok: false; error: string }>
   }
+  /** Contrato 187: o store dos boards (182), só no clique de um cartão de board (o `save` já avisa as janelas). */
+  boards?: Pick<BoardsStore, 'list' | 'save'>
   log?: (message: string) => void
 }
 
@@ -1383,6 +1562,8 @@ export interface ChatActions {
   emailCompose(request: unknown): Promise<EmailComposeFromAction>
   /** Contrato 163: "Criar agente", "Salvar", "Pausar", "Retomar" e "Aplicar" nos cartões da triagem, pelo tipo gravado. */
   triagem(request: unknown): Promise<ChatActionResult>
+  /** Contrato 187 (D16): "Confirmar" nos cartões dos boards, pelo tipo gravado. */
+  board(request: unknown): Promise<ChatActionResult>
 }
 
 /** Contrato 78: a frase do erro do helper no cartão do evento, sem termo técnico. */
@@ -1512,6 +1693,7 @@ const isTarefaAction = (action: ChatAction): action is ChatActionTarefa => (TARE
 const tarefaErro = (erro: string): 'full' | 'invalid' => (erro === 'limite' ? 'full' : 'invalid')
 const triagemRequestSchema = z.object(refFields).strict()
 const isTriagemAction = (action: ChatAction): action is ChatActionTriagem => (TRIAGEM_ACTION_KINDS as readonly string[]).includes(action.kind)
+const boardRequestSchema = z.object(refFields).strict()
 const TRIAGEM_FALHOU_TEXT = 'Não foi possível salvar o agente de triagem.'
 const TRIAGEM_ETIQUETA_FALHOU_TEXT = 'Não foi possível aplicar a etiqueta.'
 
@@ -2203,6 +2385,47 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         return await done(acao, acao === 'editar' && !mudou ? TRIAGEM_JA_EXISTIA_TEXT : TRIAGEM_AGENTE_RESULT[acao])
       } catch (error) {
         deps.log?.(`[assistente] triagem: ${error instanceof Error ? error.message : String(error)}`)
+        return { ok: false, error: 'invalid' }
+      } finally {
+        busy.delete(key)
+      }
+    },
+
+    async board(request) {
+      const parsed = boardRequestSchema.safeParse(request)
+      if (!parsed.success) return { ok: false, error: 'invalid' }
+      const ref = parsed.data
+      const key = keyOf(ref)
+      // O segundo clique, enquanto o primeiro roda, não grava outro board.
+      if (busy.has(key)) return { ok: false, error: 'done' }
+      busy.add(key)
+      try {
+        const current = actionIn(await deps.store.get(ref.chatId), ref)
+        if (!current || !isBoardAction(current)) return { ok: false, error: 'missing' }
+        if (current.status !== 'proposed') return { ok: false, error: 'done' }
+        if (!deps.boards || current.error) return { ok: false, error: 'invalid' }
+        const boards = deps.boards
+        const kind = current.kind
+        const failed = (error: string): Promise<ChatActionResult> =>
+          write(ref, (action) => (action.kind === kind ? { ...action, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) } : null))
+
+        if (current.kind === 'board-criar') {
+          const saved = await boards.save({ nome: current.nome, origem: 'assistente', widgets: current.widgets })
+          if (!saved.ok) return await failed(saved.mensagem)
+          const boardId = saved.id
+          return await write(ref, (action) => (action.kind === 'board-criar' ? { ...action, boardId, status: 'done', result: BOARD_CRIADO_TEXT, error: null } : null))
+        }
+
+        // `board-editar`: sobre o board de agora (ele pode ter mudado ou sumido depois da proposta).
+        const atual = (await boards.list()).boards.find((board) => board.id === current.boardId)
+        if (!atual) return await failed(BOARD_SUMIU_TEXT)
+        const ids = new Set(atual.widgets.map((widget) => widget.id))
+        if ([...current.sai.map((item) => item.id), ...current.substitui.map((item) => item.de)].some((id) => !ids.has(id))) return await failed(BOARD_MUDOU_TEXT)
+        const saved = await boards.save({ id: atual.id, nome: current.nomeNovo ?? atual.nome, origem: atual.origem, widgets: aplicarEdicaoDoBoard(atual, current) })
+        if (!saved.ok) return await failed(saved.mensagem)
+        return await write(ref, (action) => (action.kind === 'board-editar' ? { ...action, status: 'done', result: BOARD_ATUALIZADO_TEXT, error: null } : null))
+      } catch (error) {
+        deps.log?.(`[assistente] boards: ${error instanceof Error ? error.message : String(error)}`)
         return { ok: false, error: 'invalid' }
       } finally {
         busy.delete(key)

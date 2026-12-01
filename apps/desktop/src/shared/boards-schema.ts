@@ -174,7 +174,14 @@ export const boardPropostoSchema = z
   .object({
     nome: nomeSchema,
     widgets: z.array(widgetPropostoSchema).max(PROPOSTA_WIDGETS_MAX),
-    aviso: z.string().trim().max(AVISO_MAX).nullable().default(null),
+    // Só espaços vale como sem aviso (o one-shot e o cartão do Assistente leem daqui).
+    aviso: z
+      .string()
+      .trim()
+      .max(AVISO_MAX)
+      .nullable()
+      .default(null)
+      .transform((aviso) => aviso || null),
   })
   .strict()
 

@@ -67,6 +67,8 @@ import { FUNIL_ETAPA_NOME_MAX, FUNIL_NOME_MAX, FUNIL_NOTAS_MAX } from '../../sha
 import { TRIAGEM_AMBITOS, TRIAGEM_ESPERA_SEG } from '../../shared/triagem'
 import { etiquetaSchema } from '../../shared/triagem-schema'
 import { TAREFA_TITULO_MAX } from '../../shared/tarefas'
+import { AVISO_MAX, BOARD_NOME_MAX, BOARD_WIDGETS_MAX, PROPOSTA_WIDGETS_MAX, TIPOS_WIDGET, type Widget } from '../../shared/boards'
+import type { ChatActionBoardWidgetResumo } from '../../shared/assistant'
 import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_RECIPIENTS_MAX, EMAIL_SUBJECT_MAX, EMAIL_TEXT_MAX } from '../../shared/email'
 import { AGENT_INSTRUCTIONS_MAX, AGENT_MODELS } from '../../shared/automations'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
@@ -180,6 +182,27 @@ const emailReplyAttachment = z
   })
   .strict()
   .refine((item) => (item.source === 'whatsapp') === (item.chatId !== undefined && item.messageId !== undefined && item.mediaKind !== undefined), 'whatsapp: chatId, messageId e mediaKind')
+
+/**
+ * Contrato 187: um widget gravado num cartão de board. Só a forma (o catálogo validou quando a resposta terminou): um
+ * catálogo que mudar depois não pode apagar a conversa inteira na leitura; o "Confirmar" passa de novo pelo store dos boards.
+ */
+const boardCardObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isBoardCardResumo = (v: unknown): boolean =>
+  boardCardObject(v) &&
+  typeof v.id === 'string' &&
+  v.id.length > 0 &&
+  v.id.length <= 64 &&
+  (TIPOS_WIDGET as readonly unknown[]).includes(v.tipo) &&
+  typeof v.titulo === 'string' &&
+  v.titulo.length <= 200 &&
+  (v.consulta === null || boardCardObject(v.consulta))
+const boardCardWidget = z.custom<Widget>(
+  (v) => isBoardCardResumo(v) && boardCardObject(v) && boardCardObject(v.pos) && ['col', 'row', 'w', 'h'].every((k) => Number.isInteger((v.pos as Record<string, unknown>)[k])),
+  'widget do cartão em formato errado',
+)
+const boardCardResumo = z.custom<ChatActionBoardWidgetResumo>(isBoardCardResumo, 'widget do cartão em formato errado')
+const boardCardId = z.string().min(1).max(100)
 
 /** Ação proposta gravada com a resposta (contrato 25), já validada e com o que o app leu (nomes, número). */
 export const chatActionSchema = z.discriminatedUnion('kind', [
@@ -503,6 +526,34 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       chatName: z.string().max(200),
       note: z.string().max(WHATSAPP_FILE_NOTE_MAX).nullable().optional(),
       savedFolderLabel: z.string().max(WHATSAPP_FILE_FOLDER_LABEL_MAX).nullable(),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
+  // Contrato 187: os boards (os widgets já com ids; o editar, com o que sai e o que entra).
+  z
+    .object({
+      kind: z.literal('board-criar'),
+      ...actionBase,
+      nome: z.string().max(BOARD_NOME_MAX),
+      widgets: z.array(boardCardWidget).max(PROPOSTA_WIDGETS_MAX),
+      aviso: z.string().max(AVISO_MAX).nullable(),
+      boardId: boardCardId.nullable(),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('board-editar'),
+      ...actionBase,
+      boardId: boardCardId,
+      boardNome: z.string().max(BOARD_NOME_MAX),
+      nomeNovo: z.string().max(BOARD_NOME_MAX).nullable(),
+      antes: z.number().int().min(0).max(BOARD_WIDGETS_MAX * 4),
+      entra: z.array(boardCardWidget).max(PROPOSTA_WIDGETS_MAX),
+      sai: z.array(boardCardResumo).max(BOARD_WIDGETS_MAX),
+      substitui: z
+        .array(z.object({ de: z.string().min(1).max(64), widget: boardCardWidget, antigo: boardCardResumo }).strict())
+        .max(PROPOSTA_WIDGETS_MAX),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),
