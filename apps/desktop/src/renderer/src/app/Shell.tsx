@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Route, Routes, useLocation, useNavigate } from 'react-router'
-import { TAREFAS_ROOT_PATH, type TarefasNavigationState } from '@shared/routes'
+import { boardsPath, TAREFAS_ROOT_PATH, type TarefasNavigationState } from '@shared/routes'
 import { useLock } from './lockStore'
 import { APP_ROUTES, redirectElement, REDIRECTS, routeIdOf } from './routes'
 import { Sidebar } from './Sidebar'
@@ -13,10 +13,17 @@ import { CalendarBanner } from '../features/calendar/CalendarBanner'
 import { useCalendarSync } from '../features/calendar/calendarStore'
 import { useMeetSync } from '../features/live/meetStore'
 import { useTarefas } from '../features/tarefas/tarefasStore'
+import { alvoPadrao, useBoards } from '../features/boards/boardsStore'
+import { useSettings } from './settingsStore'
 
 /** ⌘⇧T sem outro modificador (contrato 123, D19): abre Tarefas com o formulário "Nova tarefa". */
 export function isNovaTarefaShortcut(event: Pick<KeyboardEvent, 'code' | 'metaKey' | 'shiftKey' | 'altKey' | 'ctrlKey'>): boolean {
   return event.code === 'KeyT' && event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey
+}
+
+/** ⌘⇧B sem outro modificador (contrato 184, D25): abre o último board aberto (ou o estado vazio). */
+export function isBoardsShortcut(event: Pick<KeyboardEvent, 'code' | 'metaKey' | 'shiftKey' | 'altKey' | 'ctrlKey'>): boolean {
+  return event.code === 'KeyB' && event.metaKey && event.shiftKey && !event.altKey && !event.ctrlKey
 }
 
 /**
@@ -47,6 +54,25 @@ export function Shell() {
     void load()
     return off
   }, [])
+  // Contrato 184: os boards carregados uma vez e acompanhados, para o nível Boards da barra mostrar a lista sem abrir a tela.
+  useEffect(() => {
+    const { load, watch } = useBoards.getState()
+    const off = watch()
+    void load()
+    return off
+  }, [])
+  // Contrato 184 (D25): ⌘⇧B, desbloqueado, abre o último board aberto que ainda existe, senão o primeiro, senão o vazio.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!isBoardsShortcut(event) || event.repeat) return
+      event.preventDefault()
+      if (useLock.getState().status.locked) return
+      const alvo = alvoPadrao(useBoards.getState().view, useSettings.getState().settings.boardsUltimoAberto)
+      void navigate(boardsPath(alvo ?? undefined))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate])
   // Contrato 123 (D19): ⌘⇧T, desbloqueado, leva a Tarefas com "Nova tarefa" aberto e o foco no título.
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -61,8 +87,9 @@ export function Shell() {
   }, [navigate])
   const routeId = routeIdOf(location.pathname)
   // Trocar de aba em Configurações (ou de pasta no email, contrato 43, ou de seção nas redes, contrato 72, ou de tarefa,
-  // contrato 123, que guarda a visão, a busca e o agrupamento) não remonta a tela (nem refaz a transição de rota).
-  const routeKey = routeId === 'configuracoes' || routeId === 'email' || routeId === 'redes' || routeId === 'tarefas' ? routeId : location.pathname
+  // contrato 123, que guarda a visão, a busca e o agrupamento; ou de board, contrato 184) não remonta a tela (nem refaz a
+  // transição de rota).
+  const routeKey = routeId === 'configuracoes' || routeId === 'email' || routeId === 'redes' || routeId === 'tarefas' || routeId === 'boards' ? routeId : location.pathname
 
   return (
     <div className="flex h-full">

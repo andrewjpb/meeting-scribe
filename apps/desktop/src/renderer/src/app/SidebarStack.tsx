@@ -1,9 +1,10 @@
-import { AtSign, Building2, ChevronLeft, Funnel, Mail, Settings, Sparkles, SquareKanban, Users, type LucideIcon } from 'lucide-react'
+import { AtSign, Building2, ChevronLeft, Funnel, LayoutDashboard, Mail, Settings, Sparkles, SquareKanban, Users, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { NavLink } from 'react-router'
 import { FUNIL_SECTIONS, funilPath, settingsPath, SETTINGS_TABS, type FunilSection } from '@shared/routes'
 import { Icon } from '../design/Icon'
 import { Shortcut } from '../design/Shortcut'
+import { BoardsNav } from '../features/boards/BoardsNav'
 import { ChatHistory } from '../features/chat/ChatHistory'
 import { EmailNav } from '../features/email/EmailNav'
 import { useEmail } from '../features/email/emailStore'
@@ -14,9 +15,9 @@ import { SIDEBAR_SLIDE_FALLBACK_MS, transitionOf, type SidebarLevel, type Sideba
 /** Para onde vai o foco depois da troca de nível: o cabeçalho-voltar do nível novo ou o item da seção na raiz. */
 export type SidebarFocus = '[data-sidebar-back]' | `[data-nav="${SidebarSection}"]`
 
-const LEVEL_LABELS: Record<SidebarLevel, string> = { root: 'Navegação principal', email: 'Email', configuracoes: 'Configurações', assistente: 'Assistente', redes: 'Redes', funil: 'Funil' }
+const LEVEL_LABELS: Record<SidebarLevel, string> = { root: 'Navegação principal', email: 'Email', configuracoes: 'Configurações', assistente: 'Assistente', redes: 'Redes', funil: 'Funil', boards: 'Boards' }
 // A raiz é a lista dos itens, como o `<nav>` de antes; os níveis de seção arrumam o cabeçalho e a lista deles.
-const LEVEL_CLASSES: Record<SidebarLevel, string> = { root: 'gap-0.5', email: '', configuracoes: '', assistente: '', redes: '', funil: '' }
+const LEVEL_CLASSES: Record<SidebarLevel, string> = { root: 'gap-0.5', email: '', configuracoes: '', assistente: '', redes: '', funil: '', boards: '' }
 const levelClass = (level: SidebarLevel, slide: string | null): string | undefined => [LEVEL_CLASSES[level], slide].filter(Boolean).join(' ') || undefined
 
 interface Shown {
@@ -73,6 +74,8 @@ export function SidebarStack({ level, root, onBack, focusRef }: { level: Sidebar
         return <RedesLevel onBack={onBack} />
       case 'funil':
         return <FunilLevel onBack={onBack} />
+      case 'boards':
+        return <BoardsLevel onBack={onBack} />
       default: {
         const never: never = item
         return never
@@ -241,6 +244,16 @@ function FunilLevel({ onBack }: { onBack: () => void }) {
           </NavLink>
         ))}
       </div>
+    </div>
+  )
+}
+
+/** Nível Boards (contrato 184, D21): o cabeçalho-voltar, "Novo board" e um item por board; só a lista rola. */
+function BoardsLevel({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <BackHeader icon={LayoutDashboard} label="Boards" onBack={onBack} />
+      <BoardsNav />
     </div>
   )
 }

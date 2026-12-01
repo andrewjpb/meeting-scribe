@@ -6,7 +6,7 @@ import { PermissionsBlock } from '../features/permissions/PermissionsBlock'
 import { UpdateNotice } from '../features/settings/UpdateNotice'
 import { useBranding } from './brandingStore'
 import { LockButton } from './LockButton'
-import { EMAIL_ROOT_PATH, FUNIL_ROOT_PATH, funilPath, REDES_ROOT_PATH, ROUTE_PATHS, TAREFAS_ROOT_PATH } from '@shared/routes'
+import { BOARDS_ROOT_PATH, boardsPath, EMAIL_ROOT_PATH, FUNIL_ROOT_PATH, funilPath, REDES_ROOT_PATH, ROUTE_PATHS, TAREFAS_ROOT_PATH } from '@shared/routes'
 import { whatsappInstalled } from '@shared/whatsapp'
 import { useWhatsApp } from '../features/whatsapp/whatsappStore'
 import { useEmail } from '../features/email/emailStore'
@@ -15,13 +15,16 @@ import { redesUnreadTotal, useRedes } from '../features/redes/redesStore'
 import { badgeVencidas } from '../features/tarefas/tarefasFormat'
 import { useTarefas } from '../features/tarefas/tarefasStore'
 import { useNotificacoes } from '../features/notificacoes/notificacoesSelectors'
+import { alvoPadrao, useBoards } from '../features/boards/boardsStore'
+import { useSettings } from './settingsStore'
 import { APP_ROUTES, routeIdOf } from './routes'
-import { activeNavId, emailNavTarget, isSidebarSection, lastRedesPath, levelFor, rememberEmailPath, rememberRedesPath, sectionOf, type SidebarSection } from './sidebarLevels'
+import { activeNavId, emailNavTarget, focusOnOpen, isSidebarSection, lastRedesPath, levelFor, rememberEmailPath, rememberRedesPath, sectionOf, type SidebarSection } from './sidebarLevels'
 import { SidebarStack, type SidebarFocus } from './SidebarStack'
 
 // O item leva ao caminho da rota (Configurações sem a aba abre a última aberta; Email, contrato 157, ao Painel;
-// Redes, contrato 72, à última seção vista; Funil, contrato 112, a Oportunidades; Tarefas, contrato 123, à lista).
-const ROOT_PATHS: Partial<Record<string, string>> = { email: EMAIL_ROOT_PATH, redes: REDES_ROOT_PATH, funil: FUNIL_ROOT_PATH, tarefas: TAREFAS_ROOT_PATH }
+// Redes, contrato 72, à última seção vista; Funil, contrato 112, a Oportunidades; Tarefas, contrato 123, à lista; Boards,
+// contrato 184, ao último board aberto).
+const ROOT_PATHS: Partial<Record<string, string>> = { boards: BOARDS_ROOT_PATH, email: EMAIL_ROOT_PATH, redes: REDES_ROOT_PATH, funil: FUNIL_ROOT_PATH, tarefas: TAREFAS_ROOT_PATH }
 const NAV_ITEMS = APP_ROUTES.flatMap((route) => (route.nav ? [{ ...route.nav, id: route.id, path: ROOT_PATHS[route.id] ?? ROUTE_PATHS[route.id] }] : []))
 
 /**
@@ -48,7 +51,10 @@ export function Sidebar() {
   const navigate = useNavigate()
   // Contrato 65: o "voltar" mostra a raiz sem navegar e vale só para esta navegação (o `key` muda a cada uma).
   const [poppedKey, setPoppedKey] = useState<string | null>(null)
-  const level = levelFor(location.pathname, poppedKey, location.key)
+  // Contrato 184 (D21): sem board nenhum, `/boards` fica na raiz, com Boards marcado (o nível só com boards).
+  const semBoards = useBoards((state) => (state.view?.boards.length ?? 0) === 0)
+  const sectionLevel = levelFor(location.pathname, poppedKey, location.key)
+  const level = sectionLevel === 'boards' && semBoards ? 'root' : sectionLevel
   const focusRef = useRef<SidebarFocus | null>(null)
   // O nível e o item marcado saem do mesmo padrão da seção (`sectionOf`).
   const activeId = activeNavId(location.pathname, routeIdOf(location.pathname))
@@ -65,7 +71,7 @@ export function Sidebar() {
   // última pasta aberta.
   const openSection = (section: SidebarSection) => (event: MouseEvent): void => {
     event.preventDefault()
-    focusRef.current = '[data-sidebar-back]'
+    focusRef.current = focusOnOpen(section, semBoards)
     if (section === 'email') {
       // Contrato 157 (R11): o Painel; do Painel, a última pasta (sem conta, como antes).
       const target = emailNavTarget(location.pathname, useEmail.getState().accounts?.map((status) => status.account.id) ?? null)
@@ -76,6 +82,11 @@ export function Sidebar() {
     else if (section === 'redes') void navigate(lastRedesPath(useRedes.getState().state?.accounts.map((account) => account.id) ?? []))
     // Contrato 112: o Funil abre sempre em Oportunidades.
     else if (section === 'funil') void navigate(funilPath('oportunidades'))
+    // Contrato 184 (D8): o último board aberto que ainda existe, senão o primeiro; sem boards, `/boards` (o vazio).
+    else if (section === 'boards') {
+      const alvo = alvoPadrao(useBoards.getState().view, useSettings.getState().settings.boardsUltimoAberto)
+      void navigate(boardsPath(alvo ?? undefined))
+    }
     else void navigate(ROUTE_PATHS.configuracoes)
   }
   const back = (): void => {

@@ -3,14 +3,14 @@
 // é `sidebarStack.ts` porque, no disco do Mac (sem distinção de maiúsculas), `./SidebarStack` resolveria para ele e não
 // para o componente.
 import { matchPath } from 'react-router'
-import { DEFAULT_REDES_SECTION, EMAIL_ROOT_PATH, emailPainelPath, FUNIL_ROOT_PATH, isEmailPainelPath, isRedesSection, REDES_ROOT_PATH, redesPath, ROUTE_PATHS } from '@shared/routes'
+import { BOARDS_ROOT_PATH, DEFAULT_REDES_SECTION, EMAIL_ROOT_PATH, emailPainelPath, FUNIL_ROOT_PATH, isEmailPainelPath, isRedesSection, REDES_ROOT_PATH, redesPath, ROUTE_PATHS } from '@shared/routes'
 
 /**
  * Seções com nível próprio na barra lateral (contrato 66: Configurações, com as abas; contrato 67: Assistente, com as
  * conversas; contrato 72: Redes, com as contas e as seções de cada uma; contrato 112: Funil, com Oportunidades, Contatos
- * e Empresas).
+ * e Empresas; contrato 184: Boards, com "Novo board" e os boards salvos).
  */
-export const SIDEBAR_SECTIONS = ['email', 'configuracoes', 'assistente', 'redes', 'funil'] as const
+export const SIDEBAR_SECTIONS = ['email', 'configuracoes', 'assistente', 'redes', 'funil', 'boards'] as const
 export type SidebarSection = (typeof SIDEBAR_SECTIONS)[number]
 export type SidebarLevel = 'root' | SidebarSection
 export type SidebarTransition = 'push' | 'pop' | null
@@ -29,6 +29,7 @@ const ASSISTANT_SECTION_PATTERN = `${ROUTE_PATHS.assistente}/*`
 const REDES_SECTION_PATTERN = `${REDES_ROOT_PATH}/*`
 const REDES_PAGE_PATTERN = `${REDES_ROOT_PATH}/:conta/:secao`
 const FUNIL_SECTION_PATTERN = `${FUNIL_ROOT_PATH}/*`
+const BOARDS_SECTION_PATTERN = `${BOARDS_ROOT_PATH}/*`
 
 export function isSidebarSection(id: string): id is SidebarSection {
   return (SIDEBAR_SECTIONS as readonly string[]).includes(id)
@@ -37,14 +38,24 @@ export function isSidebarSection(id: string): id is SidebarSection {
 /**
  * A seção da rota: `email` em `/email` e `/email/*`, `configuracoes` em `/configuracoes` e `/configuracoes/*`,
  * `assistente` em `/assistente` e `/assistente/*`, `redes` em `/redes` e `/redes/*`, `funil` em `/funil` e `/funil/*`
- * (contrato 112); as outras rotas não têm nível próprio.
+ * (contrato 112), `boards` em `/boards` e `/boards/*` (contrato 184; sem board nenhum o `Sidebar` mostra a raiz); as
+ * outras rotas não têm nível próprio.
  */
 export function sectionOf(pathname: string): SidebarSection | null {
   if (matchPath(EMAIL_SECTION_PATTERN, pathname)) return 'email'
   if (matchPath(SETTINGS_SECTION_PATTERN, pathname)) return 'configuracoes'
   if (matchPath(REDES_SECTION_PATTERN, pathname)) return 'redes'
   if (matchPath(FUNIL_SECTION_PATTERN, pathname)) return 'funil'
+  if (matchPath(BOARDS_SECTION_PATTERN, pathname)) return 'boards'
   return matchPath(ASSISTANT_SECTION_PATTERN, pathname) ? 'assistente' : null
+}
+
+/**
+ * Contrato 184: o foco depois do clique num item de seção é o cabeçalho-voltar do nível que entra; Boards sem board
+ * nenhum não tem nível (a raiz fica), então não pede foco nenhum (fica no próprio item clicado).
+ */
+export function focusOnOpen(section: SidebarSection, semBoards: boolean): '[data-sidebar-back]' | null {
+  return section === 'boards' && semBoards ? null : '[data-sidebar-back]'
 }
 
 /**

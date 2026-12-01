@@ -3401,7 +3401,8 @@ async function keyboardNavigation(contents: WebContents): Promise<Check> {
   await evaluate(contents, "document.activeElement instanceof HTMLElement && document.activeElement.blur(), true")
   // Contrato 65: o item "Email" é mais uma parada antes de Configurações. Contrato 123: "Tarefas" também. Contrato 135:
   // "Início" também: sem WhatsApp e Redes (ainda escondidos aqui), Configurações é a 8ª parada; 10 mantêm a folga de 2.
-  for (let i = 0; i < 10; i++) {
+  // Contrato 160: "Notificações" e, contrato 184, "Boards" são mais duas paradas; 12 mantêm a mesma folga.
+  for (let i = 0; i < 12; i++) {
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' })
     contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
     await wait(60)
@@ -12020,9 +12021,9 @@ async function emailChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
     })()`,
   )
   // Contrato 112: 7 itens, com o "Funil". Contrato 123: 8, com "Tarefas". Contrato 135: 9, com "Início". Contrato 160: 10,
-  // com "Notificações".
+  // com "Notificações". Contrato 184: 11, com "Boards" logo depois do Início.
   const denseOk =
-    dense.items.length === 10 &&
+    dense.items.length === 11 &&
     dense.items.every((height) => height === 32) &&
     dense.gaps.every((gap) => gap === 2) &&
     dense.iconGap.every((gap) => gap === 8) &&
@@ -12035,7 +12036,7 @@ async function emailChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
     dense.label.tracking === 'normal' &&
     dense.footer === 126
   sidebarChecks['rootItems'] = {
-    ok: JSON.stringify(navOrder) === JSON.stringify(['inicio', 'notificacoes', 'reunioes', 'tarefas', 'assistente', 'email', 'funil', 'automacoes', 'whatsapp', 'configuracoes']) && rootBadge && badgeLabel === '2 não lidas' && denseOk,
+    ok: JSON.stringify(navOrder) === JSON.stringify(['inicio', 'boards', 'notificacoes', 'reunioes', 'tarefas', 'assistente', 'email', 'funil', 'automacoes', 'whatsapp', 'configuracoes']) && rootBadge && badgeLabel === '2 não lidas' && denseOk,
     detail: `itens ${JSON.stringify(navOrder)}; número do Email "${badgeLabel}"; alturas ${JSON.stringify(dense.items)}px, entre eles ${JSON.stringify([...new Set(dense.gaps)])}, ícone a ${JSON.stringify([...new Set(dense.iconGap)])}px do texto, ${dense.above}px acima da lista; rodapé ${dense.footer}px, Bloquear ${dense.lock}px, permissões ${JSON.stringify(dense.perms)}, rótulo ${JSON.stringify(dense.label)}`,
   }
   await clickNav(contents, 'email')
@@ -12065,7 +12066,7 @@ async function emailChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
   checks['list'] = {
     ok:
       sidebar &&
-      JSON.stringify(navOrder) === JSON.stringify(['inicio', 'notificacoes', 'reunioes', 'tarefas', 'assistente', 'email', 'funil', 'automacoes', 'whatsapp', 'configuracoes']) &&
+      JSON.stringify(navOrder) === JSON.stringify(['inicio', 'boards', 'notificacoes', 'reunioes', 'tarefas', 'assistente', 'email', 'funil', 'automacoes', 'whatsapp', 'configuracoes']) &&
       listed &&
       previews &&
       rows.length === 4 &&
