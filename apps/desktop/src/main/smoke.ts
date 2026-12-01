@@ -47,7 +47,9 @@
 // uma conversa; depois do bloqueio, os canais recusados com o app bloqueado (`whatsappLockCheck`). Nenhum número
 // de verdade é pareado. Contrato 178: depois das pastas do Assistente, os arquivos do WhatsApp (`whatsappArquivoChecks`):
 // Abrir, Salvar… e Mostrar no Finder no balão (Finder e diálogo falsos), o cartão "Arquivo do WhatsApp" e o anexo do
-// WhatsApp no "Responder por email", tudo da ponte falsa.
+// WhatsApp no "Responder por email", tudo da ponte falsa. Contrato 188: logo depois, os Boards (`boardsChecks`): o estado
+// vazio, os dois exemplos, o tempo real com a mensagem do WhatsApp falso, renomear, duplicar, apagar, ⌘⇧B, o "Pedir um
+// board…" com o `claude` falso (a prévia, o reparo e o aviso) e os cartões criar, editar e abrir do Assistente.
 //
 // Contrato 23: antes do bloqueio, as Automações (`automationsChecks`) com o agente ACP falso e o relógio do agendador
 // adiantado pelo smoke: os agentes de exemplo, um agente criado pelo formulário com "Testar agora", uma tarefa diária e
@@ -147,6 +149,8 @@ import { PRIVACY_PANE_URLS } from '../shared/privacy'
 import { FUNIL_FILE, type Contato, type FunilState, type Oportunidade, type Sugestao } from '../shared/funil'
 import { formatarBRL } from '../shared/funil-logic'
 import { SETTINGS_TABS, TAREFAS_ROOT_PATH, type SettingsTab } from '../shared/routes'
+import { BOARDS_FILE as BOARDS_JSON_FILE } from '../shared/boards'
+import { BOARD_SPEC_PROMPT_START } from './claude-cli/boards'
 import {
   FUNIL_AVISAR_NAME,
   FUNIL_DETECTAR_NAME,
@@ -186,7 +190,7 @@ import { MENU_IDS } from './menu'
 import { CHAT_CORPUS_DIR, CHAT_INDEX_FILE, CHAT_SCOPE_DIR, corpusFileSuffix } from './chat/corpus'
 import { MEDIA_FILE_PREFIX } from './chat/media-files'
 import { MEDIA_ACTION_REFUSAL } from './chat/service'
-import { AUTOMATIONS_FILE, EMAIL_SEARCH_FILE, FUNIL_FILE as FUNIL_MD_FILE, GUIDE_FILE, isSourceFile, REDES_FILE, REDES_PUBLICATIONS_FILE, STATE_FILE, TAREFAS_FILE as TAREFAS_MD_FILE } from './chat/sources'
+import { AUTOMATIONS_FILE, BOARDS_FILE as CHAT_BOARDS_FILE, EMAIL_SEARCH_FILE, FUNIL_FILE as FUNIL_MD_FILE, GUIDE_FILE, isSourceFile, REDES_FILE, REDES_PUBLICATIONS_FILE, STATE_FILE, TAREFAS_FILE as TAREFAS_MD_FILE } from './chat/sources'
 import { CHAT_EVENTS_FILE } from './chat/events-store'
 import { CHATS_DIR } from './chat/store'
 import type { FakeDriveFile } from './google/fake-google'
@@ -302,6 +306,8 @@ const SCREENS = [
   'tarefas-hoje',
   // Contrato 135 (D14): a tela Início pela barra lateral, logo depois de Tarefas, com o dia do Calendário do Mac semeado.
   'inicio-dia',
+  // Contrato 188 (D24): a tela Boards vazia (mockup 01) pela barra lateral, logo depois do Início, ainda sem nenhum board.
+  'boards-vazio',
   // Contrato 164: fotografadas pelo `triagemChecks` (depois do atendimento), não pelo laço dos temas: as Notificações, o
   // WhatsApp com as abas e os chips, a aba Urgentes sem agente, o formulário da tarefa da triagem e o cartão do Assistente.
   'notificacoes',
@@ -5933,9 +5939,11 @@ async function lockChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void
   // CA4: todos os canais de conteúdo devolvem `locked`; os da base respondem.
   const channels = await refusedChannels(contents)
   await readScroll()
+  // Contrato 188 (CA6): os 8 canais dos Boards estão entre os chamados (e recusados) acima.
+  const boardsRecusados = BOARDS_LOCK_CHANNELS.filter((channel) => INVOKE_CHANNELS.includes(channel) && WHEN_LOCKED[channel] === 'refused').length
   checks['channels'] = {
-    ok: channels.total > 40 && channels.locked === channels.total && channels.others.length === 0 && channels.allowedOk,
-    detail: `${channels.locked}/${channels.total} canais recusados com "${LOCKED_ERROR}"${channels.others.length ? `; fora da regra: ${channels.others.join(' | ')}` : ''}; scribe:app-info respondeu=${channels.allowedOk}`,
+    ok: channels.total > 40 && channels.locked === channels.total && channels.others.length === 0 && channels.allowedOk && boardsRecusados === BOARDS_LOCK_CHANNELS.length,
+    detail: `${channels.locked}/${channels.total} canais recusados com "${LOCKED_ERROR}"${channels.others.length ? `; fora da regra: ${channels.others.join(' | ')}` : ''}; scribe:app-info respondeu=${channels.allowedOk}; boards ${boardsRecusados}/${BOARDS_LOCK_CHANNELS.length}`,
   }
 
   // CA5: cinco senhas erradas abrem a espera (contagem na tela, guardada em lock.json).
@@ -7086,6 +7094,460 @@ async function whatsappArquivoChecks(ctx: SmokeContext, watch: (win: BrowserWind
   } finally {
     ctx.fixtures.savePath = savePathBefore
     await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`).catch(() => undefined)
+    win.destroy()
+  }
+}
+
+/** Contrato 188: os checks dos Boards, na ordem do roteiro. */
+const BOARDS_CHECKS = ['vazio', 'criarExemplo', 'tempoReal', 'semana', 'renomear', 'duplicar', 'apagar', 'atalho', 'assistenteTexto', 'pedir', 'pedirReparo', 'cartaoCriar', 'cartaoEditar', 'fonte', 'abrir', 'semEstilo'] as const
+/**
+ * Contrato 188 (CA7, D24): o que nunca sai no `report.json`: os nomes dos boards criados no roteiro e o texto da mensagem
+ * do WhatsApp que o `tempoReal` manda (os `detail` só levam números e booleanos).
+ */
+const BOARDS_PROIBIDOS = ['WhatsApp ao vivo', 'Semana do Andrew', 'Tarefas e funil', 'E-mails por conta', 'Conversas por etiqueta', 'Recado novo para o board']
+/** Contrato 188: o texto da mensagem nova do Bruno no `tempoReal` (fixo, só para achar a linha na tabela). */
+const BOARDS_MENSAGEM = 'Recado novo para o board'
+/** Contrato 188 (CA6): os 8 canais dos Boards que o bloqueio recusa (o `lockChecks` confere cada um). */
+const BOARDS_LOCK_CHANNELS = ['scribe:boards-list', 'scribe:boards-get', 'scribe:boards-save', 'scribe:boards-delete', 'scribe:boards-duplicate', 'scribe:boards-whatsapp-mensagens', 'scribe:boards-pedir', 'scribe:chat-action-board'] as const
+/** Contrato 188: o nível Boards da barra lateral à mostra (o que está saindo no deslize não conta). */
+const SIDEBAR_BOARDS = '[data-sidebar-level="boards"]:not([data-sidebar-leaving])'
+/** O id do board aberto na tela (o atributo da tela; `''` no vazio e `novo` em `/boards/novo`). */
+const BOARD_ABERTO = `(document.querySelector('[data-boards-screen]')?.getAttribute('data-boards-screen') ?? '')`
+
+/** Um check dos Boards que, se o roteiro quebrar no meio, falha com o erro em vez de parar o smoke (sem nome nem caminho). */
+async function boardsStep(checks: Record<string, Check>, name: (typeof BOARDS_CHECKS)[number], run: () => Promise<Check>): Promise<void> {
+  try {
+    checks[name] = await run()
+  } catch (error) {
+    const message = String((error as Error)?.message ?? error).slice(0, 200)
+    checks[name] = { ok: false, detail: `parou com erro: ${[...BOARDS_PROIBIDOS, 'Minha semana', 'Bruno'].some((term) => message.includes(term)) || message.includes('/') ? '(erro com nome ou caminho omitido)' : message}` }
+  }
+}
+
+/**
+ * Contrato 188 (boards D24), numa janela que troca de tema no lugar, com o WhatsApp falso, o `claude` falso (o "Pedir um
+ * board…" pela linha de comando, como o Painel de e-mail) e o agente ACP falso (os cartões do Assistente):
+ * - `vazio` (mockup 01): Boards pela barra sem nenhum board, "Nenhum board ainda", o campo e os dois exemplos, Boards marcado
+ *   na raiz e nenhum nível;
+ * - `criarExemplo`: "+ Criar" em "WhatsApp ao vivo" abre o board com os 5 widgets carregados, o nível Boards com 1 linha e o
+ *   `boards.json` 0600 (os prints `boards-whatsapp`; o escuro é o mockup 07);
+ * - `tempoReal` (R8): uma mensagem nova do Bruno muda "Não lidas" e a primeira linha de "Últimas mensagens" em até 1 s, sem
+ *   clique;
+ * - `semana` (mockup 03): "Novo board" → "Minha semana" com os 6 widgets e os dados das fixtures (o print);
+ * - `renomear`, `duplicar`, `apagar` (R11, a confirmação na linha, sem modal) e `atalho` (D25, ⌘⇧B volta ao último board);
+ * - `assistenteTexto`: "Pedir ao Assistente…" abre uma conversa nova com `No board "<nome>", ` no campo;
+ * - `pedir` (mockup 04): a prévia com 3 widgets sem gravar nada até Salvar (os prints `boards-previa`);
+ * - `pedirReparo` (D15): o reparo (2 chamadas do `claude` falso), o sempre inválido, o aviso sem dado e o Descartar;
+ * - `cartaoCriar` (mockup 05), `cartaoEditar` (mockup 06), `fonte` (o `BOARDS.md`) e `abrir` (R18) no Assistente;
+ * - `semEstilo` (R12): nenhum `style` nas telas fotografadas dos Boards e nenhuma violação de CSP no grupo.
+ * Termina com 4 boards (os dois exemplos, o pedido e o do cartão). Os detalhes levam só números e booleanos.
+ */
+async function boardsChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const boardsFile = join(ctx.userDataDir, BOARDS_JSON_FILE)
+  type Gravado = { id: string; nome: string; widgets: unknown[] }
+  const savedBoards = (): Gravado[] => (existsSync(boardsFile) ? ((JSON.parse(readFileSync(boardsFile, 'utf8')) as { boards?: Gravado[] }).boards ?? []) : [])
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  let cspNovas = 0
+  const onCsp = (): void => {
+    cspNovas += 1
+  }
+  ipcMain.on('scribe:csp-violation', onCsp)
+  // R12: o maior número de elementos com `style` nas telas dos Boards fotografadas.
+  let comEstilo = 0
+  let fotografadas = 0
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  if (themeBefore !== 'system') await evaluate(contents, "window.__scribeApi.invoke('scribe:settings-update', { theme: 'system' }).then(() => true)")
+  const contarEstilo = async (): Promise<void> => {
+    fotografadas += 1
+    comEstilo = Math.max(comEstilo, await evaluate<number>(contents, `document.querySelectorAll('[data-boards-screen] [style], [data-board-previa] [style]').length`))
+  }
+  const shotLight = async (name: string): Promise<void> => {
+    await evaluate(contents, `document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    await settle(contents)
+    await contarEstilo()
+    shots.push(await capture(win, ctx.outDir, `${name}-light`))
+  }
+  /** O mesmo estado nos dois temas: claro, escuro (no lugar, sem recarregar) e de volta ao claro. */
+  const both = async (name: string): Promise<boolean> => {
+    await shotLight(name)
+    nativeTheme.themeSource = 'dark'
+    const dark = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+    await settle(contents)
+    await contarEstilo()
+    shots.push(await capture(win, ctx.outDir, `${name}-dark`))
+    nativeTheme.themeSource = 'light'
+    const light = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+    return dark && light
+  }
+  // O roteador é de memória: o caminho sai do `LocationContext` do React (o mesmo leitor do `funilAbrir`).
+  const path = (): Promise<string> => funilRouterPath(contents)
+  const boardPath = (id: string): string => `/boards/${id}`
+  const aberto = (): Promise<string> => evaluate<string>(contents, BOARD_ABERTO)
+  const widgets = (): Promise<number> => evaluate<number>(contents, `document.querySelectorAll('[data-boards-screen] [data-board-widget]').length`)
+  const navRows = `document.querySelectorAll('${SIDEBAR_BOARDS} [data-board-nav]').length`
+  const TITULO = `(document.querySelector('[data-board-cabecalho] h1')?.textContent ?? '')`
+  /** O nível Boards à mostra, com "Novo board". */
+  const showBoardsLevel = async (): Promise<boolean> => {
+    if (!(await evaluate<boolean>(contents, `Boolean(document.querySelector('${SIDEBAR_BOARDS} [data-action="board-novo"]'))`))) await clickNav(contents, 'boards')
+    return waitFor(contents, `${routeIs('boards')} && document.querySelector('${SIDEBAR_BOARDS} [data-action="board-novo"]') && !document.querySelector('[data-sidebar-leaving]')`, 8000)
+  }
+  /** "Novo board" no nível: `/boards/novo` com o campo e os exemplos. */
+  const novo = async (): Promise<boolean> => {
+    await showBoardsLevel()
+    await clickSelector(contents, `${SIDEBAR_BOARDS} [data-action="board-novo"]`)
+    return waitFor(contents, `document.querySelector('[data-boards-screen="novo"] [data-boards-pedir]')`, 8000)
+  }
+  const mais = async (item: 'duplicar' | 'renomear' | 'apagar'): Promise<void> => {
+    await clickSelector(contents, '[data-board-action="mais"]')
+    await waitFor(contents, `document.querySelector('[data-board-menu="${item}"]')`)
+    await clickSelector(contents, `[data-board-menu="${item}"]`)
+  }
+  const NOME_INPUT = '[data-board-cabecalho] input[aria-label="Nome do board"]'
+  /** Renomeia pelo "Mais…" e sai do campo pela tecla (Enter grava, Escape cancela). */
+  const renomear = async (nome: string, key: 'Enter' | 'Escape'): Promise<boolean> => {
+    await mais('renomear')
+    if (!(await waitFor(contents, `document.querySelector('${NOME_INPUT}')`))) return false
+    await setValue(contents, NOME_INPUT, nome)
+    await evaluate(contents, `document.querySelector(${JSON.stringify(NOME_INPUT)})?.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true })) ?? false`)
+    return waitFor(contents, `!document.querySelector('${NOME_INPUT}')`)
+  }
+  const gravadoUntil = async (check: () => boolean | Promise<boolean>): Promise<boolean> => {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (await check()) return true
+      await wait(100)
+    }
+    return check()
+  }
+  const pedir = async (texto: string): Promise<void> => {
+    await setValue(contents, '[data-boards-pedir]', texto)
+    await clickSelector(contents, '[data-board-action="pedir"]')
+  }
+  const STATUS = `(document.querySelector('[data-boards-pedir-slot] [role="status"]')?.textContent ?? '')`
+  /** As chamadas do `claude` falso com a instrução do `board-spec` (o reparo é a segunda). */
+  const boardSpecCalls = (): number => ctx.fixtures.claudeSpawns.filter((spawn) => (spawn.args[spawn.args.indexOf('--system-prompt') + 1] ?? '').startsWith(BOARD_SPEC_PROMPT_START)).length
+  const ask = async (question: string): Promise<{ done: boolean; answer: string }> => {
+    const before = await evaluate<number>(contents, `document.querySelectorAll('[data-chat-message="assistant"]:not([data-chat-streaming])').length`)
+    await setValue(contents, '[data-chat-input]', question)
+    await pressEnterIn(contents, '[data-chat-input]')
+    const done = await waitFor(contents, `${CHAT_DONE} && document.querySelectorAll('[data-chat-message="assistant"]:not([data-chat-streaming])').length > ${before}`, 40_000)
+    return { done, answer: await evaluate<string>(contents, LAST_ANSWER) }
+  }
+  const lastCard = (kind: string): string => `[...document.querySelectorAll('[data-chat-action="${kind}"]')].at(-1)`
+  const setTransport = (transport: 'cli' | 'acp'): Promise<unknown> => evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transport}' }).then(() => true)`)
+  /** O "Pedir um board…" pela linha de comando (o `board-spec` do `claude` falso), qualquer que seja o transporte de antes. */
+  const comCli = async (run: () => Promise<Check>): Promise<Check> => {
+    const antes = readSettings(ctx.userDataDir).claudeTransport === 'acp' ? 'acp' : 'cli'
+    await setTransport('cli')
+    try {
+      return await run()
+    } finally {
+      await setTransport(antes)
+    }
+  }
+
+  try {
+    await boardsStep(checks, 'vazio', async () => {
+      const semArquivo = !existsSync(boardsFile)
+      await clickNav(contents, 'boards')
+      const shown = await waitFor(contents, `${routeIs('boards')} && document.querySelector('[data-boards-screen=""] [data-boards-vazio]')`, 8000)
+      // R12: a tela vazia também entra na contagem de `style` (o `semEstilo`).
+      await contarEstilo()
+      const view = await evaluate<{ titulo: boolean; pedir: boolean; exemplos: number; marcado: boolean; semNivel: boolean }>(
+        contents,
+        `(() => ({
+          titulo: [...document.querySelectorAll('[data-boards-vazio] h2')].some((h) => h.textContent === 'Nenhum board ainda'),
+          pedir: Boolean(document.querySelector('[data-boards-vazio] [data-boards-pedir]')),
+          exemplos: document.querySelectorAll('[data-boards-vazio] [data-board-exemplo]').length,
+          marcado: document.querySelector('${SIDEBAR_ROOT} [data-nav="boards"]')?.getAttribute('aria-current') === 'page',
+          semNivel: !document.querySelector('[data-sidebar-level="boards"]'),
+        }))()`,
+      )
+      return {
+        ok: semArquivo && shown && view.titulo && view.pedir && view.exemplos === 2 && view.marcado && view.semNivel,
+        detail: `semBoardsJson=${semArquivo} tela=${shown} titulo=${view.titulo} pedir=${view.pedir} exemplos=${view.exemplos} marcadoNaRaiz=${view.marcado} semNivel=${view.semNivel}`,
+      }
+    })
+
+    let whatsappId = ''
+    await boardsStep(checks, 'criarExemplo', async () => {
+      await clickSelector(contents, '[data-board-exemplo="whatsapp"] [data-board-action="criar-exemplo"]')
+      const abriu = await waitFor(contents, `${BOARD_ABERTO} !== '' && ${BOARD_ABERTO} !== 'novo' && document.querySelector('[data-board-cabecalho]')`, 8000)
+      whatsappId = await aberto()
+      const rota = (await path()) === boardPath(whatsappId)
+      const cinco = (await waitFor(contents, `document.querySelectorAll('[data-boards-screen] [data-board-widget]').length === 5`, 8000)) ? 5 : await widgets()
+      const carregados = await waitFor(contents, `!document.querySelector('[data-board-widget][data-widget-estado="carregando"]')`, 8000)
+      const invalidos = await evaluate<number>(contents, `document.querySelectorAll('[data-board-widget][data-widget-estado="invalido"]').length`)
+      const linhas = (await waitFor(contents, `${navRows} === 1`, 8000)) ? 1 : await evaluate<number>(contents, navRows)
+      const gravados = savedBoards()
+      const prints = await both('boards-whatsapp')
+      return {
+        ok: abriu && rota && cinco === 5 && carregados && invalidos === 0 && linhas === 1 && gravados.length === 1 && gravados[0]?.id === whatsappId && mode(boardsFile) === '600' && prints,
+        detail: `aberto=${abriu} rota=${rota} widgets=${cinco} carregados=${carregados} invalidos=${invalidos} linhasNoNivel=${linhas} boardsJson=${gravados.length} modo=${mode(boardsFile)} temas=${prints}`,
+      }
+    })
+
+    await boardsStep(checks, 'tempoReal', async () => {
+      const NUMERO = `document.querySelector('[data-board-widget][aria-label="Não lidas"] [data-widget-valor]')`
+      const LINHAS = `document.querySelectorAll('[data-board-widget][aria-label="Últimas mensagens"] [data-board-linha]')`
+      const ler = (): Promise<{ numero: number; primeira: boolean; linhas: number }> =>
+        evaluate(
+          contents,
+          `(() => ({ numero: Number((${NUMERO}?.textContent ?? '').replace(/\\D/g, '') || -1), primeira: (${LINHAS}[0]?.textContent ?? '').includes(${JSON.stringify(BOARDS_MENSAGEM)}), linhas: ${LINHAS}.length }))()`,
+        )
+      const antes = await ler()
+      // Os cliques na janela, contados da mensagem até a mudança (tem de ser nenhum).
+      await evaluate(contents, `(window.__smokeBoardsCliques = 0, document.addEventListener('click', () => { window.__smokeBoardsCliques += 1 }, true), true)`)
+      const inicio = Date.now()
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: BOARDS_MENSAGEM })
+      let depois = await ler()
+      while (Date.now() - inicio < 3000 && !(depois.numero === antes.numero + 1 && depois.primeira)) {
+        await wait(10)
+        depois = await ler()
+      }
+      const ms = Date.now() - inicio
+      const cliques = await evaluate<number>(contents, `window.__smokeBoardsCliques ?? -1`)
+      const mudou = antes.numero >= 0 && depois.numero === antes.numero + 1 && depois.primeira
+      return {
+        ok: mudou && ms <= 1000 && cliques === 0 && !antes.primeira,
+        detail: `naoLidas ${antes.numero}→${depois.numero} primeiraLinhaNova=${depois.primeira} linhas ${antes.linhas}→${depois.linhas} ms=${ms} cliques=${cliques}`,
+      }
+    })
+
+    let semanaId = ''
+    await boardsStep(checks, 'semana', async () => {
+      const pagina = await novo()
+      const rotaNovo = (await path()) === '/boards/novo'
+      // R12: `/boards/novo` também entra na contagem de `style` (o `semEstilo`).
+      await contarEstilo()
+      await clickSelector(contents, '[data-boards-screen="novo"] [data-board-exemplo="semana"] [data-board-action="criar-exemplo"]')
+      const seis = await waitFor(contents, `${BOARD_ABERTO} !== 'novo' && document.querySelectorAll('[data-boards-screen] [data-board-widget]').length === 6`, 8000)
+      semanaId = await aberto()
+      const carregados = await waitFor(contents, `!document.querySelector('[data-board-widget][data-widget-estado="carregando"]')`, 8000)
+      const estados = await evaluate<{ vencidas: string; funil: string }>(
+        contents,
+        `({ vencidas: document.querySelector('[data-board-widget][aria-label="Vencidas"]')?.getAttribute('data-widget-estado') ?? '', funil: document.querySelector('[data-board-widget][aria-label="Funil por etapa"]')?.getAttribute('data-widget-estado') ?? '' })`,
+      )
+      const invalidos = await evaluate<number>(contents, `document.querySelectorAll('[data-board-widget][data-widget-estado="invalido"]').length`)
+      await shotLight('boards-semana')
+      const rota = (await path()) === boardPath(semanaId)
+      return {
+        ok: pagina && rotaNovo && seis && rota && carregados && estados.vencidas === 'ok' && estados.funil === 'ok' && invalidos === 0 && savedBoards().length === 2,
+        detail: `novo=${pagina} rotaNovo=${rotaNovo} seisWidgets=${seis} rota=${rota} carregados=${carregados} vencidasOk=${estados.vencidas === 'ok'} funilOk=${estados.funil === 'ok'} invalidos=${invalidos} boardsJson=${savedBoards().length}`,
+      }
+    })
+
+    await boardsStep(checks, 'renomear', async () => {
+      const NOVO_NOME = 'Semana do Andrew'
+      const navNome = `(document.querySelector('[data-board-nav="${semanaId}"]')?.textContent ?? '')`
+      const gravado = (): string => savedBoards().find((board) => board.id === semanaId)?.nome ?? ''
+      const primeira = await renomear(NOVO_NOME, 'Enter')
+      const naTela = await waitFor(contents, `${TITULO} === ${JSON.stringify(NOVO_NOME)} && ${navNome} === ${JSON.stringify(NOVO_NOME)}`)
+      const noArquivo = await gravadoUntil(() => gravado() === NOVO_NOME)
+      const segunda = await renomear('Outro nome', 'Escape')
+      await wait(300)
+      const mantido = (await evaluate<string>(contents, TITULO)) === NOVO_NOME && gravado() === NOVO_NOME
+      const terceira = await renomear('Minha semana', 'Enter')
+      const voltou = await gravadoUntil(async () => gravado() === 'Minha semana' && (await evaluate<boolean>(contents, `${TITULO} === 'Minha semana' && ${navNome} === 'Minha semana'`)))
+      return {
+        ok: primeira && naTela && noArquivo && segunda && mantido && terceira && voltou,
+        detail: `enter=${primeira} cabecalhoENivel=${naTela} boardsJson=${noArquivo} esc=${segunda} mantido=${mantido} devolvido=${terceira && voltou}`,
+      }
+    })
+
+    let copiaId = ''
+    await boardsStep(checks, 'duplicar', async () => {
+      await mais('duplicar')
+      const tres = await waitFor(contents, `${navRows} === 3`, 8000)
+      const copia = await waitFor(contents, `![${JSON.stringify(semanaId)}, ${JSON.stringify(whatsappId)}, '', 'novo'].includes(${BOARD_ABERTO}) && ${TITULO}.endsWith('(cópia)')`, 8000)
+      copiaId = await aberto()
+      const rota = (await path()) === boardPath(copiaId)
+      return { ok: tres && copia && rota && savedBoards().length === 3, detail: `tresNoNivel=${tres} copiaAberta=${copia} rota=${rota} boardsJson=${savedBoards().length}` }
+    })
+
+    await boardsStep(checks, 'apagar', async () => {
+      await mais('apagar')
+      const confirmacao = await waitFor(contents, `document.querySelector('[data-board-confirmar-apagar]')`)
+      const semModal = await evaluate<boolean>(contents, `!document.querySelector('[role="dialog"]')`)
+      await clickSelector(contents, '[data-board-action="apagar-nao"]')
+      await wait(300)
+      const mantido = (await evaluate<boolean>(contents, `!document.querySelector('[data-board-confirmar-apagar]')`)) && savedBoards().length === 3
+      await mais('apagar')
+      await waitFor(contents, `document.querySelector('[data-board-action="apagar-sim"]')`)
+      await clickSelector(contents, '[data-board-action="apagar-sim"]')
+      const dois = await waitFor(contents, `${navRows} === 2 && !document.querySelector('[data-board-nav="${copiaId}"]')`, 8000)
+      const anterior = await waitFor(contents, `${BOARD_ABERTO} === '${semanaId}'`, 8000)
+      const gravados = savedBoards()
+      return {
+        ok: confirmacao && semModal && mantido && dois && anterior && gravados.length === 2 && !gravados.some((board) => board.id === copiaId),
+        detail: `confirmacaoNaLinha=${confirmacao} semModal=${semModal} cancelarMantem=${mantido} doisNoNivel=${dois} abriuOAnterior=${anterior} boardsJson=${gravados.length}`,
+      }
+    })
+
+    await boardsStep(checks, 'atalho', async () => {
+      const gravado = await gravadoUntil(() => readSettings(ctx.userDataDir).boardsUltimoAberto === semanaId)
+      await clickNav(contents, 'reunioes')
+      const reunioes = await waitFor(contents, routeIs('reunioes'), 8000)
+      await evaluate(contents, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'B', code: 'KeyB', metaKey: true, shiftKey: true, bubbles: true })), true`)
+      const voltou = await waitFor(contents, `${routeIs('boards')} && ${BOARD_ABERTO} === '${semanaId}'`, 8000)
+      const rota = (await path()) === boardPath(semanaId)
+      return { ok: gravado && reunioes && voltou && rota, detail: `ultimoGravado=${gravado} reunioes=${reunioes} voltouAoUltimo=${voltou} rota=${rota}` }
+    })
+
+    // O "Pedir ao Assistente…" do cabeçalho (o texto inicial do contrato 187), no "Minha semana" que o atalho abriu.
+    await boardsStep(checks, 'assistenteTexto', async () => {
+      await clickSelector(contents, '[data-board-action="assistente"]')
+      const conversaNova = await waitFor(contents, `${routeIs('assistente')} && document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`, 8000)
+      const comTexto = await waitFor(contents, `document.querySelector('[data-chat-input]')?.value === ${JSON.stringify('No board "Minha semana", ')}`)
+      return { ok: conversaNova && comTexto, detail: `conversaNova=${conversaNova} campoComONomeDoBoard=${comTexto}` }
+    })
+
+    let pedidoId = ''
+    await boardsStep(checks, 'pedir', () => comCli(async () => {
+      const pagina = await novo()
+      const antes = readFileSync(boardsFile, 'utf8')
+      const chamadas = boardSpecCalls()
+      await pedir('só e-mails que precisam de atenção, por conta')
+      const previa = await waitFor(contents, `document.querySelector('[data-board-previa]')`, 30_000)
+      const tres = await waitFor(contents, `(document.querySelector('[data-board-previa]')?.textContent ?? '').includes('3 widgets') && document.querySelectorAll('[data-boards-screen] [data-board-widget]').length === 3`)
+      const pedirDesabilitado = await evaluate<boolean>(contents, `document.querySelector('[data-board-action="pedir"]')?.disabled === true`)
+      const prints = await both('boards-previa')
+      const intacto = readFileSync(boardsFile, 'utf8') === antes && savedBoards().length === 2
+      await clickSelector(contents, '[data-board-action="salvar-previa"]')
+      const salvo = await waitFor(contents, `![${JSON.stringify(semanaId)}, ${JSON.stringify(whatsappId)}, '', 'novo'].includes(${BOARD_ABERTO}) && document.querySelector('[data-board-cabecalho]')`, 8000)
+      pedidoId = await aberto()
+      const gravados = savedBoards()
+      const rota = (await path()) === boardPath(pedidoId)
+      const feitas = boardSpecCalls() - chamadas
+      return {
+        ok: pagina && previa && tres && pedirDesabilitado && prints && intacto && salvo && rota && gravados.length === 3 && gravados.some((board) => board.id === pedidoId && board.widgets.length === 3) && feitas === 1,
+        detail: `novo=${pagina} previa=${previa} tresWidgets=${tres} pedirDesabilitado=${pedirDesabilitado} temas=${prints} nadaGravadoAntes=${intacto} abriuOBoardSalvo=${salvo} ficouEmNovo=${pedidoId === 'novo'} rota=${rota} gravadoComTres=${gravados.some((board) => board.id !== whatsappId && board.id !== semanaId && board.widgets.length === 3)} boardsJson=${gravados.length} chamadas=${feitas}`,
+      }
+    }))
+
+    await boardsStep(checks, 'pedirReparo', () => comCli(async () => {
+      const pagina = await novo()
+      const antes = readFileSync(boardsFile, 'utf8')
+      // O reparo: a primeira resposta tem o campo `cor`; a segunda, com o `<erro>`, vale.
+      let chamadas = boardSpecCalls()
+      await pedir('um board para testar o reparo')
+      const reparada = await waitFor(contents, `document.querySelector('[data-board-previa]')`, 30_000)
+      const reparo = boardSpecCalls() - chamadas
+      // Descartar: a prévia sai, os exemplos voltam e nada é gravado.
+      await clickSelector(contents, '[data-board-action="descartar-previa"]')
+      const descartada = await waitFor(contents, `!document.querySelector('[data-board-previa]') && document.querySelector('[data-board-exemplo]')`)
+      // Inválido nas duas chamadas: a mensagem abaixo do campo, sem prévia.
+      chamadas = boardSpecCalls()
+      await pedir('um board sempre inválido')
+      const invalido = await waitFor(contents, `${STATUS}.includes('não montou um board válido') && !document.querySelector('[data-board-previa]')`, 30_000)
+      const invalidas = boardSpecCalls() - chamadas
+      // Nada do pedido existe: a frase do aviso da IA, sem prévia e sem reparo.
+      chamadas = boardSpecCalls()
+      await pedir('agrupe pela cor da conversa')
+      const aviso = await waitFor(contents, `${STATUS} === 'Não existe cor de conversa; posso agrupar por etiqueta.' && !document.querySelector('[data-board-previa]')`, 30_000)
+      const avisos = boardSpecCalls() - chamadas
+      const intacto = readFileSync(boardsFile, 'utf8') === antes && savedBoards().length === 3
+      return {
+        ok: pagina && reparada && reparo === 2 && descartada && invalido && invalidas === 2 && aviso && avisos === 1 && intacto,
+        detail: `novo=${pagina} reparoComPrevia=${reparada} chamadasReparo=${reparo} descartar=${descartada} invalidoComMensagem=${invalido} chamadasInvalido=${invalidas} aviso=${aviso} chamadasAviso=${avisos} nadaGravado=${intacto}`,
+      }
+    }))
+
+    // O Assistente com o agente ACP falso, numa conversa nova (a fonte Boards vem ligada).
+    await setTransport('acp')
+    await showAssistantLevel(contents)
+    await clickSelector(contents, '[data-action="chat-new"]')
+    await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+    /** De volta à conversa do Assistente que estava aberta (o store lembra qual). */
+    const voltarAoChat = async (): Promise<boolean> => {
+      await showAssistantLevel(contents)
+      return waitFor(contents, `document.querySelector('[data-chat-conversation]') && document.querySelector('[data-chat-message]')`, 8000)
+    }
+
+    let criadoId = ''
+    await boardsStep(checks, 'cartaoCriar', async () => {
+      // Nada é gravado pela resposta do modelo: a contagem só sobe no Confirmar.
+      const antes = savedBoards().length
+      const reply = await ask('Monte um board com as tarefas vencidas por responsável e o funil por etapa')
+      const card = lastCard('board-criar')
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const nadaAntes = savedBoards().length === antes
+      const view = await evaluate<{ titulo: boolean; linhas: number; confirmar: boolean }>(
+        contents,
+        `(() => { const c = ${card}; return { titulo: (c?.querySelector('[data-chat-action-title]')?.textContent ?? '') === 'Criar board · Tarefas e funil', linhas: c?.querySelectorAll('[data-widget-resumo]').length ?? 0, confirmar: Boolean(c?.querySelector('[data-action="chat-action-board"]')) } })()`,
+      )
+      await centerIn(contents, '[data-chat-scroll]', card)
+      const prints = await both('assistente-cartao-board-criar')
+      const nadaNosPrints = savedBoards().length === antes
+      await evaluate(contents, `${card}?.querySelector('[data-action="chat-action-board"]')?.click(), true`)
+      const abriu = await waitFor(contents, `${routeIs('boards')} && document.querySelectorAll('[data-boards-screen] [data-board-widget]').length === 3`, 8000)
+      criadoId = await aberto()
+      const rota = (await path()) === boardPath(criadoId) && savedBoards().some((board) => board.id === criadoId)
+      const voltou = await voltarAoChat()
+      const feito = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done' && ${card}?.querySelector('[data-board-abrir]') && (${card}?.textContent ?? '').includes('Board criado')`, 8000)
+      return {
+        ok: reply.done && shown && nadaAntes && nadaNosPrints && view.titulo && view.linhas === 3 && view.confirmar && prints && abriu && rota && savedBoards().length === antes + 1 && voltou && feito,
+        detail: `resposta=${reply.done} cartao=${shown} nadaGravadoAntesDoConfirmar=${nadaAntes && nadaNosPrints} titulo=${view.titulo} linhas=${view.linhas} confirmar=${view.confirmar} temas=${prints} boardAberto=${abriu} rota=${rota} boardsJson=${savedBoards().length} voltou=${voltou} criadoComAbrir=${feito}`,
+      }
+    })
+
+    await boardsStep(checks, 'cartaoEditar', async () => {
+      const reply = await ask('Adicione as reuniões da semana ao board Minha semana')
+      const card = lastCard('board-editar')
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const view = await evaluate<{ titulo: boolean; contagem: boolean; entra: number; nenhumSai: boolean }>(
+        contents,
+        `(() => { const c = ${card}; return { titulo: (c?.querySelector('[data-chat-action-title]')?.textContent ?? '') === 'Editar board · Minha semana', contagem: (c?.querySelector('[data-chat-board-count]')?.textContent ?? '') === '6 → 7 widgets', entra: c?.querySelectorAll('[data-chat-board-section="Entra"] [data-widget-resumo]').length ?? 0, nenhumSai: (c?.querySelector('[data-chat-board-section="Sai"]')?.textContent ?? '').includes('Nenhum widget sai.') } })()`,
+      )
+      await centerIn(contents, '[data-chat-scroll]', card)
+      await shotLight('assistente-cartao-board-editar')
+      const antes = savedBoards().find((board) => board.id === semanaId)?.widgets.length ?? -1
+      await evaluate(contents, `${card}?.querySelector('[data-action="chat-action-board"]')?.click(), true`)
+      const naTela = await waitFor(contents, `${routeIs('boards')} && ${BOARD_ABERTO} === '${semanaId}' && document.querySelectorAll('[data-boards-screen] [data-board-widget]').length === 7`, 8000)
+      const depois = savedBoards().find((board) => board.id === semanaId)?.widgets.length ?? -1
+      return {
+        ok: reply.done && shown && view.titulo && view.contagem && view.entra === 1 && view.nenhumSai && naTela && antes === 6 && depois === 7,
+        detail: `resposta=${reply.done} cartao=${shown} titulo=${view.titulo} seisParaSete=${view.contagem} entra=${view.entra} nenhumSai=${view.nenhumSai} naTela=${naTela} widgets ${antes}→${depois}`,
+      }
+    })
+
+    await boardsStep(checks, 'fonte', async () => {
+      const voltou = await voltarAoChat()
+      const reply = await ask('O que tem no meu board?')
+      const chatId = await evaluate<string>(contents, `document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+      const md = join(ctx.userDataDir, CHAT_SCOPE_DIR, chatId, CHAT_BOARDS_FILE)
+      const primeiro = savedBoards()[0]
+      const citaNomeENumero = Boolean(primeiro) && reply.answer.includes(`O board ${primeiro?.nome ?? '?'} tem ${primeiro?.widgets.length ?? -1} widgets`)
+      return {
+        ok: voltou && reply.done && citaNomeENumero && Boolean(chatId) && existsSync(md),
+        detail: `voltou=${voltou} resposta=${reply.done} citaNomeENumero=${citaNomeENumero} boardsMd=${existsSync(md)} modo=${mode(md)}`,
+      }
+    })
+
+    await boardsStep(checks, 'abrir', async () => {
+      const reply = await ask('Abra o board Tarefas e funil')
+      const card = lastCard('abrir')
+      const shown = await waitFor(contents, `${card}?.querySelector('[data-action="chat-action-open"]')`, 8000)
+      const rotulo = (await evaluate<string>(contents, `${card}?.textContent ?? ''`)).includes('Abrir o board')
+      await evaluate(contents, `${card}?.querySelector('[data-action="chat-action-open"]')?.click(), true`)
+      const abriu = await waitFor(contents, `${routeIs('boards')} && ${BOARD_ABERTO} === '${criadoId}'`, 8000)
+      const rota = Boolean(criadoId) && (await path()) === boardPath(criadoId)
+      return { ok: reply.done && shown && rotulo && abriu && rota, detail: `resposta=${reply.done} cartao=${shown} rotulo=${rotulo} boardAberto=${abriu} rota=${rota}` }
+    })
+
+    await boardsStep(checks, 'semEstilo', async () => {
+      await contarEstilo()
+      return { ok: fotografadas >= 11 && comEstilo === 0 && cspNovas === 0, detail: `telas=${fotografadas} comStyle=${comEstilo} cspNovas=${cspNovas}` }
+    })
+  } finally {
+    ipcMain.removeListener('scribe:csp-violation', onCsp)
+    await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`).catch(() => undefined)
+    if (themeBefore !== 'system') await evaluate(contents, `window.__scribeApi.invoke('scribe:settings-update', { theme: '${themeBefore}' }).then(() => true)`).catch(() => undefined)
+    nativeTheme.themeSource = 'system'
     win.destroy()
   }
 }
@@ -19151,6 +19613,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const pastas: Record<string, Check> = {}
   /** Contrato 178: os arquivos do WhatsApp (balão, cartão e anexo do email). */
   const whatsappArquivo: Record<string, Check> = {}
+  /** Contrato 188: os Boards (a tela, os exemplos, o tempo real, as ações, a prévia e os cartões do Assistente). */
+  const boards: Record<string, Check> = {}
   /** Contrato 126: as reuniões gravadas no laço por tema (uma por tema, com o resumo falso), para o Resumo com as tarefas. */
   const gravadas: Meeting[] = []
   let analysisMeasured: AnalysisMeasured | null = null
@@ -19483,6 +19947,13 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
       }
       restaurarMac()
       releDiaDoMac(win)
+      // Contrato 188 (D24): Boards pela barra lateral, ainda sem nenhum board (o `boards.json` só nasce no `boardsChecks`),
+      // e de volta ao Início, onde os checks seguintes começam.
+      await clickNav(contents, 'boards')
+      if (!(await waitFor(contents, `${routeIs('boards')} && document.querySelector('[data-boards-vazio] [data-board-exemplo]')`, 8000))) failures.push(`boards-vazio/${themeName}: o estado vazio não apareceu`)
+      await shoot('boards-vazio', 'boards')
+      await clickNav(contents, 'inicio')
+      if (!(await waitFor(contents, routeIs('inicio'), 8000))) failures.push(`boards-vazio/${themeName}: o Início não voltou`)
       // Contrato 136: no claro, a linha do Calendário do Mac sem acesso e a Section "Início" das Configurações (a tela
       // inicial gravada vem depois do laço, em janelas próprias).
       if (themeName === 'light') {
@@ -19653,6 +20124,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // Contrato 178: os arquivos do WhatsApp, com o WhatsApp falso, o agente ACP falso e a conta do email falso ainda
     // conectados (o email do Michel do contrato 169); antes do bloqueio (que recusa os canais novos pelo prefixo).
     await whatsappArquivoChecks(ctx, watch, whatsappArquivo, screenshots)
+
+    // Contrato 188: os Boards, com o WhatsApp falso, o `claude` falso e o agente ACP falso; antes do bloqueio (que recusa os
+    // canais dos Boards). Termina com 4 boards (os dois exemplos, o pedido e o do cartão do Assistente).
+    await boardsChecks(ctx, watch, boards, screenshots)
 
     // Contrato 158: o Painel de e-mail com a INBOX falsa só com as 6 mensagens dele (o resto volta no fim); antes do
     // bloqueio. Termina com a análise ligada e as 6 lidas em "Newsletters".
@@ -19856,6 +20331,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 178: os arquivos do WhatsApp.
   for (const [name, check] of Object.entries(whatsappArquivo)) if (!check.ok) failures.push(`whatsapp-arquivo ${name}: ${check.detail}`)
   for (const name of WHATSAPP_ARQUIVO_CHECKS) if (!whatsappArquivo[name]) failures.push(`whatsapp-arquivo ${name}: não executado`)
+  // Contrato 188: os Boards.
+  for (const [name, check] of Object.entries(boards)) if (!check.ok) failures.push(`boards ${name}: ${check.detail}`)
+  for (const name of BOARDS_CHECKS) if (!boards[name]) failures.push(`boards ${name}: não executado`)
   for (const [name, check] of Object.entries(invite)) if (!check.ok) failures.push(`convites ${name}: ${check.detail}`)
   for (const name of ['convite-1', 'convite-2', 'convite-3', 'convite-4', 'convite-5', 'convite-6', 'convite-7', 'convite-8', 'convite-9', 'convite-10', 'convite-11', 'convite-estados', 'convite-lista', 'convite-configuracoes', 'convite-regra-1', 'convite-regra-2', 'convite-regra-3', 'convite-sugestao-4', 'convite-sugestao-5']) if (!invite[name]) failures.push(`convites ${name}: não executado`)
   for (const [name, check] of Object.entries(lock)) if (!check.ok) failures.push(`bloqueio ${name}: ${check.detail}`)
@@ -19925,7 +20403,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // resposta com a citação, o cartão com anexos, o cartão aberto e o Composer com os anexos, nos dois temas), em `SCREENS`.
   // Contrato 178: +4 (o balão do PDF com Abrir e Salvar…, nos dois temas; o balão depois de salvo e o cartão "Arquivo do
   // WhatsApp" do Assistente, no claro).
-  const expectedShots = SCREENS.length * THEMES.length + 255
+  // Contrato 188: +8 (o board "WhatsApp ao vivo", a prévia do pedido e o cartão "Criar board" do Assistente, nos dois temas;
+  // o "Minha semana" e o cartão "Editar board", no claro); o `boards-vazio` entrou em `SCREENS`.
+  const expectedShots = SCREENS.length * THEMES.length + 263
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -20004,6 +20484,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     pastas,
     // Contrato 178: só números, booleanos e a extensão (nenhum nome de arquivo nem de conversa).
     whatsappArquivo,
+    // Contrato 188: só números e booleanos (nenhum nome de board nem texto de mensagem).
+    boards,
     instagramFakeCalls: ctx.fixtures.instagram.calls,
     s3FakeCalls: ctx.fixtures.s3.calls,
     // Contrato 23: os resultados, as notificações, o Dock e os itens de login substitutos; nenhum texto de reunião.
@@ -20051,6 +20533,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 178 (CA11): nenhum nome de arquivo do WhatsApp no relatório, e nem o do Bruno nos checks dos arquivos.
   const whatsappArquivoLeaked = WHATSAPP_ARQUIVO_PROIBIDOS.filter((term) => JSON.stringify(report).includes(term)).length + (JSON.stringify(whatsappArquivo).includes('Bruno') ? 1 : 0)
   if (whatsappArquivoLeaked) failures.push(`${whatsappArquivoLeaked} nome(s) de arquivo ou de conversa do WhatsApp no relatório`)
+  // Contrato 188 (CA7): nenhum nome de board nem o texto da mensagem do WhatsApp do roteiro no relatório.
+  const boardsLeaked = BOARDS_PROIBIDOS.filter((term) => JSON.stringify(report).includes(term)).length + (JSON.stringify(boards).includes('Minha semana') ? 1 : 0)
+  if (boardsLeaked) failures.push(`${boardsLeaked} nome(s) de board ou texto de mensagem no relatório`)
   writeFileSync(join(ctx.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
 
   clearTimeout(timer)

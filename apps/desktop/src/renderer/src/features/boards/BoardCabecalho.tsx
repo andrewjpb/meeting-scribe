@@ -71,8 +71,8 @@ export function BoardCabecalho({ board, atualizadoEm, onAtualizar, confirmandoIn
     void navigate(proximo ? boardsPath(proximo) : boardsPath(), { replace: true })
   }
   const pedirAoAssistente = (): void => {
-    // Uma conversa nova do Assistente. O rascunho "No board <nome>, " não tem onde entrar: o `ChatDraft` não tem texto.
-    useChat.getState().select(null, null)
+    // Uma conversa nova do Assistente com o pedido começado no campo (o texto inicial do contrato 187).
+    useChat.getState().openNewWithText(null, `No board "${board.nome}", `)
     void navigate(ROUTE_PATHS.assistente)
   }
   const abrirMenu = (): void => {

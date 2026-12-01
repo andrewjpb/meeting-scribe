@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings-defaults'
 import { boardsPath, ROUTE_PATHS } from '../../src/shared/routes'
 import { useSettings } from '../../src/renderer/src/app/settingsStore'
 import { BoardsScreen } from '../../src/renderer/src/features/boards/BoardsScreen'
+import { marcaDaPagina } from '../../src/renderer/src/features/boards/BoardsVazio'
 import { PEDIDO_SEM_IA_TEXTO, useBoards, type PedidoBoard } from '../../src/renderer/src/features/boards/boardsStore'
 import { useMensagensBoards } from '../../src/renderer/src/features/boards/mensagensStore'
 import { salvarPrevia } from '../../src/renderer/src/features/boards/PreviaBoard'
@@ -233,6 +234,51 @@ describe('Salvar a prévia navega uma vez só (devolução do 186)', () => {
     await salvarPrevia(navegador(history), () => true)
     expect(history.location.pathname).toBe(boardsPath('novo-id'))
     expect(history.index).toBe(0)
+  })
+
+  it('contrato 188: o Salvar limpa o pedido e a prévia desmonta antes da resposta; com a marca da página, o board abre', async () => {
+    const history = UNSAFE_createMemoryHistory({ initialEntries: [boardsPath('novo')] })
+    api(() => new Promise(() => undefined))
+    semear({ texto: 'conversas', estado: 'previa', rascunho: RASCUNHO })
+    // A marca da página continua; a da prévia (o código de antes) sai quando o pedido é limpo, como no desmontar.
+    const pagina = marcaDaPagina()
+    const previa = marcaDaPagina()
+    const off = useBoards.subscribe((state) => {
+      if (state.pedido.rascunho === null) previa.sair()
+    })
+    await salvarPrevia(navegador(history), pagina.naPagina)
+    off()
+    expect(previa.naPagina()).toBe(false)
+    expect(history.location.pathname).toBe(boardsPath('novo-id'))
+    expect(history.index).toBe(0)
+  })
+
+  it('contrato 188: com a marca da prévia (o código de antes), o mesmo Salvar não abriria o board', async () => {
+    const history = UNSAFE_createMemoryHistory({ initialEntries: [boardsPath('novo')] })
+    api(() => new Promise(() => undefined))
+    semear({ texto: 'conversas', estado: 'previa', rascunho: RASCUNHO })
+    const previa = marcaDaPagina()
+    const off = useBoards.subscribe((state) => {
+      if (state.pedido.rascunho === null) previa.sair()
+    })
+    await salvarPrevia(navegador(history), previa.naPagina)
+    off()
+    expect(history.location.pathname).toBe(boardsPath('novo'))
+  })
+
+  it('contrato 188: a página que sai durante a gravação não é puxada de volta', async () => {
+    const history = UNSAFE_createMemoryHistory({ initialEntries: [boardsPath('novo')] })
+    const pagina = marcaDaPagina()
+    invoke = vi.fn<Invoke>((channel) => {
+      if (channel !== 'scribe:boards-save') return new Promise(() => undefined)
+      pagina.sair()
+      history.push('/reunioes')
+      return Promise.resolve({ ok: true, id: 'novo-id' })
+    })
+    vi.stubGlobal('window', { __scribeApi: { invoke, send: vi.fn(), on: vi.fn(() => () => undefined) } })
+    semear({ texto: 'conversas', estado: 'previa', rascunho: RASCUNHO })
+    await salvarPrevia(navegador(history), pagina.naPagina)
+    expect(history.location.pathname).toBe('/reunioes')
   })
 
   it('fora da página, gravar não puxa o usuário de volta', async () => {

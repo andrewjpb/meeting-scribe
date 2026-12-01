@@ -70,6 +70,9 @@
 //   propõe `whatsapp-arquivo` com o id da conversa e o do PDF mais recente ("mídia <id>" de um `[anexo: documento ….pdf`);
 //   "responda ao michel anexando o pdf que o <nome> mandou" lê também o `EMAILS.md` e propõe `email-resposta` com esse PDF
 //   como anexo `{whatsapp: {conversa, midia}}`.
+//   Contrato 188: os boards (`boardsAnswer`). "monte um board com as tarefas vencidas…" propõe `board-criar` "Tarefas e
+//   funil"; "adicione as reuniões da semana" lê o `BOARDS.md` e propõe `board-editar` em "Minha semana"; "o que tem no meu
+//   board" conta os widgets do primeiro board do `BOARDS.md`; "abra o board <nome>", o `abrir` da tela Boards.
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -496,6 +499,62 @@ function taskSendAnswer(question, state) {
 }
 
 /**
+ * Contrato 188: os boards no Assistente. "monte um board com as tarefas vencidas por responsável e o funil por etapa"
+ * propõe `board-criar` "Tarefas e funil" (os 3 widgets do mockup 05); "adicione as reuniões da semana" lê o `BOARDS.md`,
+ * acha o id de "Minha semana" pelo nome e propõe `board-editar` com um `adicionar` ("Reuniões da semana"); "o que tem no
+ * meu board" lê o `BOARDS.md` e conta os widgets do primeiro board (sem o arquivo, pede para ligar a fonte Boards); "abra o
+ * board <nome>", o `abrir` com `tela: 'boards'` e o nome.
+ */
+async function boardsAnswer(question, cwd, read, fence) {
+  const file = 'BOARDS.md'
+  const has = () => readdirSync(cwd).includes(file)
+  /** Os boards do `BOARDS.md`: nome, id e os títulos dos widgets. */
+  const boards = () => {
+    const list = []
+    for (const line of readFileSync(join(cwd, file), 'utf8').split('\n')) {
+      const head = /^## (.+) · id: (\S+)$/.exec(line)
+      if (head) list.push({ nome: head[1], id: head[2], widgets: [] })
+      const widget = /^- \S+ · \S+ · (.+?)(?: · |$)/.exec(line)
+      if (widget && list.length) list.at(-1).widgets.push(widget[1])
+    }
+    return list
+  }
+  if (/monte um board com as tarefas vencidas por respons[aá]vel e o funil por etapa/i.test(question)) {
+    const vencida = { campo: 'vencida', op: 'igual', valor: true }
+    return `Montei um board com o total de tarefas vencidas, as vencidas agrupadas por responsável e as oportunidades abertas do funil por etapa. Os números se atualizam sozinhos quando uma tarefa ou oportunidade muda.${fence({
+      tipo: 'board-criar',
+      nome: 'Tarefas e funil',
+      widgets: [
+        { tipo: 'numero', titulo: 'Tarefas vencidas', consulta: { dominio: 'tarefas', filtros: [vencida], metrica: 'contagem' } },
+        { tipo: 'barra', titulo: 'Vencidas por responsável', consulta: { dominio: 'tarefas', filtros: [vencida], agrupar: 'responsavel', metrica: 'contagem' }, opcoes: {} },
+        { tipo: 'barra', titulo: 'Funil por etapa', consulta: { dominio: 'funil', filtros: [{ campo: 'tipoEtapa', op: 'igual', valor: 'aberta' }], agrupar: 'etapa', metrica: 'contagem' }, opcoes: { rotuloTotal: 'oportunidades' } },
+      ],
+    })}`
+  }
+  if (/adicione as reuni[oõ]es da semana/i.test(question)) {
+    if (!has()) return 'Os boards não estão na pasta desta conversa: ligue a fonte Boards no Contexto.'
+    await read(file)
+    const semana = boards().find((board) => board.nome === 'Minha semana')
+    if (!semana) return 'Não achei o board Minha semana.'
+    return `Proponho pôr as reuniões da semana no board ${semana.nome}.${fence({
+      tipo: 'board-editar',
+      board: semana.id,
+      adicionar: [{ tipo: 'lista', titulo: 'Reuniões da semana', consulta: { dominio: 'reunioes', filtros: [], ordenar: { campo: 'data', direcao: 'desc' }, limite: 10, janela: { dias: 7 } }, opcoes: { titulo: 'titulo' } }],
+    })}`
+  }
+  if (/o que tem no meu board/i.test(question)) {
+    if (!has()) return 'Os boards não estão na pasta desta conversa: ligue a fonte Boards no Contexto.'
+    await read(file)
+    const board = boards()[0]
+    if (!board) return 'Você ainda não tem nenhum board.'
+    return `O board ${board.nome} tem ${board.widgets.length} widgets: ${board.widgets.join(', ')}.`
+  }
+  const open = /abra o board (.+?)[.!?]?$/i.exec(question)
+  if (open) return `Aqui está o board.${fence({ tipo: 'abrir', tela: 'boards', alvo: open[1] })}`
+  return null
+}
+
+/**
  * Contrato 25: o Assistente falso. Lê os arquivos das fontes pela ferramenta (`read` pede a permissão como o
  * adaptador) e devolve o texto da resposta, ou `null` para seguir o chat de sempre.
  */
@@ -513,6 +572,9 @@ async function assistantAnswer(question, cwd, read) {
       : []
   const byName = (text) => conversations().find((chat) => text.toLowerCase().includes(chat.name.split(' ')[0].toLowerCase()))
   const fence = (json) => `\n\n\`\`\`lap-acao\n${typeof json === 'string' ? json : JSON.stringify(json)}\n\`\`\``
+  // Contrato 188: os boards antes de tudo (só os pedidos com "board" ou "reuniões da semana" no texto).
+  const board = await boardsAnswer(question, cwd, read, fence)
+  if (board !== null) return board
   // Contrato 178: os arquivos do WhatsApp antes das pastas ("responda ao michel anexando" não é o pedido das pastas).
   const whatsappFile = await whatsappFileAnswer(question, cwd, read, fence)
   if (whatsappFile !== null) return whatsappFile

@@ -1,5 +1,5 @@
 import { Check, LayoutDashboard } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, type NavigateFunction } from 'react-router'
 import type { BoardRascunho } from '@shared/boards'
 import { boardsPath } from '@shared/routes'
@@ -24,23 +24,20 @@ export async function salvarPrevia(navigate: NavigateFunction, montado: () => bo
  * com os dados reais, pelo mesmo motor do board salvo. Nada é gravado antes do clique em Salvar (N1); Descartar só limpa
  * a memória. O reparo da IA (D15) não aparece; o aviso dela, quando vem, fica numa linha abaixo da faixa. Sem o
  * "Abrir Configurações" dos widgets do WhatsApp desligado: sair da página descartaria a prévia.
+ *
+ * `naPagina` é o da página (`BoardsVazio`), não o desta faixa: o Salvar que deu certo limpa o pedido no store e a prévia
+ * desmonta antes de a gravação voltar; com a montagem da própria prévia, o board gravado nunca abria (contrato 188).
  */
-export function PreviaBoard({ rascunho }: { rascunho: BoardRascunho }) {
+export function PreviaBoard({ rascunho, naPagina }: { rascunho: BoardRascunho; naPagina: () => boolean }) {
   const navigate = useNavigate()
   const erro = useBoards((state) => state.pedido.erro)
   const [salvando, setSalvando] = useState(false)
-  const montado = useRef(true)
-  useEffect(() => {
-    montado.current = true
-    return () => {
-      montado.current = false
-    }
-  }, [])
   const { dados } = useDadosBoards(rascunho)
   const salvar = async (): Promise<void> => {
     setSalvando(true)
-    await salvarPrevia(navigate, () => montado.current)
-    if (montado.current) setSalvando(false)
+    await salvarPrevia(navigate, naPagina)
+    // Com o pedido limpo a prévia já saiu; só o erro (a prévia continua) devolve o botão.
+    if (naPagina() && useBoards.getState().pedido.rascunho === rascunho) setSalvando(false)
   }
   return (
     <div className="flex flex-col gap-4">

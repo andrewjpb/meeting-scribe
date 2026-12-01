@@ -25,6 +25,24 @@ function Miniatura({ exemplo }: { exemplo: BoardExemplo }) {
   )
 }
 
+/**
+ * A marca da página do pedido (contrato 188): fica "na página" enquanto o `BoardsVazio` está montado, e não enquanto a
+ * prévia está. O Salvar que deu certo limpa o pedido no store e a prévia desmonta antes de a gravação voltar; o board
+ * gravado só abre se a pessoa continua aqui, e é a página que diz isso.
+ */
+export function marcaDaPagina(): { naPagina: () => boolean; montar: () => void; sair: () => void } {
+  let montada = true
+  return {
+    naPagina: () => montada,
+    montar: () => {
+      montada = true
+    },
+    sair: () => {
+      montada = false
+    },
+  }
+}
+
 function CartaoExemplo({ exemplo }: { exemplo: BoardExemplo }) {
   const navigate = useNavigate()
   const [erro, setErro] = useState<string | null>(null)
@@ -72,7 +90,15 @@ function CartaoExemplo({ exemplo }: { exemplo: BoardExemplo }) {
  */
 export function BoardsVazio({ comTitulo = true }: { comTitulo?: boolean }) {
   const rascunho = useBoards((state) => (state.pedido.estado === 'previa' ? state.pedido.rascunho : null))
-  useEffect(() => () => useBoards.getState().descartar(), [])
+  // A página montada: o Salvar da prévia só abre o board se a pessoa ainda estiver aqui (contrato 188).
+  const [pagina] = useState(marcaDaPagina)
+  useEffect(() => {
+    pagina.montar()
+    return () => {
+      pagina.sair()
+      useBoards.getState().descartar()
+    }
+  }, [pagina])
   // O campo fica no mesmo lugar da árvore nos dois estados: não perde o foco quando a prévia chega.
   return (
     <section data-boards-vazio aria-label={rascunho ? 'Prévia do board pedido' : comTitulo ? 'Nenhum board ainda' : 'Novo board'} className={`flex flex-col ${rascunho ? '' : 'max-w-[1040px]'}`}>
@@ -94,7 +120,7 @@ export function BoardsVazio({ comTitulo = true }: { comTitulo?: boolean }) {
       </div>
       {rascunho ? (
         <div className="mt-4">
-          <PreviaBoard rascunho={rascunho} />
+          <PreviaBoard rascunho={rascunho} naPagina={pagina.naPagina} />
         </div>
       ) : (
         <>
