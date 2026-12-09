@@ -102,6 +102,7 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
     } catch {
       parsed = undefined
     }
+    // Contrato 150: atendimento gravado antes do campo `media` é lido como `false` (o padrão do esquema).
     const content = atendimentoFileSchema.safeParse(parsed)
     if (content.success) {
       const { agents, bindings, pausedAll, riskAcceptedAt } = content.data

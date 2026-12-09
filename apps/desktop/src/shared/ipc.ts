@@ -2,7 +2,7 @@
 // sentido certo e na lista de canais permitidos logo abaixo (o preload recusa o que não estiver nela).
 import type { AcpAgentStatus } from './acp'
 import type { FolderAddResult } from './assistant-folders'
-import type { ChatActionEventRequest, ChatActionFunilRequest, ChatActionComposeRequest, ChatActionInstagramDraftRequest, ChatActionReminderChangeRequest, ChatActionRef, ChatActionReminderRequest, ChatActionResult, ChatActionStateRequest, ChatActionTarefaRequest, ChatActionTriagemRequest, EmailComposeFromAction } from './assistant'
+import type { ChatActionAtendimentoRequest, ChatActionEventRequest, ChatActionFunilRequest, ChatActionComposeRequest, ChatActionInstagramDraftRequest, ChatActionReminderChangeRequest, ChatActionRef, ChatActionReminderRequest, ChatActionResult, ChatActionStateRequest, ChatActionTarefaRequest, ChatActionTriagemRequest, EmailComposeFromAction } from './assistant'
 import type { AgentDeleteResult, AgentInput, AgentSaveResult, AgentsList, AutomationEvent, AutomationRun, AutomationRunListItem, AutomationsStatus, RunStartResult, RunStatus, ScheduledTask, TaskInput, TaskSaveResult, TaskToggleResult } from './automations'
 import type { DriveMeetingStatus, GoogleAccountStatus, GoogleClientSaveResult, MicrosoftAccountStatus, MicrosoftClientSaveResult } from './accounts'
 import type { CalendarListResult, CalendarView } from './calendar'
@@ -346,6 +346,12 @@ export interface InvokeChannels {
    * o editar reaplica sobre o board de agora. Cartão já usado devolve `done`; o board que sumiu ou mudou vira `failed`.
    */
   'scribe:chat-action-board': { request: ChatActionRef; response: ChatActionResult }
+  /**
+   * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento do WhatsApp. Cria o agente e, com a
+   * conversa, a marca em modo Rascunho (o modo é fixado no main; o pedido não o leva). Cartão já usado devolve `done`; a
+   * recusa do atendimento vira o cartão `failed`, com a frase.
+   */
+  'scribe:chat-action-atendimento': { request: ChatActionAtendimentoRequest; response: ChatActionResult }
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" no cartão de uma ferramenta MCP. */
   'scribe:chat-approval': { request: ChatApprovalAnswer; response: boolean }
   /** Contrato 21: a linha "Conexões" do painel Contexto (os servidores MCP ligados para o chat). */
@@ -998,6 +1004,11 @@ export interface MainEvents {
   /** Contrato 182 (D6): `boards.json` foi gravado; vai a view inteira. Não chega bloqueado. */
   'scribe:boards-changed': BoardsView
   // fim 182
+  /**
+   * Contrato 153: os agentes ou os atendimentos mudaram fora das telas do atendimento (o cartão do Assistente): relê o estado
+   * (`scribe:atendimento-state`). Sem conteúdo. Não chega bloqueado.
+   */
+  'scribe:atendimento-state-changed': undefined
 }
 
 export type InvokeChannel = keyof InvokeChannels
@@ -1097,6 +1108,7 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:chat-action-email-compose': true,
   'scribe:chat-action-triagem': true,
   'scribe:chat-action-board': true,
+  'scribe:chat-action-atendimento': true,
   'scribe:chat-approval': true,
   'scribe:mcp-chat-servers': true,
   'scribe:mcp-overview': true,
@@ -1431,6 +1443,7 @@ const MAIN_EVENTS: Record<MainEvent, true> = {
   // 182: boards
   'scribe:boards-changed': true,
   // fim 182
+  'scribe:atendimento-state-changed': true,
 }
 
 /**
@@ -1576,6 +1589,7 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:chat-action-triagem': 'refused',
   // Contrato 187: os cartões dos boards, recusados com o app bloqueado como os outros cartões.
   'scribe:chat-action-board': 'refused',
+  'scribe:chat-action-atendimento': 'refused',
   // Contrato 21: as conexões MCP não aparecem nem mudam com o app bloqueado; o cartão sem resposta nega em 2 min.
   'scribe:chat-approval': 'refused',
   'scribe:mcp-chat-servers': 'refused',

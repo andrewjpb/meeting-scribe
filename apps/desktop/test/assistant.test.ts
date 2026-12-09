@@ -249,7 +249,9 @@ describe('cartões: só com o clique, uma vez só (CA3, CA5)', () => {
     // Contrato 78: o evento no Calendário e alterar ou apagar um lembrete. Contrato 76: o rascunho do Instagram.
     // Contrato 117: os cartões do funil, num canal só. Contrato 127: os das tarefas, também. Contrato 163: os da triagem.
     // Contrato 168: o "Abrir no Composer" da resposta com anexos (lê os anexos; não envia). Contrato 187: os dos boards.
+    // Contrato 153: o do agente de atendimento do WhatsApp.
     expect(channels.sort()).toEqual([
+      'scribe:chat-action-atendimento',
       'scribe:chat-action-board',
       'scribe:chat-action-email-compose',
       'scribe:chat-action-event',
@@ -1449,7 +1451,8 @@ describe('prompt do Assistente (contrato 128, R29 e R33)', () => {
     for (const prompt of [assistantSystemPrompt('all'), assistantSystemPrompt('all', 'cli')]) {
       expect(prompt).toContain('"agendamento" com "nome", "agente"')
       expect(prompt).toContain('vira "agendamento".')
-      expect(prompt).toContain('agentes, agendamentos ou execucoes')
+      // Contrato 153 (CA14): mais a aba do atendimento.
+      expect(prompt).toContain('agentes, agendamentos, execucoes ou atendimento')
       expect(prompt).toContain('<nome do agente ou do agendamento>')
       expect(prompt).not.toMatch(/"tarefa"/)
       expect(prompt).not.toMatch(/[Tt]arefas? agendadas?/)

@@ -7,10 +7,13 @@
 //
 // Contrato 19: a análise ("Analisar até agora") é outra execução curta do mesmo jeito (`runAcpOneShot`),
 // com a instrução e a leitura dela, e o custo do `usage_update` vai para o rodapé.
+//
+// Contrato 150: o atendimento do WhatsApp pode mandar imagens junto (`images`), como blocos de imagem depois do texto. Só
+// se o agente anunciou que aceita imagem; senão `images-unsupported`, antes do `session/prompt`. Sem `images`, nada muda.
 import { parseSummaryResult, SUMMARY_TIMEOUT_MS, summarySystemPrompt, type OneShotParse, type OneShotResult, type SummaryRunResult } from '../claude-cli/summary'
 import type { Timers } from '../claude-cli/translator'
 import type { ClaudeModel } from '../../shared/settings-defaults'
-import { contentText, type AcpOpenResult, type AcpPurpose, type AcpSessionRequest } from './agent'
+import { contentText, type AcpOpenResult, type AcpPromptImage, type AcpPurpose, type AcpSessionRequest, type SessionUpdate } from './agent'
 
 export interface RunAcpSummaryOptions {
   open: (request: AcpSessionRequest) => Promise<AcpOpenResult>
@@ -35,6 +38,11 @@ export interface RunAcpOneShotOptions<T> extends RunAcpSummaryOptions {
   label: string
 }
 
+/** Contrato 150: uma imagem do pedido; o tipo já conferido pelos bytes. */
+export type OneShotImage = AcpPromptImage
+/** Com imagens, o resultado pode ser `images-unsupported`: o agente não aceita imagem, ou a conexão é a linha de comando. */
+export type OneShotImagesResult<T> = OneShotResult<T> | { ok: false; error: 'images-unsupported' }
+
 const defaultTimers: Timers = {
   setTimeout: (handler, ms) => setTimeout(handler, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -46,15 +54,18 @@ export function runAcpSummary(options: RunAcpSummaryOptions): Promise<SummaryRun
 }
 
 /** Uma sessão curta pelo agente que devolve um JSON. Nunca rejeita. */
-export async function runAcpOneShot<T>(options: RunAcpOneShotOptions<T>): Promise<OneShotResult<T>> {
+export function runAcpOneShot<T>(options: RunAcpOneShotOptions<T> & { images: readonly OneShotImage[] }): Promise<OneShotImagesResult<T>>
+export function runAcpOneShot<T>(options: RunAcpOneShotOptions<T>): Promise<OneShotResult<T>>
+export async function runAcpOneShot<T>(options: RunAcpOneShotOptions<T> & { images?: readonly OneShotImage[] }): Promise<OneShotImagesResult<T>> {
+  const images = options.images ?? []
   const timers = options.timers ?? defaultTimers
   const timeoutMs = options.timeoutMs ?? SUMMARY_TIMEOUT_MS
   const now = options.now ?? Date.now
   if (options.signal?.aborted) return { ok: false, error: 'failed' }
   const startedAt = now()
   let finished = false
-  let settle: (result: OneShotResult<T>) => void = () => undefined
-  const outcome = new Promise<OneShotResult<T>>((resolve) => {
+  let settle: (result: OneShotImagesResult<T>) => void = () => undefined
+  const outcome = new Promise<OneShotImagesResult<T>>((resolve) => {
     settle = (result) => {
       if (finished) return
       finished = true
@@ -82,14 +93,20 @@ export async function runAcpOneShot<T>(options: RunAcpOneShotOptions<T>): Promis
       session.close()
     })
     if (finished) return
+    if (images.length > 0 && !session.acceptsImages) {
+      options.log?.(`[acp] ${options.label}: o agente não aceita imagem`)
+      settle({ ok: false, error: 'images-unsupported' })
+      return
+    }
     let text = ''
     let costUsd: number | null = null
-    const result = await session.prompt(options.input, {
-      onUpdate: (update) => {
+    const handlers = {
+      onUpdate: (update: SessionUpdate) => {
         if (update.sessionUpdate === 'agent_message_chunk') text += contentText(update.content)
         else if (update.sessionUpdate === 'usage_update') costUsd = session.profile.usage(update).costUsd ?? costUsd
       },
-    })
+    }
+    const result = await session.prompt(options.input, handlers, '', images)
     if (!result.ok || result.stopReason !== 'end_turn') {
       settle({ ok: false, error: 'failed' })
       return

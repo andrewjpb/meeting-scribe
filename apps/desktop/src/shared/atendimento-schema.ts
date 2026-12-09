@@ -79,6 +79,8 @@ export const atendimentoBindingSchema = z
     hours: atendimentoHoursSchema.nullable(),
     maxPerHour,
     pauseOnMyReplyMinutes: pauseOnMyReply,
+    // Contrato 150: arquivo de antes do campo vale `false`.
+    media: z.boolean().default(false),
     pausedUntil: isoDate.nullable(),
     updatedAt: isoDate,
   })
@@ -100,6 +102,7 @@ export const atendimentoBindingInputSchema = z
     hours: atendimentoHoursSchema.nullable().default(ATENDIMENTO_BINDING_DEFAULTS.hours),
     maxPerHour: maxPerHour.default(ATENDIMENTO_BINDING_DEFAULTS.maxPerHour),
     pauseOnMyReplyMinutes: pauseOnMyReply.default(ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes),
+    media: z.boolean().default(ATENDIMENTO_BINDING_DEFAULTS.media),
   })
   .strict()
   .refine(delayOrder, 'atraso máximo menor que o mínimo')

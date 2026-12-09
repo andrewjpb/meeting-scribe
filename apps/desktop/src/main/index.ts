@@ -40,7 +40,7 @@ import { createChatCorpus, type ChatCorpus } from './chat/corpus'
 import { cachedCalendarReads, calendarOverview, createChatActions, extractActions, markEmailBatchCard, type CachedCalendarReads, type ChatActions } from './chat/actions'
 import { createChatEventsStore } from './chat/events-store'
 import { createChatService, type ChatService } from './chat/service'
-import { AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
+import { atendimentoOverview, AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
 import { createFolderTools, revealFolderFile } from './chat/folder-tools'
 import { addAssistantFolders, createFolderIndex, removeAssistantFolder } from './chat/folders'
 import { folderLabel, type FolderAddResult } from '../shared/assistant-folders'
@@ -1611,6 +1611,9 @@ function createAppServices(userData: string): AppServices {
       clickSend: (senderId, request, onText) => whatsapp.send(senderId, request, onText),
       ownerName: () => whatsapp.status().me?.name ?? null,
       transcript: (chatId, messageId) => whatsapp.savedTranscript(chatId, messageId),
+      // Contrato 150: só com a opção da conversa e a função de mídia ligadas (o serviço confere antes de chamar).
+      media: (chatId, messageId) => whatsapp.media({ chatId, messageId }),
+      transcribe: (chatId, messageId, maxBytes) => whatsapp.assistantTranscribe(chatId, messageId, maxBytes),
     },
     authority: createAgentSendAuthority(),
     reply: async (input, signal) => {
@@ -1636,6 +1639,7 @@ function createAppServices(userData: string): AppServices {
     changed: (chatId) => {
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
     },
+    mediaEnabled: assistantMediaEnabled,
     ...devLog,
   })
   atendimentoRef.current = atendimentoService
@@ -1741,6 +1745,13 @@ function createAppServices(userData: string): AppServices {
     pastas: { index: (chatId: string) => folderIndex.markdown(chatId) },
     // Contrato 149 (CA10): a função de mídia desligada leva os arquivos de mídia da pasta.
     media: assistantMediaEnabled,
+    // Contrato 153 (R7): o atendimento no WhatsApp no `AUTOMACOES.md` (os nomes das conversas da lista do WhatsApp, sem as
+    // regras dos agentes); bloqueado, nada.
+    atendimento: async () => {
+      if (lockService?.isLocked()) return null
+      const chats = await whatsapp.knownChats().catch(() => [])
+      return atendimentoOverview(await atendimento.state(), async (chatId) => chats.find((item) => item.id === chatId)?.name ?? null, Date.now())
+    },
     // Contrato 127 (R13): os lembretes do `ESTADO.md`, das tarefas abertas com aviso; bloqueado, nenhum.
     lembretes: async () =>
       lockService?.isLocked()
@@ -1860,6 +1871,8 @@ function createAppServices(userData: string): AppServices {
     triagemEtiquetas: async () => (lockService?.isLocked() ? null : triagemStore.list()),
     // Contrato 176: a mídia da mensagem do cartão do arquivo, pelo mesmo `findMedia` dos `scribe:whatsapp-file-*`.
     whatsappMedia: async (chatId: string, messageId: string) => (lockService?.isLocked() ? null : whatsapp.findMedia(chatId, messageId)),
+    // Contrato 153: o atendimento, só para ler os avisos do cartão do agente; bloqueado, o bloco fica como texto.
+    atendimento: async () => (lockService?.isLocked() ? null : atendimento.state()),
     now: Date.now,
     timeZone,
   }
@@ -2321,6 +2334,17 @@ function createAppServices(userData: string): AppServices {
       saveTask: (input) => automations.saveTask(input),
       toggleTask: (input) => automations.toggleTask(input),
       set: (chatId, patch) => triagem.set(chatId, patch),
+    },
+    // Contrato 153: o cartão do agente de atendimento grava pelo store do atendimento, só no clique. Cada gravação avisa o
+    // serviço do atendimento (o mesmo `stateChanged` dos canais `scribe:atendimento-*`) e, desbloqueado, as janelas.
+    atendimento: {
+      state: () => atendimento.state(),
+      saveAgent: (input) => atendimento.saveAgent(input),
+      saveBinding: (input) => atendimento.saveBinding(input),
+      saved: (state) => {
+        atendimentoService.stateChanged(state)
+        if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
+      },
     },
     ...devLog,
   })
@@ -3064,6 +3088,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-action-triagem', appOrigin, (_event, request) => chatActions.triagem(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // 187: boards (D16): "Confirmar" nos cartões dos boards, recusado com o app bloqueado.
   handle('scribe:chat-action-board', appOrigin, (_event, request) => chatActions.board(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
+  // Contrato 153: o agente de atendimento só é criado aqui, no clique do cartão; a conversa, sempre em modo Rascunho.
+  handle('scribe:chat-action-atendimento', appOrigin, (_event, request) => chatActions.atendimento(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 21: o cartão de aprovação de uma ferramenta MCP e a aba "Conexões". Nenhum segredo volta por aqui.
   handle('scribe:chat-approval', appOrigin, (_event, request) => chat.answerApproval(request))
   handle('scribe:mcp-chat-servers', appOrigin, () => mcp.chatServers())

@@ -22,6 +22,8 @@
 // Contrato 176: o arquivo de uma mensagem do WhatsApp: "Abrir", "Salvar…" e "Mostrar no Finder" chamam direto os
 // `scribe:whatsapp-file-*` (o caminho fica no main) e o estado vai para o `scribe:chat-action-state`. Nada é enviado.
 // Contrato 187: os cartões dos boards (`BoardCards.tsx`, que usa as peças daqui) e o "Abrir" da tela Boards.
+// Contrato 154: o cartão do agente de atendimento do WhatsApp (criar o agente e marcar a conversa em modo Rascunho), pelo
+// `scribe:chat-action-atendimento` só no clique; numa resposta que abriu mídia, ele também vem com o aviso de conferir.
 import {
   ArrowRight,
   Bell,
@@ -42,6 +44,7 @@ import {
   Folder,
   Globe,
   Image as ImageIcon,
+  Info,
   ListChecks,
   Mail,
   MapPin,
@@ -81,6 +84,7 @@ import {
   REMINDER_TEXT_MAX,
   sentText,
   type ChatAction,
+  type ChatActionAtendimentoCriar,
   type ChatActionCalendar,
   type ChatActionEvent,
   type ChatActionEventFields,
@@ -115,6 +119,7 @@ import {
   type WhatsAppReplyAction,
   whatsappOpenState,
 } from '@shared/assistant'
+import { ATENDIMENTO_INSTRUCTIONS_MAX, ATENDIMENTO_MODELS, ATENDIMENTO_NAME_MAX, ATENDIMENTO_NEVER_MAX, ATENDIMENTO_TONE_MAX } from '@shared/atendimento'
 import { EMAIL_TEXT_MAX } from '@shared/email'
 import { AGENT_MODEL_LABELS, describeSchedule, TASK_TIMEOUT_DEFAULT_S, TRIAGEM_TEMPLATE } from '@shared/automations'
 import { chipsDe, etiquetaVazia, TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG } from '@shared/triagem'
@@ -129,8 +134,10 @@ import { Button } from '../../design/Button'
 import { CONTROL_CLASS } from '../../design/Field'
 import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
+import { Segmented } from '../../design/Segmented'
 import { useSettings } from '../../app/settingsStore'
 import { useAutomations, type AutomationsTab } from '../agents/automationsStore'
+import { ATENDIMENTO_MODEL_LABELS } from '../atendimento/format'
 import { useEmail } from '../email/emailStore'
 import { emailTimeLabel, sendErrorText, sizeLabel } from '../email/format'
 import { chaveBusca, diaCurto, parseValor, telefoneLegivel, valorParaEdicao, type PickerItem } from '../funil/funilFormat'
@@ -144,6 +151,7 @@ import { useRedes } from '../redes/redesStore'
 import { macTimeZone } from '../schedules/TaskForm'
 import { BoardCriarCard, BoardEditarCard } from './BoardCards'
 import { QUIET_BUTTON } from './ChatMessages'
+import { atendimentoCardForm, atendimentoFormValido, atendimentoNomeBloqueado, atendimentoPedido, type AtendimentoCardForm } from './atendimentoCard'
 import { useChat } from './chatStore'
 import { EmailBatchCard } from './EmailBatchCard'
 import { composeDraftOf, composePathOf, emailReplyTotalText } from './emailReplyDraft'
@@ -2463,6 +2471,256 @@ function WhatsAppFileCard({ action, actionRef }: { action: WhatsAppFileAction; a
   )
 }
 
+// --- Contrato 154: o agente de atendimento do WhatsApp ------------------------------------------------------------
+
+const ATENDIMENTO_CARD_ERRORS: Record<string, string> = {
+  done: 'Este cartão já foi usado.',
+  missing: 'Esta conversa não existe mais.',
+  invalid: 'Confira os campos e tente de novo.',
+}
+const ATENDIMENTO_MODEL_OPTIONS = ATENDIMENTO_MODELS.map((model) => ({ value: model, label: ATENDIMENTO_MODEL_LABELS[model] }))
+
+/** Um campo do cartão: o rótulo em 12, cinza, e o valor em 13, inteiro e com as quebras de linha. */
+function AtendimentoValor({ campo, rotulo, muted, children }: { campo: string; rotulo: string; muted: boolean; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-12 text-text-muted">{rotulo}</span>
+      <span data-chat-atendimento-valor={campo} className={`text-13 leading-5 break-words whitespace-pre-wrap select-text ${muted ? 'text-text-muted' : 'text-text'}`}>
+        {children}
+      </span>
+    </div>
+  )
+}
+
+/** Um campo do "Editar": o rótulo e, nas áreas de texto, o contador "N/8.000" à direita. */
+function AtendimentoCampo({ id, rotulo, contador, children }: { id: string; rotulo: string; contador?: { atual: number; max: number }; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="flex items-baseline justify-between gap-3 text-12 text-text-muted">
+        <label htmlFor={id}>{rotulo}</label>
+        {contador && (
+          <span data-chat-atendimento-contador className="tabular">
+            {THOUSANDS.format(contador.atual)}/{THOUSANDS.format(contador.max)}
+          </span>
+        )}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Contrato 154 (R1 a R6, mockup `docs/specs/assistente-cria-atendimento/mockups/`): "Criar agente de atendimento". Os
+ * campos que o Assistente preencheu, inteiros (as regras e o "nunca" sem "ver mais"); a conversa individual do app com a
+ * caixa "Atender a conversa com …" marcada; os avisos de antes do clique (nome repetido trava "Criar agente" até o nome
+ * mudar; grupo e conversa já atendida só avisam). "Editar" troca os valores por campos no próprio cartão; "Criar agente"
+ * manda só o que mudou e a caixa, e o main cria o agente e marca a conversa sempre em modo Rascunho. Com o agente já
+ * criado e a marcação falhando, "Tentar de novo" só marca a conversa.
+ */
+function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendimentoCriar; actionRef: ChatActionRef }) {
+  const ids = useId()
+  const navigate = useNavigate()
+  const [editing, setEditing] = useState(false)
+  const [form, setForm] = useState<AtendimentoCardForm>(() => atendimentoCardForm(action))
+  const [bind, setBind] = useState(action.bind)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const change = (patch: Partial<AtendimentoCardForm>): void => setForm((current) => ({ ...current, ...patch }))
+  // O agente já existe (a marcação falhou): o cartão não edita mais e o clique só marca a conversa.
+  const retry = action.status === 'failed' && action.agentId !== null
+  const open = action.status === 'proposed' || (action.status === 'failed' && !retry)
+  const muted = !open
+  const grupo = action.avisos.includes('grupo')
+  const nomeBloqueado = open && atendimentoNomeBloqueado(action, editing ? form.nome : action.nome)
+  const invalido = editing && !atendimentoFormValido(form)
+  const modelo = ATENDIMENTO_MODEL_LABELS[action.modelo]
+
+  const create = async (): Promise<void> => {
+    if (busy || nomeBloqueado || invalido) return
+    setBusy(true)
+    setFailure(null)
+    const result = await useChat.getState().atendimentoAction(actionRef, atendimentoPedido(action, editing ? form : null, bind))
+    setBusy(false)
+    if (!result.ok) setFailure(ATENDIMENTO_CARD_ERRORS[result.error] ?? ATENDIMENTO_CARD_ERRORS['invalid'] ?? '')
+  }
+  const openAutomacoes = (): void => {
+    useAutomations.getState().setTab('atendimento')
+    void navigate(ROUTE_PATHS.automacoes)
+  }
+  const openConversa = (): void => {
+    if (!action.chat) return
+    const state: WhatsAppNavigationState = { chatId: action.chat.id }
+    void navigate(ROUTE_PATHS.whatsapp, { state })
+  }
+  const linkClass = 'text-12 text-accent underline decoration-1 underline-offset-3 hover:text-title'
+  const nomeAviso = action.avisos.includes('nome-existe') && open && nomeBloqueado && (
+    <p data-atendimento-card-aviso="nome-existe" className="flex items-start gap-1.5 text-12 text-rec">
+      <Icon icon={CircleAlert} size={14} className="mt-px shrink-0" />
+      <span>Já existe um agente com esse nome.</span>
+    </p>
+  )
+
+  return (
+    <div data-chat-action="atendimento-agente-criar" data-chat-action-status={action.status} {...(editing && open ? { 'data-editing': '' } : {})} className={CARD}>
+      <p className="flex items-center gap-2 text-13 font-medium text-title">
+        <Icon icon={Bot} size={14} className="shrink-0 text-text-muted" />
+        <span data-chat-action-title>Criar agente de atendimento</span>
+      </p>
+      {open && editing ? (
+        <div className="flex flex-col gap-2.5 pl-[22px]">
+          <AtendimentoCampo id={`${ids}-nome`} rotulo="Nome">
+            <input id={`${ids}-nome`} type="text" data-chat-atendimento-field="nome" value={form.nome} maxLength={ATENDIMENTO_NAME_MAX} onChange={(event) => change({ nome: event.target.value })} className={FUNIL_CONTROL} />
+          </AtendimentoCampo>
+          {nomeAviso}
+          <AtendimentoCampo id={`${ids}-regras`} rotulo="Regras" contador={{ atual: form.regras.length, max: ATENDIMENTO_INSTRUCTIONS_MAX }}>
+            <textarea id={`${ids}-regras`} data-chat-atendimento-field="regras" value={form.regras} rows={5} maxLength={ATENDIMENTO_INSTRUCTIONS_MAX} onChange={(event) => change({ regras: event.target.value })} className={`${FIELD} min-h-24 resize-y py-1.5 leading-5`} />
+          </AtendimentoCampo>
+          <AtendimentoCampo id={`${ids}-tom`} rotulo="Tom">
+            <input id={`${ids}-tom`} type="text" data-chat-atendimento-field="tom" value={form.tom} maxLength={ATENDIMENTO_TONE_MAX} onChange={(event) => change({ tom: event.target.value })} className={FUNIL_CONTROL} />
+          </AtendimentoCampo>
+          <AtendimentoCampo id={`${ids}-nunca`} rotulo="Nunca diga ou prometa" contador={{ atual: form.nunca.length, max: ATENDIMENTO_NEVER_MAX }}>
+            <textarea id={`${ids}-nunca`} data-chat-atendimento-field="nunca" value={form.nunca} rows={2} maxLength={ATENDIMENTO_NEVER_MAX} onChange={(event) => change({ nunca: event.target.value })} className={`${FIELD} min-h-14 resize-y py-1.5 leading-5`} />
+          </AtendimentoCampo>
+          <div className="flex flex-col gap-1">
+            <span id={`${ids}-modelo`} className="text-12 text-text-muted">
+              Modelo
+            </span>
+            <div className="flex">
+              <Segmented value={form.modelo} options={ATENDIMENTO_MODEL_OPTIONS} labelledBy={`${ids}-modelo`} dataName="chat-atendimento-modelo" onChange={(modelo) => change({ modelo })} />
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div data-chat-atendimento-campos className="flex flex-col gap-2 pl-[22px]">
+          <div className="flex flex-col gap-1">
+            <AtendimentoValor campo="nome" rotulo="Nome" muted={muted}>
+              {action.nome}
+            </AtendimentoValor>
+            {nomeAviso}
+          </div>
+          <AtendimentoValor campo="regras" rotulo="Regras" muted={muted}>
+            {action.regras}
+          </AtendimentoValor>
+          {action.tom && (
+            <AtendimentoValor campo="tom" rotulo="Tom" muted={muted}>
+              {action.tom}
+            </AtendimentoValor>
+          )}
+          {action.nunca && (
+            <AtendimentoValor campo="nunca" rotulo="Nunca diga ou prometa" muted={muted}>
+              {action.nunca}
+            </AtendimentoValor>
+          )}
+          <AtendimentoValor campo="modelo" rotulo="Modelo" muted={muted}>
+            {modelo}
+          </AtendimentoValor>
+        </div>
+      )}
+      {(action.chat || grupo) && (
+        <div className="ml-[22px] flex flex-col gap-1.5 border-t border-line pt-2.5">
+          {grupo ? (
+            <p data-atendimento-card-aviso="grupo" className="flex items-start gap-1.5 text-12 text-text-muted">
+              <Icon icon={Info} size={14} className="mt-px shrink-0" />
+              <span>Atendimento não funciona em grupos.</span>
+            </p>
+          ) : action.chat && open ? (
+            <>
+              <label className="flex items-center gap-2 text-13 text-text">
+                <input
+                  type="checkbox"
+                  data-atendimento-card-bind
+                  checked={bind}
+                  disabled={busy}
+                  onChange={(event) => setBind(event.target.checked)}
+                  className="no-drag size-4 shrink-0 accent-accent"
+                />
+                <span data-atendimento-card-conversa>
+                  Atender a conversa com {action.chat.name}
+                  {action.chat.phone && <span className="text-text-muted"> ({action.chat.phone})</span>}
+                </span>
+              </label>
+              {action.avisos.includes('ja-atendida') && (
+                <p data-atendimento-card-aviso="ja-atendida" className="flex items-start gap-1.5 pl-6 text-12 text-text-muted">
+                  <Icon icon={Info} size={14} className="mt-px shrink-0" />
+                  <span>Esta conversa já é atendida por {action.atendidaPor ?? 'outro agente'}; criar vai trocar o agente e voltar as opções ao padrão.</span>
+                </p>
+              )}
+              {bind && <p className="text-12 text-text-muted">Em modo Rascunho: o agente propõe e você envia. Responder sozinho se liga no painel da conversa.</p>}
+            </>
+          ) : action.chat ? (
+            <p data-atendimento-card-conversa className="text-13 text-text-muted">
+              Conversa com {action.chat.name}
+              {action.chat.phone ? ` (${action.chat.phone})` : ''} · {action.bound ? 'Rascunho' : 'não marcada'}
+            </p>
+          ) : null}
+        </div>
+      )}
+      {open ? (
+        <div className="flex flex-col gap-2 pl-[22px]">
+          {action.status === 'failed' && action.error && <CardError text={action.error} />}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <Button action="chat-action-atendimento-create" icon={Plus} onClick={() => void create()} disabled={busy || nomeBloqueado || invalido}>
+              {busy ? 'Criando…' : 'Criar agente'}
+            </Button>
+            {editing ? (
+              <Button
+                action="chat-action-atendimento-cancel"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setForm(atendimentoCardForm(action))
+                  setEditing(false)
+                  setFailure(null)
+                }}
+              >
+                Cancelar
+              </Button>
+            ) : (
+              <Button action="chat-action-edit" variant="secondary" icon={Pencil} disabled={busy} onClick={() => setEditing(true)}>
+                Editar
+              </Button>
+            )}
+            <DismissButton actionRef={actionRef} disabled={busy} />
+          </div>
+        </div>
+      ) : retry ? (
+        <div className="flex flex-col gap-2 pl-[22px]">
+          {action.error && <CardError text={action.error} />}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button action="chat-action-atendimento-create" icon={RotateCcw} onClick={() => void create()} disabled={busy}>
+              {busy ? 'Criando…' : 'Tentar de novo'}
+            </Button>
+            <button type="button" data-action="chat-action-atendimento-open-automacoes" onClick={openAutomacoes} className={linkClass}>
+              Abrir em Automações › Atendimento
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5 pl-[22px]">
+          <Outcome action={action} />
+          {action.status === 'done' && (
+            <div className="flex flex-wrap items-center gap-4">
+              <button type="button" data-action="chat-action-atendimento-open-automacoes" onClick={openAutomacoes} className={linkClass}>
+                Abrir em Automações › Atendimento
+              </button>
+              {action.bound && action.chat && (
+                <button type="button" data-action="chat-action-atendimento-open-chat" onClick={openConversa} className={linkClass}>
+                  Abrir a conversa
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {failure && (
+        <p role="alert" data-chat-action-failure className="pl-[22px] text-12 text-rec">
+          {failure}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** O cartão de uma ação, pelo tipo. */
 function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionRef: ChatActionRef; choice: boolean }) {
   if (action.kind === 'lembrete') return <ReminderCard action={action} actionRef={actionRef} />
@@ -2495,27 +2753,39 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   // Contrato 187.
   if (action.kind === 'board-criar') return <BoardCriarCard action={action} actionRef={actionRef} />
   if (action.kind === 'board-editar') return <BoardEditarCard action={action} actionRef={actionRef} />
+  // Contrato 154.
+  if (action.kind === 'atendimento-agente-criar') return <AtendimentoCriarCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />
 }
 
 /**
  * Os cartões de uma resposta, na ordem; várias respostas no WhatsApp viram as escolhas "É esta conversa?". `web`: a
- * resposta usou páginas da internet (contrato 26, CA6), e cada cartão vem com o aviso.
+ * resposta usou páginas da internet (contrato 26, CA6), e cada cartão vem com o aviso. `media`: a resposta abriu mídia
+ * (os passos do contrato 151); o cartão do agente de atendimento (contrato 154, CA8) vem com o aviso de conferir.
  */
-export function ActionCards({ chatId, index, actions, web = false }: { chatId: string; index: number; actions: readonly ChatAction[]; web?: boolean }) {
+export function ActionCards({ chatId, index, actions, web = false, media = false }: { chatId: string; index: number; actions: readonly ChatAction[]; web?: boolean; media?: boolean }) {
   const replies = actions.filter((action) => action.kind === 'whatsapp-resposta').length
   return (
     <div data-chat-actions-cards className="flex flex-col gap-2">
       {replies > 1 && <p className="text-12 text-text-muted">Não tenho certeza de qual conversa é: escolha a certa.</p>}
       {actions.map((action) => {
         const actionRef: ChatActionRef = { chatId, index, actionId: action.id }
-        if (!web) return <ActionCard key={action.id} action={action} actionRef={actionRef} choice={replies > 1} />
+        const mediaNote = media && action.kind === 'atendimento-agente-criar'
+        if (!web && !mediaNote) return <ActionCard key={action.id} action={action} actionRef={actionRef} choice={replies > 1} />
         return (
           <div key={action.id} className="flex flex-col gap-1">
-            <p data-chat-action-web className="flex items-center gap-1.5 text-12 text-text-muted">
-              <Icon icon={Globe} size={14} className="shrink-0 text-text-faint" />
-              Esta resposta usou páginas da internet: confira antes.
-            </p>
+            {web && (
+              <p data-chat-action-web className="flex items-center gap-1.5 text-12 text-text-muted">
+                <Icon icon={Globe} size={14} className="shrink-0 text-text-faint" />
+                Esta resposta usou páginas da internet: confira antes.
+              </p>
+            )}
+            {mediaNote && (
+              <p data-chat-action-media className="flex items-center gap-1.5 text-12 text-text-muted">
+                <Icon icon={Paperclip} size={14} className="shrink-0 text-text-faint" />
+                Esta resposta abriu imagens, áudios ou anexos: confira antes.
+              </p>
+            )}
             <ActionCard action={action} actionRef={actionRef} choice={replies > 1} />
           </div>
         )

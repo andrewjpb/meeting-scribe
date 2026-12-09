@@ -8,8 +8,18 @@
 // o aviso às janelas espera o desbloqueio. A notificação da passagem nunca leva texto de mensagem nem o motivo, e
 // bloqueada não leva o nome do contato no título. Relógio, temporizador, sorteio, motor e WhatsApp chegam injetados.
 // Logs nunca levam texto de mensagem, de resposta nem das regras do agente. Sem Electron.
+//
+// Contrato 150: com a opção "Ler imagens e áudios desta pessoa" e a função de mídia das Configurações ligadas (as duas
+// lidas na hora da resposta), o serviço prepara a mídia pendente antes de chamar o motor: transcreve o áudio (a
+// transcrição guardada vale) e baixa a imagem, com o tipo decidido pelos bytes. Vídeo, documento, figurinha, mídia acima
+// dos limites, mais de 3 mídias, falha de download ou de transcrição: a conversa passa para o dono, sem chamar o modelo.
+// Nada disso vai para log nem para o histórico (só o motivo curto); a imagem fica só na memória desta resposta.
 import {
   ATENDIMENTO_BINDING_DEFAULTS,
+  ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS,
+  ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES,
+  ATENDIMENTO_MEDIA_IMAGE_MAX_BYTES,
+  ATENDIMENTO_MEDIA_MAX_PER_REPLY,
   ATENDIMENTO_REASON_MAX,
   isGroupChat,
   type AtendimentoAgent,
@@ -23,11 +33,13 @@ import {
   type AtendimentoState,
 } from '../../../shared/atendimento'
 import { atendimentoAgentTestRequestSchema, atendimentoChatRequestSchema, atendimentoDraftSendRequestSchema } from '../../../shared/atendimento-schema'
-import type { WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult } from '../../../shared/whatsapp'
-import { savedTranscripts } from '../export'
+import type { WhatsAppMediaResult, WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult, WhatsAppTranscribeResult } from '../../../shared/whatsapp'
+import type { OneShotImage } from '../../acp/summary'
+import { sniffMedia } from '../../chat/media-files'
+import { oneLine, savedTranscripts, TRANSCRIPT_LINE_MAX } from '../export'
 import type { AgentSendAuthority, AgentSendProof } from '../send-guard'
 import type { AtendimentoLog } from './log'
-import type { ReplyInput, ReplyMessage, ReplyOutcome } from './reply'
+import { mediaHandoffReason, type ReplyInput, type ReplyMessage, type ReplyOutcome } from './reply'
 import { createAtendimentoScheduler, type AtendimentoScheduler, type SchedulerDeps } from './scheduler'
 import type { AtendimentoStore } from './store'
 
@@ -64,6 +76,13 @@ export interface AtendimentoWhatsApp {
   ownerName(): string | null
   /** Contrato 147: a transcrição já guardada de um áudio (sem rede). Não muda a regra: áudio pendente passa para o dono. */
   transcript?(chatId: string, messageId: string): Promise<string | null>
+  /** Contrato 150: os bytes de uma mídia (o `media()` do serviço do WhatsApp). Só com a opção de mídia da conversa. */
+  media?(chatId: string, messageId: string): Promise<WhatsAppMediaResult>
+  /**
+   * Contrato 150: a transcrição do áudio: a guardada, ou baixado, transcrito e guardado. Só com a opção de mídia. Acima de
+   * `maxBytes` baixados, `too-big` sem ir à AssemblyAI.
+   */
+  transcribe?(chatId: string, messageId: string, maxBytes: number): Promise<WhatsAppTranscribeResult>
 }
 
 /** A notificação de passagem, pelo mesmo mecanismo das do WhatsApp; o clique abre a conversa. */
@@ -91,6 +110,8 @@ export interface AtendimentoServiceDeps {
   clearTimer?: (handle: unknown) => void
   random?: () => number
   createScheduler?: (deps: SchedulerDeps) => AtendimentoScheduler
+  /** Contrato 150: a função de mídia das Configurações (`assistant.media`), lida na hora. Sem ela, desligada. */
+  mediaEnabled?: () => Promise<boolean>
   log?: (message: string) => void
 }
 
@@ -139,6 +160,23 @@ const toReplyMessage = (message: WhatsAppMessage, transcripts: ReadonlyMap<strin
     text: message.text,
     ...(transcript ? { transcript } : {}),
   }
+}
+
+/** Contrato 150: a opção de mídia foi desligada entre a preparação e o envio. */
+const MEDIA_OFF_REASON = 'a leitura de imagens e áudios foi desligada'
+
+/** O tipo de imagem que o modelo pode ver, pelos bytes; PDF e o resto não são imagem. */
+const IMAGE_MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+
+/** Contrato 150: a mídia pendente preparada, ou o motivo de passar a conversa (`null`: parou no meio). */
+type PreparedMedia = { ok: true; history: ReplyMessage[]; images: OneShotImage[] } | { ok: false; motivo: string } | null
+
+/** O áudio cabe no limite: até 5 min; sem a duração, até 5 MB (sem duração nem tamanho, não cabe). */
+function audioWithinLimit(message: WhatsAppMessage): boolean {
+  const seconds = message.media?.seconds
+  if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0) return seconds <= ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS
+  const size = message.media?.size
+  return typeof size === 'number' && Number.isFinite(size) && size >= 0 && size <= ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES
 }
 
 export function createAtendimentoService(deps: AtendimentoServiceDeps): AtendimentoService {
@@ -264,6 +302,69 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     emit(chatId)
   }
 
+  /**
+   * Contrato 150: a mídia pendente, preparada antes do motor. Primeiro tudo o que dá para recusar sem baixar nada (tipo,
+   * quantidade, limites declarados); depois, uma a uma, a transcrição do áudio e o download da imagem.
+   */
+  async function prepareMedia(chatId: string, messages: WhatsAppMessage[], history: ReplyMessage[], pendingIds: readonly string[], signal: AbortSignal): Promise<PreparedMedia> {
+    const pending = new Set(pendingIds)
+    const media = messages.filter((message) => pending.has(message.id) && message.type !== 'text')
+    for (const message of media) {
+      if (message.type !== 'audio' && message.type !== 'image') return { ok: false, motivo: mediaHandoffReason(message.type) ?? 'chegou uma mensagem que não é texto' }
+    }
+    if (media.length > ATENDIMENTO_MEDIA_MAX_PER_REPLY) return { ok: false, motivo: `chegaram mais de ${ATENDIMENTO_MEDIA_MAX_PER_REPLY} mídias de uma vez` }
+    for (const message of media) {
+      if (message.type === 'audio' && !audioWithinLimit(message)) return { ok: false, motivo: 'chegou um áudio longo demais' }
+      const size = message.media?.size
+      if (message.type === 'image' && typeof size === 'number' && size > ATENDIMENTO_MEDIA_IMAGE_MAX_BYTES) return { ok: false, motivo: 'chegou uma imagem acima de 10 MB' }
+    }
+    const transcripts = new Map<string, string>()
+    const imageOf = new Map<string, number>()
+    const images: OneShotImage[] = []
+    for (const message of media) {
+      if (signal.aborted) return null
+      if (message.type === 'audio') {
+        const saved = history.find((known) => known.id === message.id)?.transcript?.trim()
+        let text = saved
+        if (!text) {
+          const result = deps.whatsapp.transcribe ? await deps.whatsapp.transcribe(chatId, message.id, ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES).catch((): WhatsAppTranscribeResult => ({ ok: false, error: 'failed' })) : null
+          if (result && !result.ok && result.error === 'too-big') return { ok: false, motivo: 'chegou um áudio longo demais' }
+          if (!result?.ok || !result.text.trim()) return { ok: false, motivo: 'não deu para transcrever o áudio' }
+          text = result.text
+          transcripts.set(message.id, text)
+        }
+        // A linha do áudio é cortada em 2.000 caracteres: o agente não responde tendo lido só o começo.
+        if (oneLine(text).length > TRANSCRIPT_LINE_MAX) return { ok: false, motivo: 'chegou um áudio longo demais' }
+        continue
+      }
+      const result = deps.whatsapp.media ? await deps.whatsapp.media(chatId, message.id).catch((): WhatsAppMediaResult => ({ ok: false, error: 'unavailable' })) : null
+      if (!result?.ok) return { ok: false, motivo: 'não deu para baixar a imagem' }
+      if (result.bytes.byteLength > ATENDIMENTO_MEDIA_IMAGE_MAX_BYTES) return { ok: false, motivo: 'chegou uma imagem acima de 10 MB' }
+      // O tipo sai dos bytes, nunca do que quem mandou declarou.
+      const kind = sniffMedia(result.bytes)
+      const mime = kind ? IMAGE_MIME[kind] : undefined
+      if (!mime) return { ok: false, motivo: 'chegou um arquivo que não é imagem' }
+      images.push({ mime, data: Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength) })
+      imageOf.set(message.id, images.length)
+    }
+    if (signal.aborted) return null
+    return {
+      ok: true,
+      images,
+      history: history.map((message) => {
+        const transcript = transcripts.get(message.id)
+        const image = imageOf.get(message.id)
+        return { ...message, ...(transcript ? { transcript } : {}), ...(image !== undefined ? { image } : {}) }
+      }),
+    }
+  }
+
+  /** Contrato 150: a opção da conversa e a função de mídia das Configurações, lidas agora. */
+  async function mediaOn(binding: AtendimentoBinding): Promise<boolean> {
+    if (!binding.media || !deps.mediaEnabled) return false
+    return deps.mediaEnabled().catch(() => false)
+  }
+
   function wait(ms: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       if (signal.aborted) {
@@ -304,8 +405,9 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const { agent, binding } = ready
       run.agentId = agent.id
       let history: ReplyMessage[]
+      let messages: WhatsAppMessage[]
       try {
-        const messages = (await deps.whatsapp.lastMessages(chatId, HISTORY_MAX)).slice(-HISTORY_MAX)
+        messages = (await deps.whatsapp.lastMessages(chatId, HISTORY_MAX)).slice(-HISTORY_MAX)
         const transcript = deps.whatsapp.transcript?.bind(deps.whatsapp)
         const transcripts = await savedTranscripts(messages, transcript ? { get: transcript } : undefined)
         history = messages.map((message) => toReplyMessage(message, transcripts))
@@ -315,8 +417,35 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       }
       const firstReplyToday = !(await repliedToday(chatId))
       if (stopped()) return
+      // Contrato 150: mídia pendente com a opção da conversa e a função de mídia ligadas é preparada aqui; desligada, o
+      // motor passa a conversa como sempre, sem download nem transcrição.
+      let media: { images: OneShotImage[] } | null = null
+      const pendingSet = new Set(run.pendingIds)
+      if (binding.media && messages.some((message) => pendingSet.has(message.id) && message.type !== 'text') && (await mediaOn(binding))) {
+        if (stopped()) return
+        let prepared: PreparedMedia
+        try {
+          prepared = await prepareMedia(chatId, messages, history, run.pendingIds, signal)
+        } catch {
+          if (!stopped()) handOff(chatId, agent, 'handed-off', 'não deu para preparar a mídia')
+          return
+        }
+        if (stopped() || !prepared) return
+        if (!prepared.ok) return handOff(chatId, agent, 'handed-off', prepared.motivo)
+        history = prepared.history
+        media = { images: prepared.images }
+      }
       const contactName = names.get(chatId) ?? chatId.split('@')[0] ?? ''
-      const input: ReplyInput = { agent, binding, ownerName: deps.whatsapp.ownerName()?.trim() || OWNER_FALLBACK, contactName, history, pendingIds: run.pendingIds, firstReplyToday }
+      const input: ReplyInput = {
+        agent,
+        binding,
+        ownerName: deps.whatsapp.ownerName()?.trim() || OWNER_FALLBACK,
+        contactName,
+        history,
+        pendingIds: run.pendingIds,
+        firstReplyToday,
+        ...(media ? { media: true, images: media.images } : {}),
+      }
       const outcome = await deps.reply(input, signal).catch((): ReplyOutcome => ({ acao: 'falhou', motivo: 'a chamada ao Claude falhou' }))
       if (stopped()) return
       if (outcome.acao === 'passar') return handOff(chatId, agent, 'handed-off', outcome.motivo)
@@ -326,6 +455,8 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const latest = await current(chatId)
       if (stopped()) return
       if (!latest) return void append(chatId, agent.id, 'cancelled')
+      // Contrato 150: a leitura de mídia desligada enquanto o motor pensava: a resposta que a usou não sai.
+      if (media && !(await mediaOn(latest.binding))) return stopped() ? undefined : handOff(chatId, latest.agent, 'handed-off', MEDIA_OFF_REASON)
       if (latest.binding.mode === 'draft') {
         drafts.set(chatId, { text: outcome.texto, at: iso(now()), agentId: latest.agent.id })
         void append(chatId, latest.agent.id, 'drafted')
@@ -343,6 +474,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const last = await current(chatId)
       if (stopped()) return
       if (!last || last.binding.mode !== 'auto') return void append(chatId, agent.id, 'cancelled')
+      if (media && !(await mediaOn(last.binding))) return stopped() ? undefined : handOff(chatId, last.agent, 'handed-off', MEDIA_OFF_REASON)
       if (!scheduler.canSend(chatId, last.binding.maxPerHour)) return void append(chatId, last.agent.id, 'rate-limited')
       const proof = deps.authority.issue(chatId)
       if (!proof) return void append(chatId, last.agent.id, 'failed', { reason: 'conversa sem envio do agente' })

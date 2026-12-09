@@ -20,8 +20,10 @@
 //
 // Contrato 187: "Confirmar" nos cartões dos boards (`boardAction`) e o texto inicial do campo de uma conversa nova
 // (`openNewWithText`), para outra tela abrir o Assistente com o pedido começado ("No board "Minha semana", ").
+//
+// Contrato 154: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento, pelo main.
 import { create } from 'zustand'
-import type { ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
+import type { ChatActionAtendimentoCampos, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
 import {
   DEFAULT_CHAT_SCOPE,
   type Chat,
@@ -133,6 +135,8 @@ interface ChatState {
   openNewWithText: (meetingId: string | null, text: string) => void
   /** Contrato 187: o texto inicial da conversa nova da lista, uma vez só (lido, sai do store). */
   takeInitialText: (meetingId: string | null) => string | null
+  /** Contrato 154: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`: o que o "Editar" mudou). */
+  atendimentoAction: (ref: ChatActionRef, request?: { campos?: ChatActionAtendimentoCampos; bind?: boolean }) => Promise<ChatActionResult>
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" num cartão de aprovação. */
   answerApproval: (chatId: string, id: string, decision: McpApprovalDecision) => Promise<boolean>
 }
@@ -492,6 +496,20 @@ export const useChat = create<ChatState>()((set, get) => {
       if (text === undefined) return null
       set((state) => ({ initialText: without(state.initialText, key) }))
       return text
+    },
+
+    atendimentoAction: async (ref, request = {}) => {
+      try {
+        const result = await window.__scribeApi.invoke('scribe:chat-action-atendimento', {
+          ...ref,
+          ...(request.campos ? { campos: request.campos } : {}),
+          ...(request.bind !== undefined ? { bind: request.bind } : {}),
+        })
+        if (result.ok) keepChat(result.chat)
+        return result
+      } catch {
+        return { ok: false, error: 'invalid' }
+      }
     },
   }
 })
