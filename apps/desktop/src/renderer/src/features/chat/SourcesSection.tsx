@@ -1,12 +1,12 @@
 import { useEffect, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import type { FolderAddResult } from '@shared/assistant-folders'
 import { chatSourcesOf, chatSourcesToKeep, chatWhatsAppModeOf, type ChatScope, type ChatSourceKind } from '@shared/chat'
-import { settingsPath } from '@shared/routes'
 import { WHATSAPP_RECENT_CHATS_MAX, WHATSAPP_RECENT_DAYS } from '@shared/whatsapp'
 import { useSettings } from '../../app/settingsStore'
 import { Switch } from '../../design/Switch'
 import { useEmail } from '../email/emailStore'
 import { useRedes } from '../redes/redesStore'
+import { AssistantFoldersList } from '../settings/AssistantFoldersList'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
 import { WhatsAppScopeSection } from './WhatsAppScopeSection'
 
@@ -19,11 +19,28 @@ const SOURCE_TEXT: Readonly<Record<ChatSourceKind, { name: string; description: 
   whatsapp: { name: 'WhatsApp', description: `As conversas com mensagem nos últimos ${WHATSAPP_RECENT_DAYS} dias (até ${WHATSAPP_RECENT_CHATS_MAX}), com o que está pendente de resposta.` },
   email: { name: 'Email', description: 'Os emails recebidos nos últimos 30 dias, com o que está pendente de resposta, e a busca em todas as pastas do servidor.' },
   redes: { name: 'Redes', description: 'Contas, as 10 últimas publicações com métricas e os comentários e mensagens não lidos.' },
-  // Contrato 165: o texto; contrato 167: a linha, logo depois do Email.
-  pastas: { name: 'Pastas', description: 'Arquivos das pastas que você escolheu em Configurações; só leitura' },
+  // Contrato 165: o texto; contrato 167: a linha, logo depois do Email; contrato 198: o texto do mockup 06.
+  pastas: { name: 'Pastas', description: 'Arquivos das pastas abaixo, as mesmas de Configurações › Claude; só leitura' },
   automations: { name: 'Automações', description: 'Agentes, agendamentos e as últimas 20 execuções.' },
   guide: { name: 'Guia do app', description: 'Cada tela, cada aba de Configurações, os atalhos e o que cada recurso faz.' },
   internet: { name: 'Internet', description: 'Busca na web quando a pergunta pedir. Os links aparecem na resposta.' },
+}
+
+/** O escopo com uma fonte ligada ou desligada. Só o que difere do padrão fica guardado (as desligadas e, da Redes e do Funil, a ligada). */
+function withSource(scope: ChatScope, kind: ChatSourceKind, on: boolean): ChatScope {
+  const next = chatSourcesToKeep({ ...(scope.sources ?? {}), [kind]: on })
+  const { sources: _sources, ...rest } = scope
+  return Object.keys(next).length ? { ...rest, sources: next } : rest
+}
+
+/**
+ * Contrato 198 (R14): adicionou ao menos uma pasta pelo Contexto com a fonte Pastas desligada → o escopo com ela ligada
+ * nesta conversa (o resto do escopo igual); senão `null` (nada muda). Sem DOM: testado em
+ * test/renderer/chat-pastas-contexto.test.tsx.
+ */
+export function scopeAfterFolderAdd(scope: ChatScope, result: FolderAddResult): ChatScope | null {
+  if (result.added.length === 0 || chatSourcesOf(scope).pastas) return null
+  return withSource(scope, 'pastas', true)
 }
 
 function SourceRow({ kind, checked, onChange, unavailable }: { kind: ChatSourceKind; checked: boolean; onChange: (checked: boolean) => void; unavailable?: ReactNode }) {
@@ -61,20 +78,15 @@ export function SourcesSection({ scope, onScope }: { scope: ChatScope; onScope: 
   const hasEmail = useEmail((state) => (state.accounts?.length ?? 0) > 0)
   // Contrato 76: as redes só aparecem com conta do Instagram.
   const hasRedes = useRedes((state) => (state.state?.accounts.length ?? 0) > 0)
-  // Contrato 167: sem pasta escolhida, a linha das Pastas fica desabilitada e leva às Configurações › Claude.
+  // Contrato 167: sem pasta escolhida, a linha das Pastas fica desabilitada. Contrato 198: a lista e o "Adicionar pasta…"
+  // ficam logo abaixo dela, sem precisar ir às Configurações › Claude.
   const hasFolders = useSettings((state) => state.settings.assistant.folders.length > 0)
-  const navigate = useNavigate()
 
   useEffect(() => {
     if (connected) void useWhatsApp.getState().loadChats()
   }, [connected])
 
-  const toggle = (kind: ChatSourceKind, on: boolean): void => {
-    // Só o que difere do padrão fica guardado (as desligadas e, da Redes e do Funil, a ligada).
-    const next = chatSourcesToKeep({ ...(scope.sources ?? {}), [kind]: on })
-    const { sources: _sources, ...rest } = scope
-    onScope(Object.keys(next).length ? { ...rest, sources: next } : rest)
-  }
+  const toggle = (kind: ChatSourceKind, on: boolean): void => onScope(withSource(scope, kind, on))
   const pickMode = (next: 'recent' | 'chosen'): void => {
     const { whatsappMode: _mode, whatsappChats: _chats, whatsappDays: _days, ...rest } = scope
     onScope(next === 'recent' ? rest : { ...rest, whatsappMode: 'chosen' })
@@ -116,26 +128,17 @@ export function SourcesSection({ scope, onScope }: { scope: ChatScope; onScope: 
         </>
       )}
       {hasEmail && <SourceRow kind="email" checked={sources.email} onChange={(on) => toggle('email', on)} />}
-      <SourceRow
-        kind="pastas"
-        checked={sources.pastas}
-        onChange={(on) => toggle('pastas', on)}
-        unavailable={
-          hasFolders ? undefined : (
-            <>
-              Nenhuma pasta escolhida ·{' '}
-              <button
-                type="button"
-                data-action="chat-source-pastas-settings"
-                onClick={() => void navigate(settingsPath('claude'))}
-                className="no-drag text-accent underline decoration-1 underline-offset-3 hover:text-title"
-              >
-                Configurações
-              </button>
-            </>
-          )
-        }
-      />
+      <SourceRow kind="pastas" checked={sources.pastas} onChange={(on) => toggle('pastas', on)} unavailable={hasFolders ? undefined : 'Nenhuma pasta escolhida'} />
+      {/* Contrato 198 (mockup 06): a lista de Configurações › Claude aqui mesmo; adicionar liga a fonte nesta conversa. */}
+      <div data-chat-folders-block>
+        <AssistantFoldersList
+          variant="contexto"
+          onAdded={(result) => {
+            const next = scopeAfterFolderAdd(scope, result)
+            if (next) onScope(next)
+          }}
+        />
+      </div>
       {hasRedes && <SourceRow kind="redes" checked={sources.redes} onChange={(on) => toggle('redes', on)} />}
       <SourceRow kind="automations" checked={sources.automations} onChange={(on) => toggle('automations', on)} />
       <SourceRow kind="guide" checked={sources.guide} onChange={(on) => toggle('guide', on)} />
