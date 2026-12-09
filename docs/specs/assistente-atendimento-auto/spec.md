@@ -1,5 +1,5 @@
 ---
-status: aguardando-aprovacao
+status: aprovada
 feature: assistente-atendimento-auto
 tipo: spec
 data: 2026-12-09
@@ -7,6 +7,8 @@ semana: 2026-W50
 ---
 
 # Spec — O Assistente liga o atendimento numa conversa e põe em "Responder sozinho"
+
+Aprovada pelo Andrew em 09/12/2026 ("Aprovo, segue"), incluindo a troca da N3 da spec de 23/11.
 
 ## Problema e objetivo
 Em 09/12/2026 o Andrew pediu ao Assistente um agente "se passando por mim" na conversa do Instituto Daryus para

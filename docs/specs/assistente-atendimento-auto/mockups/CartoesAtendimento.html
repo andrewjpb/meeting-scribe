@@ -1,0 +1,225 @@
+<!doctype html>
+<!-- Mockup estático da feature assistente-atendimento-auto (09/12/2026, semana 2026-W50). Sete quadros de 1120×740:
+     CartoesAtendimento.html?only=A|B|C|D|E|F|G mostra um quadro só, sem moldura (usado por gerar-png.sh com o Chrome headless).
+     Estende o molde docs/specs/_archive/assistente-cria-atendimento/mockups/CartaoAtendimento.html (cartão "Criar agente de
+     atendimento") com Modo, aviso de risco, "Apresenta-se como assistente" e a linha dos padrões, e desenha o cartão novo
+     "Atendimento da conversa". Dados fictícios. Ícones lucide (traço 1,5). Editar à mão é ok. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Cartões de atendimento</title>
+<script>(function(){var m=location.search.match(/only=([A-G])/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<style>
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1120px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{columns:2;font-size:13px;line-height:1.7;color:#061A3D}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1120px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+/* marcação do que é novo: só na prancha, nunca nos PNGs */
+html:not(.only) .novo{outline:1px dashed var(--accent);outline-offset:2px}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,0.28)}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;width:1120px;height:740px;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app p,.app h1,.app h2,.app ul,.app ol{margin:0;padding:0}
+.app ul,.app ol{list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+
+/* barra lateral, nível raiz (SidebarStack, densa: linhas de 32) */
+.side{flex:0 0 224px;width:224px;height:740px;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}
+.srow.on{background:var(--side-active);color:var(--side-text)}
+.srow .n{font-size:12px;line-height:16px;font-weight:500;color:var(--side-text)}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* Assistente */
+.conv{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:740px;background:var(--bg)}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h1{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:12px 24px 12px;display:flex;flex-direction:column;justify-content:flex-end}
+.cscroll.anc{justify-content:flex-start}
+.msgs{width:100%;max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.um{display:flex;justify-content:flex-end}
+.um p{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised)}
+.ans{max-width:72ch;font-size:14px;line-height:22px;color:var(--text)}
+.foot{font-size:12px;line-height:16px;color:var(--text-faint)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:12px;color:var(--text-muted)}
+.comp{flex:none;padding:0 24px 16px}
+.cbox{max-width:720px;margin:0 auto;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ph2{padding:10px 12px 14px;font-size:14px;color:var(--text-faint);border-bottom:1px solid var(--line)}
+.crow{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.dd{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 8px 0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;color:var(--text);white-space:nowrap}
+.dd .ic{color:var(--text-muted)}
+.dd.sm{height:28px;font-size:12px;padding:0 6px}
+
+/* controles do design (Button 32, Segmented 28, Switch 36×20) */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.sm2{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.btn.dis{opacity:.5}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden}
+.seg span{height:26px;padding:0 12px;display:flex;align-items:center;font-size:13px;background:var(--bg-raised);color:var(--text);white-space:nowrap}
+.seg span+span{border-left:1px solid var(--line-strong)}
+.seg span.on{background:var(--title);color:var(--bg);font-weight:500}
+.cb{flex:none;width:16px;height:16px;display:flex;align-items:center;justify-content:center;border:1px solid var(--text-faint);border-radius:3px;background:var(--bg-raised);color:transparent}
+.cb.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note .ic{margin-top:2px;color:var(--text-muted)}
+
+/* cartões (ActionCards: CARD, FIELD, Outcome, DismissButton) */
+.card{display:flex;flex-direction:column;gap:8px;width:100%;max-width:530px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cardt{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.cardt .ic{color:var(--text-muted)}
+.cardt .ct{margin-left:auto;font-size:12px;line-height:16px;font-weight:400;color:var(--text-muted)}
+.flds{display:flex;flex-direction:column;gap:4px;padding-left:22px}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) 120px;column-gap:16px}
+.fld{display:flex;flex-direction:column;gap:2px}
+.fll{font-size:12px;line-height:16px;color:var(--text-muted)}
+.flv{font-size:13px;line-height:20px;color:var(--text)}
+.crw{display:flex;flex-direction:column;gap:8px;margin-left:22px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;line-height:20px}
+.crl{display:flex;align-items:flex-start;gap:8px;color:var(--text)}
+.crl .cb{margin-top:2px}
+.bind{display:flex;flex-direction:column;gap:6px;padding-left:24px}
+.grp.in{flex-direction:row;align-items:center;gap:12px}
+.grp.in .lbl{width:44px;flex:none}
+.grp{display:flex;flex-direction:column;gap:4px}
+.swr{display:flex;flex-direction:column;gap:2px}
+.swt{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px;color:var(--text)}
+.hint{font-size:12px;line-height:16px;color:var(--text-muted)}
+.risk{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:4px;font-weight:500;color:var(--title)}
+.brow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:22px;padding-top:2px}
+.body{display:flex;flex-direction:column;gap:8px;padding-left:22px}
+.hd{display:grid;grid-template-columns:52px minmax(0,1fr);row-gap:2px;align-items:baseline}
+.hd .v{font-size:13px;line-height:20px;color:var(--text)}
+.hd .v.off{color:var(--text-muted)}
+.out{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted);padding-left:22px}
+.out .dot{color:var(--text-faint)}
+.sepn{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px dashed var(--line-strong)}
+.sepn p{font-size:12px;line-height:16px;font-weight:500;color:var(--text-faint)}
+</style></head><body><div class="canvas">
+<div class="doc"><h1>O Assistente liga o atendimento numa conversa</h1>
+<p class="sub">Mockup da feature <code>assistente-atendimento-auto</code> (spec <code>docs/specs/assistente-atendimento-auto/spec.md</code>, seções B e C e “Telas de impacto”), 09/12/2026, semana 2026-W50. Estende o cartão “Criar agente de atendimento” de 23/11 (<code>_archive/assistente-cria-atendimento/mockups/</code>) e desenha o cartão novo “Atendimento da conversa”. Textos do painel do atendimento (<code>AtendimentoPanel.tsx</code>, <code>AtendimentoRisk.tsx</code>) e padrões de <code>ATENDIMENTO_BINDING_DEFAULTS</code>. Dados fictícios. Só tokens de <code>tokens.css</code>, raio ≤ 6, sem sombra, Helvetica Neue, ícones lucide. Quadros de 1120×740; PNGs em <code>png/</code>. O tracejado azul marca o que é novo (só na prancha).</p>
+<h2>Quadros</h2><span class="bar"></span>
+<div class="idx"><p>01 · Criar agente, modo Rascunho</p><p>02 · Criar agente, Responder sozinho com o aviso</p><p>03 · Criar agente, risco aceito</p><p>04 · Atendimento da conversa: ligar em Rascunho</p><p>05 · Atendimento da conversa: passar para Responder sozinho</p><p>06 · Aplicado e, depois, desligar</p><p>07 · Quadro 02 no tema escuro</p></div></div>
+<div id="frames"></div>
+</div>
+<script>
+const IC={"house":"<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"/><path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>","layout-dashboard":"<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>","bell":"<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>","notebook-text":"<path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M9.5 8h5\"/><path d=\"M9.5 12H16\"/><path d=\"M9.5 16H14\"/>","square-check":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"m16 9-5.5 5.5L8 12\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>","funnel":"<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>","at-sign":"<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8\"/>","bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","smartphone":"<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>","settings":"<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","lock":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>","headset":"<path d=\"M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Zm0 0a9 9 0 1 1 18 0m0 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z\"/><path d=\"M21 16v2a4 4 0 0 1-4 4h-5\"/>","triangle-exclamation-point":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","brain":"<path d=\"M12 18V5\"/><path d=\"M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4\"/><path d=\"M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294\"/><path d=\"M17.996 5.125a4 4 0 012.526 5.77\"/><path d=\"M18 18a4 4 0 002-7.465\"/><path d=\"M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517\"/><path d=\"M6 18a4 4 0 01-2-7.465\"/><path d=\"M6.004 5.125a4 4 0 00-2.526 5.77\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","panel-right":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>"};
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+var LOGO='<svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg>';
+var NAV=[['house','Início'],['layout-dashboard','Boards'],['bell','Notificações','3'],['notebook-text','Reuniões'],['square-check','Tarefas','2'],['sparkles','Assistente'],['mail','Email','12'],['funnel','Funil'],['at-sign','Redes','1'],['bot','Automações'],['smartphone','WhatsApp','4'],['settings','Configurações']];
+function side(){
+  var r='<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+LOGO+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav>';
+  NAV.forEach(function(n){r+='<div class="srow'+(n[1]==='Assistente'?' on':'')+'">'+ic(n[0])+'<span class="fl">'+n[1]+'</span>'+(n[2]?'<span class="n tn">'+n[2]+'</span>':'')+'</div>';});
+  return r+'</nav><div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside>';
+}
+function screen(theme,title,msgs){
+  return '<div class="app '+theme+'">'+side()+'<main class="conv"><header class="chh"><h1 class="fl">'+title+'</h1><span class="chip">Todas as reuniões (12)</span><span class="chip">Sonnet</span><span class="chip">'+ic('panel-right',14)+'Contexto</span></header>'+
+  '<div class="cscroll"><ol class="msgs">'+msgs+'</ol></div>'+
+  '<div class="comp"><div class="cbox"><div class="ph2">Pergunte ou peça algo…</div><div class="crow"><span class="dd sm">Sonnet'+ic('chevron-down',14)+'</span><span class="dd sm">Todas as reuniões (12)'+ic('chevron-down',14)+'</span><span class="btn sec sm2">'+ic('brain',14)+'Pensar mais</span><span class="sp"></span><span class="btn pri dis">'+ic('arrow-up',14)+'Enviar</span></div></div></div></main></div>';
+}
+function um(t){return '<li class="um"><p>'+t+'</p></li>';}
+function am(intro,body,tail){return '<li class="am">'+(intro?'<div class="ans"><p>'+intro+'</p></div>':'')+body+(tail===false?'':'<p class="foot tn">Sonnet · 5 s · 11,2 mil entrada · 520 saída · US$ 0,05</p><div style="display:flex;gap:4px;padding-top:6px;border-top:1px solid var(--line)"><span class="qb">'+ic('copy',14)+'Copiar</span><span class="qb">'+ic('rotate-ccw',14)+'Refazer</span></div>')+'</li>';}
+
+/* textos do app */
+var RISCO='O WhatsApp do app funciona com um cliente não oficial. Responder mensagens de forma automática aumenta a chance de o WhatsApp suspender ou bloquear o seu número, às vezes sem aviso.';
+var PADROES='Responde depois de 2 a 5 minutos · até 6 por hora · pausa 60 min quando você responde';
+var APRES_HINT='A primeira resposta do dia começa com “Aqui é o assistente”.';
+
+function seg(auto){return '<div class="grp in novo"><p class="lbl">Modo</p><div class="seg"><span'+(auto?'':' class="on"')+'>Rascunho para eu aprovar</span><span'+(auto?' class="on"':'')+'>Responder sozinho</span></div></div>';}
+function apres(on){return '<div class="swr novo"><div class="swt"><span>Apresenta-se como assistente</span><span class="sw'+(on?' on':'')+'"><i></i></span></div></div>';}
+function padroes(prefix){return '<p class="hint novo">'+(prefix||'')+PADROES+' · <span class="lnk">Ajustar no painel da conversa</span></p>';}
+function risco(ok){return '<div class="note novo">'+ic('triangle-exclamation-point')+'<p>'+RISCO+'</p></div><label class="risk novo"><span class="cb'+(ok?' on':'')+'">'+ic('check',12)+'</span><span>Entendo o risco e quero que ele envie sozinho</span></label>';}
+
+function cardCriar(auto,ok){
+  var dis=auto&&!ok;
+  return '<div class="card"><p class="cardt">'+ic('bot',14)+'<span>Criar agente de atendimento</span></p>'+
+  '<div class="flds"><div class="frow"><div class="fld"><p class="fll">Nome</p><p class="flv">Pesquisa de curso</p></div><div class="fld"><p class="fll">Modelo</p><p class="flv">Sonnet</p></div></div>'+
+  '<div class="fld"><p class="fll">Regras</p><p class="flv">Levantar valor, parcelas, duração, início e horário das aulas da pós em Gestão. Agradecer cada resposta. Passar para mim se pedirem matrícula ou pagamento.</p></div>'+
+  '<div class="fld"><p class="fll">Tom</p><p class="flv">Cordial e direto, de aluno interessado, sem formalidades.</p></div>'+
+  '<div class="fld"><p class="fll">Nunca diga ou prometa</p><p class="flv">Que vou me matricular, aceitar condição de pagamento ou passar dados meus.</p></div>'+
+  '</div>'+
+  '<div class="crw"><label class="crl"><span class="cb on">'+ic('check',12)+'</span><span>Atender a conversa com Instituto Exemplo <span class="mut tn">(+55 11 93120-4471)</span></span></label>'+
+  '<div class="bind">'+seg(auto)+apres(false)+padroes()+(auto?risco(ok):'')+'</div></div>'+
+  '<div class="brow"><span class="btn pri'+(dis?' dis':'')+'">'+ic('plus')+'Criar agente</span><span class="btn sec">'+ic('pencil')+'Editar</span><span class="qb">Descartar</span></div></div>';
+}
+function hojeDepois(h,d,hOff,dOff){return '<div class="hd novo"><p class="lbl">Hoje</p><p class="v'+(hOff?' off':'')+'">'+h+'</p><p class="lbl">Depois</p><p class="v'+(dOff?' off':'')+'">'+d+'</p></div>';}
+function cardConv(o){
+  var r='<div class="card novo"><p class="cardt">'+ic('headset',14)+'<span>Atendimento da conversa · Ana Souza</span><span class="ct tn">+55 11 98765-1020</span></p>';
+  if(o.done){return r+'<p class="out">'+ic('check',14)+'<span>'+o.done+'</span><span class="dot">·</span><span class="lnk">Abrir a conversa</span></p></div>';}
+  r+='<div class="body">'+hojeDepois(o.hoje,o.depois,o.hojeOff,o.depoisOff);
+  if(o.form){
+    r+='<div class="grp"><p class="lbl">Agente</p><span class="dd" style="width:280px">Pesquisa de curso'+ic('chevron-down',14)+'</span></div>'+seg(o.auto)+apres(false)+padroes(o.padroesPrefix);
+    if(o.auto) r+=risco(o.ok);
+  }
+  r+='</div><div class="brow"><span class="btn pri'+(o.auto&&!o.ok?' dis':'')+'">'+ic('check')+'Confirmar</span><span class="qb">Descartar</span></div></div>';
+  return r;
+}
+
+var U_RASC='Crie um agente para a conversa do Instituto Exemplo para levantar os dados do curso de pós em gestão: valor, duração, início e formato. Escreva como se fosse eu.';
+var U_AUTO=U_RASC.replace('Escreva como se fosse eu.','Escreva como se fosse eu e responda sozinho, sem eu aprovar.');
+var I_RASC='Montei o agente para levantar os dados do curso com o Instituto Exemplo. As regras estão inteiras no cartão; ele entra em Rascunho: propõe e você envia.';
+var I_AUTO='Montei o agente e deixei em Responder sozinho, como você pediu. Para valer, marque o aceite do risco no cartão.';
+
+var F=[
+ ['A','01-criar-rascunho','01 · Criar agente, modo Rascunho','A IA não ouviu “responda sozinho”, então propõe Rascunho (R3). Com a conversa marcada aparecem o Modo (Segmented de 28), “Apresenta-se como assistente” desligado (R6: a pessoa pediu que ele escrevesse como ela) e os padrões só para leitura com o atalho para o painel (R7). O texto antigo “Responder sozinho se liga no painel da conversa” sai.','t-light','Agente para o Instituto Exemplo',
+   function(){return um(U_RASC)+am(I_RASC,cardCriar(false,false));}],
+ ['B','02-criar-sozinho-risco','02 · Criar agente, Responder sozinho com o aviso','A pessoa pediu “responda sozinho”: o Modo vem em Responder sozinho, com o aviso do painel em Note e a caixa desmarcada (R4). “Criar agente” fica desabilitado até a própria pessoa marcar a caixa; o cartão nunca chega marcado.','t-light','Agente para o Instituto Exemplo',
+   function(){return um(U_AUTO)+am(I_AUTO,cardCriar(true,false));}],
+ ['C','03-criar-sozinho-aceito','03 · Criar agente, risco aceito','Caixa marcada pela pessoa: “Criar agente” habilita. No clique o main registra o aceite no mesmo arquivo do painel e só então grava o atendimento em modo automático (R5).','t-light','Agente para o Instituto Exemplo',
+   function(){return um(U_AUTO)+am(I_AUTO,cardCriar(true,true));}],
+ ['D','04-conversa-ligar-rascunho','04 · Atendimento da conversa: ligar em Rascunho','Cartão novo para um agente que já existe (R8): Hoje e Depois no formato do “Entra/Sai” dos boards, o agente num select de 32 com os agentes existentes, Modo, apresentação e os padrões que vão valer. Rascunho não pede aceite.','t-light','Ligar o agente na conversa da Ana',
+   function(){return um('Ligue o agente Pesquisa de curso na conversa da Ana Souza, em rascunho.')+am('A Ana Souza ainda não tem atendimento. Confira e confirme no cartão.',cardConv({hoje:'sem atendimento',hojeOff:true,depois:'Pesquisa de curso · Rascunho para eu aprovar',form:true,auto:false}));}],
+ ['E','05-conversa-sozinho-risco','05 · Atendimento da conversa: passar para Responder sozinho','Trocar o modo de um atendimento ligado (R8, R9): o mesmo aviso e a caixa desmarcada; “Confirmar” desabilitado. Os ajustes que a conversa já tem continuam e aparecem na linha só de leitura.','t-light','Ana Souza em Responder sozinho',
+   function(){return um('Deixe o agente da Ana Souza responder sozinho, sem eu aprovar.')+am('Hoje o agente da Ana está em Rascunho. Para passar a Responder sozinho, marque o aceite do risco no cartão.',cardConv({hoje:'Pesquisa de curso · Rascunho · atendendo',depois:'Pesquisa de curso · Responder sozinho',form:true,auto:true,ok:false,padroesPrefix:''}));}],
+ ['F','06-conversa-aplicado-e-desligar','06 · Aplicado e, depois, desligar','Em cima, o cartão do quadro 05 depois do Confirmar, com o resultado e “Abrir a conversa” (R11). Embaixo, outra resposta: o pedido de desligar mostra só Hoje e Depois, sem aviso de risco (R9).','t-light','Ana Souza em Responder sozinho',
+   function(){return um('Deixe o agente da Ana Souza responder sozinho, sem eu aprovar.')+am('',cardConv({done:'Atendimento ligado em Responder sozinho.'}),false)+'<li class="sepn"><p>Mockup · mais tarde, a pessoa pede “desligue o atendimento da Ana”</p></li>'+um('Desligue o atendimento da Ana Souza.')+am('O agente Pesquisa de curso está respondendo sozinho na conversa da Ana. Confirme no cartão para desligar.',cardConv({hoje:'Pesquisa de curso · Responder sozinho · atendendo',depois:'sem atendimento',depoisOff:true,form:false}));}],
+ ['G','07-criar-sozinho-risco-escuro','07 · Quadro 02 no tema escuro','Mesmos tokens no tema escuro: Note em --bg-sunken com a barra --title, caixa desmarcada e botão desabilitado.','t-dark','Agente para o Instituto Exemplo',
+   function(){return um(U_AUTO)+am(I_AUTO,cardCriar(true,false));}]
+];
+var out='';
+F.forEach(function(f){out+='<section class="bd" id="'+f[0]+'" data-png="'+f[1]+'"><h2>'+f[2]+'</h2><p class="cap">'+f[3]+'</p><span class="tag">'+f[1].toUpperCase()+'</span><div class="fr0">'+screen(f[4],f[5],f[6]())+'</div></section>';});
+document.getElementById('frames').outerHTML='<div style="display:flex;flex-direction:column;gap:56px">'+out+'</div>';
+if(window.__only){document.getElementById(window.__only).classList.add('sel');}
+/* rolagem: com a conversa maior que a área, mostra a última resposta do topo; se nem ela couber, o cartão inteiro do topo */
+function ancora(){[].forEach.call(document.querySelectorAll('.bd'),function(bd){if(window.__only&&!bd.classList.contains('sel'))return;var cs=bd.querySelector('.cscroll'),ms=bd.querySelector('.msgs');var area=cs.clientHeight-24;if(ms.offsetHeight<=area)return;cs.classList.add('anc');var ams=ms.querySelectorAll('.am'),am=ams[ams.length-1],cards=am.querySelectorAll('.card'),card=cards[cards.length-1];var y0=ms.getBoundingClientRect().top;var alvo=am.getBoundingClientRect().top-y0;if(card.getBoundingClientRect().bottom-am.getBoundingClientRect().top>area)alvo=card.getBoundingClientRect().top-y0;ms.style.transform='translateY('+(-alvo)+'px)';});}
+ancora();
+</script></body></html>
