@@ -370,6 +370,8 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
       'scribe:chat-action-event',
       'scribe:chat-action-funil',
       'scribe:chat-action-instagram-draft',
+      // Contrato 199: o cartão do PDF por link.
+      'scribe:chat-action-pdf',
       'scribe:chat-action-reminder',
       'scribe:chat-action-reminder-change',
       'scribe:chat-action-state',
@@ -420,6 +422,15 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     expect(calls).toEqual([])
     locked = false
     await expect(invoke('scribe:chat-attach-pick')).resolves.toBe('resposta')
+  })
+
+  it('contrato 199 (CA8): o cartão do PDF por link é recusado bloqueado, antes do handler (nada é baixado)', async () => {
+    locked = true
+    expect(WHEN_LOCKED['scribe:chat-action-pdf']).toBe('refused')
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:chat-action-pdf')?.(trusted, { chatId: 'c1', index: 1, actionId: 'a1' }))).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:chat-action-pdf')).resolves.toBe('resposta')
   })
 
   it('contrato 69: todos os canais das redes são recusados bloqueado, antes do handler', async () => {

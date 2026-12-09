@@ -152,6 +152,7 @@ import { scheduleWhen } from '../redes/redesFormat'
 import { useRedes } from '../redes/redesStore'
 import { macTimeZone } from '../schedules/TaskForm'
 import { BoardCriarCard, BoardEditarCard } from './BoardCards'
+import { PdfBaixarCard } from './PdfCards'
 import { QUIET_BUTTON } from './ChatMessages'
 import {
   aceiteAposMudanca,
@@ -2795,6 +2796,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'atendimento-agente-criar') return <AtendimentoCriarCard action={action} actionRef={actionRef} />
   // Contrato 193.
   if (action.kind === 'atendimento-conversa') return <AtendimentoConversaCard action={action} actionRef={actionRef} />
+  // Contrato 199.
+  if (action.kind === 'pdf-baixar') return <PdfBaixarCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />
 }
 
