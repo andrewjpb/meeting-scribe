@@ -30,8 +30,8 @@ export interface AtendimentoLogOptions {
 const codigo = (error: unknown): unknown => (error instanceof Error && 'code' in error ? error.code : undefined)
 
 /** A linha validada sem as chaves opcionais ausentes. */
-function toEntry({ messageId, reason, ...entry }: z.output<typeof atendimentoLogEntrySchema>): AtendimentoLogEntry {
-  return { ...entry, ...(messageId === undefined ? {} : { messageId }), ...(reason === undefined ? {} : { reason }) }
+function toEntry({ messageId, reason, motivo, ...entry }: z.output<typeof atendimentoLogEntrySchema>): AtendimentoLogEntry {
+  return { ...entry, ...(messageId === undefined ? {} : { messageId }), ...(reason === undefined ? {} : { reason }), ...(motivo === undefined ? {} : { motivo }) }
 }
 
 export function createAtendimentoLog({ dir }: AtendimentoLogOptions): AtendimentoLog {
