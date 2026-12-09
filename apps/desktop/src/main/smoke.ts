@@ -140,6 +140,13 @@
 // o clipe no campo, arrastar, colar e o clipe com o seletor substituto, as recusas e o limite de 8, a pergunta seguinte com o
 // PDF de antes, o anexo com uma ordem que o app recusa, as pastas pelo Contexto, o PDF por link (digitado e pelo cartão, com a
 // "rede" de `pdfLinks`) e a guarda que some com a conversa apagada. Os arquivos de teste nascem no `userData` do smoke.
+//
+// Contrato 208: entre o atendimento pelo Assistente e os anexos, o ritmo das respostas automáticas do WhatsApp
+// (`ritmoChecks`) com o WhatsApp falso e a escala de tempo do smoke: a seção de Configurações › Contas (Natural, Personalizado,
+// limites e silêncio), o painel da conversa (padrão e próprio), a sequência lida → digitando → mensagens curtas pela linha do
+// tempo do serviço falso, a resposta cortada quando a pessoa escreve no meio, o limite do dia e o silêncio com a notificação
+// e o motivo no histórico, o cartão do Assistente com a linha do ritmo e a proposta do Rascunho que sai inteira no clique.
+// Termina sem agente nem atendimento e com o ritmo padrão.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -223,9 +230,9 @@ import { originOf } from './security'
 import type { WhatsAppService } from './whatsapp/service'
 import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
 import type { AtendimentoStore } from './whatsapp/atendimento/store'
-import type { AtendimentoBinding, AtendimentoLogEntry } from '../shared/atendimento'
+import type { AtendimentoBinding, AtendimentoBindingInput, AtendimentoLogEntry } from '../shared/atendimento'
 import { ATENDIMENTO_BINDING_DEFAULTS, atendimentoBindingInputDe } from '../shared/atendimento'
-import { ritmoDeAte, ritmoEfetivo, ritmoFaixaCurta } from '../shared/whatsapp-ritmo'
+import { ritmoDeAte, ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_AVISO, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../shared/whatsapp-ritmo'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
 import { AGENTS_FILE } from './agents/store'
@@ -9430,14 +9437,21 @@ async function notificacoesEmailCheck(ctx: SmokeContext, watch: (win: BrowserWin
     const badge = Number(await evaluate<string>(contents, BADGE)) || 0
     const linhasWhatsApp = await evaluate<number>(contents, `document.querySelectorAll('[data-notificacao^="whatsapp:"]').length`)
     // Os prints com as duas origens e o ponteiro sobre a primeira linha de email (o hover mostra "Marcar como lida").
+    // Adendo A2 do contrato 208: as conversas do WhatsApp chegam à janela nova depois das linhas de email (`loadChats`) e
+    // empurram a lista para baixo; o ponteiro posto antes disso fica sobre outra linha e o hover não aparece. A posição é
+    // relida e o ponteiro reposto até o botão aparecer na primeira linha de email, dentro do mesmo prazo de 3 s.
     const pairar = async (target: WebContents): Promise<boolean> => {
-      const point = await evaluate<{ x: number; y: number } | null>(
-        target,
-        `(() => { const r = document.querySelector('[data-notificacao^="email:"]')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null })()`,
-      )
-      if (!point) return false
-      target.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y })
-      return waitFor(target, `getComputedStyle(document.querySelector('[data-notificacao^="email:"]').closest('li').querySelector('[data-notificacao-lida]')).opacity === '1'`, 3000)
+      const deadline = Date.now() + 3000
+      while (Date.now() < deadline) {
+        const point = await evaluate<{ x: number; y: number } | null>(
+          target,
+          `(() => { const r = document.querySelector('[data-notificacao^="email:"]')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null })()`,
+        )
+        if (!point) return false
+        target.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y })
+        if (await waitFor(target, `getComputedStyle(document.querySelector('[data-notificacao^="email:"]').closest('li').querySelector('[data-notificacao-lida]')).opacity === '1'`, 300)) return true
+      }
+      return false
     }
     const hoverClaro = await pairar(contents)
     await settle(contents)
@@ -19305,6 +19319,579 @@ async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: Brows
   }
 }
 
+/** Contrato 208: os checks do ritmo das respostas automáticas do WhatsApp, na ordem do roteiro. */
+const RITMO_CHECKS = [
+  'config',
+  'personalizado',
+  'painel',
+  'sequencia',
+  'meio',
+  'limiteDia',
+  'silencio',
+  'historico',
+  'cartao',
+  'cliqueSemRitmo',
+  'limpo',
+  'semEstilo',
+] as const
+/** Contrato 208: a mensagem que faz o modelo falso responder em dois parágrafos, e os dois que o envio divide. */
+const RITMO_LONGA = 'SMOKE-RITMO-LONGA a mesa ainda tem?'
+const RITMO_PARTES = ['Oi, Ana! Temos sim, a mesa de 6 lugares está disponível.', 'Para Campinas a entrega leva de 5 a 7 dias úteis, com frete grátis acima de R$ 1.500.'] as const
+/** Contrato 208: as mensagens do roteiro do ritmo, que nunca podem aparecer no detalhe dos checks. */
+const RITMO_TEXTOS = { meio: 'espera, outra coisa', bruno: 'Chegou o boleto de hoje?', bruno2: 'Consegue ver ainda hoje?', silencio: 'Ainda dá para entregar amanhã?', brunoFim: 'Vi aqui, depois respondo.' } as const
+/** Contrato 208: o agente do roteiro (o nome dos mockups). */
+const RITMO_AGENTE = 'Vendas da loja'
+/** Contrato 208 (D13): as partes do ritmo que não podem ter estilo em linha (`semEstilo`). */
+const RITMO_STYLED = `document.querySelectorAll('[data-whatsapp-ritmo] [style], [data-atendimento-ritmo] [style], [data-atendimento-card-ritmo] [style]').length`
+
+type RitmoTimelineItem = { kind: string; chatId: string; id?: string; ids?: string[] }
+
+/** Contrato 208: a linha do tempo do serviço falso (envio, "digitando…" e leitura, na ordem das chamadas). */
+async function waTimeline(ctx: SmokeContext): Promise<RitmoTimelineItem[]> {
+  const result = (await ctx.whatsapp.fake('timeline')) as { timeline?: RitmoTimelineItem[] }
+  return result.timeline ?? []
+}
+
+/** Contrato 208: a sequência de uma conversa sem os `paused` e com os `composing` seguidos juntados (o reforço do D5). */
+function ritmoSequencia(items: readonly RitmoTimelineItem[]): string[] {
+  const kinds: string[] = []
+  for (const item of items) {
+    if (item.kind === 'paused') continue
+    if (item.kind === 'composing' && kinds.at(-1) === 'composing') continue
+    kinds.push(item.kind)
+  }
+  return kinds
+}
+
+/** Contrato 208: o caminho e a âncora do roteador em memória (como o `funilRouterPath`, com o `hash`). */
+const ritmoRouterPath = (contents: WebContents): Promise<string> =>
+  evaluate<string>(
+    contents,
+    `(() => {
+      const main = document.querySelector('main[data-route]')
+      const key = main && Object.keys(main).find((name) => name.startsWith('__reactFiber$'))
+      let top = key ? main[key] : null
+      while (top?.return) top = top.return
+      const stack = top?.stateNode?.current ? [top.stateNode.current] : []
+      while (stack.length) {
+        const fiber = stack.pop()
+        const location = fiber.memoizedProps?.value?.location
+        if (location && typeof location.pathname === 'string') return location.pathname + (location.hash ?? '')
+        if (fiber.sibling) stack.push(fiber.sibling)
+        if (fiber.child) stack.push(fiber.child)
+      }
+      return ''
+    })()`,
+  )
+
+/** "HH:MM" da hora local deslocada em `hours`. */
+function ritmoHora(hours: number): string {
+  const date = new Date(Date.now() + hours * 3_600_000)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * Contrato 208 (whatsapp-ritmo), depois do `assistenteAtendimentoChecks` (que termina sem agente nem atendimento) e antes
+ * dos anexos, numa janela que troca de tema no lugar, com o WhatsApp falso, o `claude` falso pela linha de comando (o ACP
+ * falso no cartão) e a escala de tempo do smoke (1/60: atraso, leitura, "digitando…" e pausa entre partes acontecem aqui):
+ * - `config`: Configurações › Contas com a seção, o aviso, "Natural" marcado e a frase (prints claro e escuro, mockups 01 e
+ *   03); `personalizado`: 45 segundos a 3 minutos e o silêncio de 22:00 a 07:00 gravados pelo canal do ritmo, a frase de
+ *   "61 por hora" (print, mockup 02), e a volta a Natural sem silêncio;
+ * - `painel`: a conversa da Ana com o atendimento novo pelo painel, "Usar o ritmo padrão" ligado com a linha do Natural
+ *   (print, mockup 04), desligado com 1 a 3 minutos (print, mockup 05);
+ * - `sequencia`: "Rápido" com lida e divisão, a Ana em "Responder sozinho" no ritmo padrão: a linha do tempo é exatamente
+ *   lida, digitando, envio, digitando, envio, com os dois parágrafos da regra do modelo falso e uma linha `sent` (print,
+ *   mockup 07); `meio`: a Ana escreve depois da primeira parte e a segunda não sai (`cancelled`, e a mensagem nova é
+ *   respondida);
+ * - `limiteDia`: 1 resposta por dia pela tela; o Bruno não recebe nada, uma notificação "Limite do dia atingido." sem o texto
+ *   (a segunda mensagem não notifica de novo) e `rate-limited` com `motivo: 'dia'`; `silencio`: o silêncio em volta da hora
+ *   atual, a Ana sem resposta, "Horário de silêncio." e `out-of-hours` com `motivo: 'silencio'`;
+ * - `historico`: os dois motivos em Automações › Atendimento (print, mockup 08; a notificação do macOS do mockup é provada
+ *   pela lista de notificações do `limiteDia`);
+ * - `cartao`: o cartão "Criar agente de atendimento" em "Responder sozinho" com a linha do ritmo, as opções e as cinco linhas
+ *   do risco (print, mockup 06); "Mudar o ritmo" leva a `/configuracoes/contas#ritmo-whatsapp`;
+ * - `cliqueSemRitmo`: a proposta do Rascunho com dois parágrafos sai inteira numa mensagem só, sem lida, pelo "Enviar";
+ * - `limpo`: sem agente, sem atendimento, o ritmo de volta ao padrão e a conexão do Claude como estava; `semEstilo`: nenhum
+ *   estilo em linha nas partes do ritmo dos 8 prints e nenhuma violação de CSP no grupo.
+ * Os `detail` só com números e booleanos: nenhum nome de contato, texto de mensagem ou telefone.
+ */
+async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[], cspViolations: readonly CspViolation[]): Promise<void> {
+  const startedAt = Date.now()
+  const cspBefore = cspViolations.length
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  if (themeBefore !== 'system') await invoke("window.__scribeApi.invoke('scribe:settings-update', { theme: 'system' }).then(() => true)")
+  await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'cli' }).then(() => true)")
+  const step = async (name: (typeof RITMO_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  /** Os estilos em linha das partes do ritmo em cada print (o `semEstilo`). */
+  const styled: number[] = []
+  const shot = async (name: string): Promise<void> => {
+    await invoke(`document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    await settle(contents)
+    styled.push(await invoke<number>(RITMO_STYLED))
+    shots.push(await capture(win, ctx.outDir, name))
+  }
+  const ritmo = (): WhatsAppRitmoSettings => (readSettings(ctx.userDataDir).whatsappRitmo ?? DEFAULT_SETTINGS.whatsappRitmo) as WhatsAppRitmoSettings
+  const ritmoBefore = ritmo()
+  const SECTION = `document.querySelector('[data-settings-anchor="ritmo-whatsapp"]')`
+  const openRitmo = async (): Promise<boolean> => {
+    const tab = await openSettingsTab(contents, 'contas')
+    const shown = await waitFor(contents, SECTION, 8000)
+    await invoke(`${SECTION}?.scrollIntoView({ block: 'start' }), true`)
+    return tab && shown
+  }
+  /** Um campo de texto da seção: escreve e dá Enter (grava só sem problema). */
+  const campo = async (name: string, value: string): Promise<void> => {
+    await setValue(contents, `[data-whatsapp-ritmo-${name}]`, value)
+    await pressEnterIn(contents, `[data-whatsapp-ritmo-${name}]`)
+  }
+  const pressed = (preset: string): Promise<boolean> => invoke<boolean>(`document.querySelector('[data-whatsapp-ritmo-preset="${preset}"]')?.getAttribute('aria-pressed') === 'true'`)
+  const switchOn = (name: string): Promise<boolean> => invoke<boolean>(`document.querySelector('[data-whatsapp-ritmo-${name}] [role=switch]')?.getAttribute('aria-checked') === 'true'`)
+  const openAtendimentoTab = async (): Promise<boolean> => {
+    await clickNav(contents, 'automacoes')
+    await waitFor(contents, `${routeIs('automacoes')} && document.querySelector('#automations-tab-atendimento')`, 8000)
+    await clickSelector(contents, '#automations-tab-atendimento')
+    return waitFor(contents, `document.querySelector('[data-automations-tab="atendimento"] [data-atendimento-tab]')`, 8000)
+  }
+  const openChat = async (chatId: string): Promise<boolean> => {
+    await clickNav(contents, 'whatsapp')
+    await waitFor(contents, `${routeIs('whatsapp')} && document.querySelectorAll('[data-whatsapp-chat]').length === 3`, 8000)
+    await clickSelector(contents, `[data-whatsapp-chat="${chatId}"]`)
+    return waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${chatId}"] [data-whatsapp-message]')`, 8000)
+  }
+  const closePanel = async (): Promise<boolean> => {
+    if (await invoke<boolean>(`Boolean(document.querySelector('[data-wa-atendimento]'))`)) await clickSelector(contents, '[data-action="whatsapp-atendimento-close"]')
+    return waitFor(contents, `!document.querySelector('[data-wa-atendimento]')`)
+  }
+  const bindingOf = async (chatId: string): Promise<AtendimentoBinding | undefined> => (await ctx.atendimento.state()).bindings.find((item) => item.chatId === chatId)
+  const logOf = (chatId: string): Promise<AtendimentoLogEntry[]> =>
+    invoke<AtendimentoLogEntry[]>(`window.__scribeApi.invoke('scribe:atendimento-log-list', { chatId: '${chatId}' }).then((r) => (r.ok ? r.entries : []))`)
+  /** Grava o atendimento da conversa pelo canal do painel, a partir do que está gravado (ou dos padrões). */
+  const saveBinding = async (chatId: string, agentId: string, patch: Partial<AtendimentoBindingInput>): Promise<boolean> => {
+    const known = await bindingOf(chatId)
+    const base: AtendimentoBindingInput = known ? atendimentoBindingInputDe(known) : { chatId, agentId }
+    const saved = await api<{ ok: boolean }>('scribe:atendimento-binding-save', { ...base, agentId, enabled: true, ...patch })
+    return saved.ok
+  }
+  const limitNotices = (start: string): { chatId: string; body: string }[] => ctx.fixtures.whatsappNotify.notifications.filter((item) => item.body.startsWith(start))
+  let agentId = ''
+  let conversa = ''
+
+  try {
+    await step('config', async () => {
+      const inicioPadrao = JSON.stringify(ritmoBefore) === JSON.stringify(WHATSAPP_RITMO_DEFAULTS)
+      const aberta = await openRitmo()
+      const view = await invoke<{ aviso: string; frase: string; titulo: boolean }>(
+        `({ aviso: document.querySelector('[data-whatsapp-ritmo-aviso]')?.textContent ?? '', frase: document.querySelector('[data-whatsapp-ritmo-frase]')?.textContent ?? '', titulo: (${SECTION}?.textContent ?? '').includes('Ritmo das respostas automáticas') })`,
+      )
+      const natural = await pressed('natural')
+      const outros = !(await pressed('rapido')) && !(await pressed('calmo')) && !(await pressed('personalizado'))
+      const semPersonalizado = await invoke<boolean>(`!document.querySelector('[data-whatsapp-ritmo-min]') && !document.querySelector('[data-whatsapp-ritmo-max]')`)
+      const lida = await switchOn('lida')
+      const dividir = await switchOn('dividir')
+      const silencioDesligado = !(await switchOn('silencio'))
+      await shot('whatsapp-ritmo-config-natural-light')
+      nativeTheme.themeSource = 'dark'
+      const escuro = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+      await shot('whatsapp-ritmo-config-natural-dark')
+      nativeTheme.themeSource = 'light'
+      const claro = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+      const result = {
+        inicioPadrao,
+        secaoVisivel: aberta && view.titulo,
+        aviso: view.aviso === WHATSAPP_RITMO_AVISO,
+        natural: natural && outros,
+        frase: view.frase === 'Responde entre 2 e 5 minutos depois da mensagem.',
+        semPersonalizado,
+        lida,
+        dividir,
+        silencioDesligado,
+        temaNoLugar: escuro && claro,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('personalizado', async () => {
+      await clickSelector(contents, '[data-whatsapp-ritmo-preset="personalizado"]')
+      const campos = await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-min]') && document.querySelector('[data-whatsapp-ritmo-max]')`, 5000)
+      // O número antes da unidade: a troca da unidade grava na hora (45 segundos), sem passar por "2 segundos".
+      await setValue(contents, '[data-whatsapp-ritmo-min]', '45')
+      await setValue(contents, '[data-whatsapp-ritmo-min-unit]', 'segundos', 'change')
+      const minGravado = await waitFor(contents, `(document.querySelector('[data-whatsapp-ritmo-frase]')?.textContent ?? '').includes('45 segundos')`, 5000)
+      // O máximo já está em minutos (5, do Natural): só o número.
+      await campo('max', '3')
+      await waitFor(contents, `(document.querySelector('[data-whatsapp-ritmo-frase]')?.textContent ?? '') === 'Responde entre 45 segundos e 3 minutos depois da mensagem.'`, 5000)
+      await clickSelector(contents, '[data-whatsapp-ritmo-silencio] [role=switch]')
+      const horas = await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-silencio-inicio]') && document.querySelector('[data-whatsapp-ritmo-silencio-fim]')`, 5000)
+      await setValue(contents, '[data-whatsapp-ritmo-silencio-inicio]', '22:00')
+      await setValue(contents, '[data-whatsapp-ritmo-silencio-fim]', '07:00')
+      await pressEnterIn(contents, '[data-whatsapp-ritmo-silencio-fim]')
+      await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-silencio] [role=switch]')?.getAttribute('aria-checked') === 'true'`, 5000)
+      const settings = await api<{ whatsappRitmo?: WhatsAppRitmoSettings }>('scribe:settings-get')
+      const gravado = settings.whatsappRitmo
+      const pedido =
+        gravado?.preset === 'personalizado' &&
+        gravado.minSeconds === 45 &&
+        gravado.maxSeconds === 180 &&
+        gravado.quiet.enabled === true &&
+        gravado.quiet.start === '22:00' &&
+        gravado.quiet.end === '07:00'
+      // "61" em por hora: a frase junto do campo e nada gravado.
+      await campo('hora', '61')
+      const frase61 = await waitFor(contents, `[...document.querySelectorAll('[data-whatsapp-ritmo-problema]')].some((el) => el.textContent === 'Use um número de 1 a 60.')`, 5000)
+      const naoGravou = ritmo().maxPerHour === 30
+      await shot('whatsapp-ritmo-config-personalizado-light')
+      // O rascunho do campo volta ao gravado (senão a próxima gravação da seção seria recusada pela tela).
+      await campo('hora', '30')
+      const fraseSumiu = await waitFor(contents, `!document.querySelector('[data-whatsapp-ritmo-problema]')`, 5000)
+      await clickSelector(contents, '[data-whatsapp-ritmo-preset="natural"]')
+      await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-preset="natural"]')?.getAttribute('aria-pressed') === 'true'`, 5000)
+      await clickSelector(contents, '[data-whatsapp-ritmo-silencio] [role=switch]')
+      const voltou = await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-silencio] [role=switch]')?.getAttribute('aria-checked') === 'false' && !document.querySelector('[data-whatsapp-ritmo-min]')`, 5000)
+      const depois = ritmo()
+      const result = {
+        campos,
+        minGravado,
+        horas,
+        pedido,
+        frase: frase61,
+        naoGravou,
+        fraseSumiu,
+        voltaNatural: voltou && depois.preset === 'natural' && depois.minSeconds === 120 && depois.maxSeconds === 300 && !depois.quiet.enabled && depois.maxPerHour === 30,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('painel', async () => {
+      const saved = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: RITMO_AGENTE, instructions: ATENDIMENTO_RULES, model: 'haiku' })
+      agentId = saved.agent?.id ?? ''
+      const semAtendimento = !(await bindingOf(WA_ANA))
+      const aberta = await openChat(WA_ANA)
+      await clickSelector(contents, '[data-action="toggle-whatsapp-atendimento"]')
+      const painel = await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-atendimento-form]')`, 8000)
+      await setValue(contents, '[data-wa-atendimento] [data-atendimento-form] select', agentId, 'change')
+      await clickSelector(contents, '[data-atendimento-mode="auto"]')
+      const padraoLigado = await waitFor(contents, `document.querySelector('[data-atendimento-ritmo-padrao="on"] [data-action="atendimento-binding-ritmo"]')`)
+      const linha = await text(contents, '[data-atendimento-ritmo-padrao-linha]')
+      await shot('whatsapp-ritmo-painel-padrao-light')
+      await clickSelector(contents, '[data-action="atendimento-binding-ritmo"]')
+      const proprio = await waitFor(contents, `document.querySelector('[data-atendimento-ritmo-padrao="off"]') && document.querySelector('[data-atendimento-delay-min]')`)
+      await setValue(contents, '[data-atendimento-delay-min]', '1')
+      await setValue(contents, '[data-atendimento-delay-min-unit]', 'minutos', 'change')
+      await setValue(contents, '[data-atendimento-delay-max]', '3')
+      await setValue(contents, '[data-atendimento-delay-max-unit]', 'minutos', 'change')
+      await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+      // O aceite do risco já foi gravado pelo `atendimentoChecks`; se não estiver, a caixa aparece e é aceita aqui.
+      await waitFor(contents, `document.querySelector('[data-atendimento-saved]') || document.querySelector('[data-atendimento-risk]')`, 8000)
+      const riscoJaAceito = !(await invoke<boolean>(`Boolean(document.querySelector('[data-atendimento-risk]'))`))
+      if (!riscoJaAceito) {
+        await clickSelector(contents, '[data-atendimento-risk-check]')
+        await clickSelector(contents, '[data-action="atendimento-risk-accept"]')
+      }
+      const salvo = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+      const estado = await api<{ ok: boolean; state?: { bindings: AtendimentoBinding[] } }>('scribe:atendimento-state')
+      const binding = estado.state?.bindings.find((item) => item.chatId === WA_ANA)
+      await invoke(`document.querySelector('[data-atendimento-mode="draft"]')?.closest('fieldset')?.scrollIntoView({ block: 'start' }), true`)
+      await shot('whatsapp-ritmo-painel-proprio-light')
+      const result = {
+        agente: saved.ok && Boolean(agentId),
+        semAtendimento,
+        conversaAberta: aberta && painel,
+        padraoLigado,
+        linhaNatural: linha === 'Natural: responde em 2 a 5 min, em mensagens curtas',
+        proprio,
+        salvo,
+        riscoJaAceito,
+        gravado: binding?.ritmo === 'proprio' && binding.delayMinSeconds === 60 && binding.delayMaxSeconds === 180 && binding.mode === 'auto' && binding.enabled === true && binding.agentId === agentId,
+      }
+      // O risco aceito antes não é exigência do contrato (só informa); o resto é.
+      const { riscoJaAceito: _risco, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('sequencia', async () => {
+      const fechado = await closePanel()
+      await openRitmo()
+      await clickSelector(contents, '[data-whatsapp-ritmo-preset="rapido"]')
+      const rapido = await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-preset="rapido"]')?.getAttribute('aria-pressed') === 'true'`, 5000)
+      const configurado = rapido && ritmo().preset === 'rapido' && ritmo().markRead && ritmo().split && (await switchOn('lida')) && (await switchOn('dividir'))
+      // O ritmo padrão; o limite da conversa no teto do vínculo, para as respostas dos grupos anteriores na mesma hora não
+      // barrarem esta (o limite por hora da conversa não é o que este passo prova).
+      const vinculo = await saveBinding(WA_ANA, agentId, { mode: 'auto', ritmo: 'padrao', maxPerHour: 30 })
+      const logBefore = (await logOf(WA_ANA)).filter((entry) => entry.action === 'sent').length
+      const timelineBefore = (await waTimeline(ctx)).length
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      await openChat(WA_ANA)
+      const recebida = (await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_LONGA })) as { id?: string }
+      await waSentTo(ctx, WA_ANA, sentBefore + 2, 20_000)
+      // Um segundo a mais: "exatamente" quer dizer que nada sai depois.
+      await wait(1000)
+      const novos = (await waTimeline(ctx)).slice(timelineBefore).filter((item) => item.chatId === WA_ANA)
+      const ordem = ritmoSequencia(novos)
+      const enviados = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const lida = novos.find((item) => item.kind === 'read')
+      const linhasSent = (await logOf(WA_ANA)).filter((entry) => entry.action === 'sent').length - logBefore
+      const baloes = await waitFor(
+        contents,
+        `${JSON.stringify(RITMO_PARTES)}.every((texto) => [...document.querySelectorAll('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message][data-from-me="true"] [data-whatsapp-text]')].some((el) => el.textContent === texto))`,
+        8000,
+      )
+      await shot('whatsapp-ritmo-conversa-curtas-light')
+      const result = {
+        fechado,
+        configurado,
+        vinculo,
+        ordem: JSON.stringify(ordem) === JSON.stringify(['read', 'composing', 'sent', 'composing', 'sent']),
+        partes: enviados.length,
+        textos: enviados.length === 2 && enviados[0]?.text === RITMO_PARTES[0] && enviados[1]?.text === RITMO_PARTES[1],
+        lidaDaMensagem: Boolean(recebida.id) && JSON.stringify(lida?.ids ?? []) === JSON.stringify([recebida.id]),
+        linhasSent,
+        baloes,
+      }
+      return { ok: result.fechado && result.configurado && result.vinculo && result.ordem && result.partes === 2 && result.textos && result.lidaDaMensagem && result.linhasSent === 1 && result.baloes, detail: JSON.stringify(result) }
+    })
+
+    await step('meio', async () => {
+      const logBefore = await logOf(WA_ANA)
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const timelineBefore = (await waTimeline(ctx)).length
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_LONGA })
+      // Assim que a primeira parte sai, a Ana escreve (a janela até a segunda é a pausa e o "digitando…" dela).
+      let primeira = false
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline) {
+        if ((await waTimeline(ctx)).slice(timelineBefore).some((item) => item.chatId === WA_ANA && item.kind === 'sent')) {
+          primeira = true
+          break
+        }
+        await wait(20)
+      }
+      if (primeira) await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_TEXTOS.meio })
+      await wait(3000)
+      const enviados = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const segunda = enviados.some((item) => item.text === RITMO_PARTES[1])
+      const novas = (await logOf(WA_ANA)).filter((entry) => !logBefore.some((known) => JSON.stringify(known) === JSON.stringify(entry)))
+      const cancelada = novas.some((entry) => entry.action === 'cancelled' && entry.reason === 'a pessoa escreveu no meio; o resto da resposta não saiu')
+      // N5: a mensagem nova segue o atraso normal e ganha resposta nova (a confirmação de sempre do modelo falso).
+      const respondida = (await waSentTo(ctx, WA_ANA, sentBefore + 2, 15_000)).slice(sentBefore).some((item) => item.text === ATENDIMENTO_REPLY)
+      const result = { primeiraParte: primeira && enviados[0]?.text === RITMO_PARTES[0], segundaNaoSaiu: !segunda, cancelada, novaRespondida: respondida }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('limiteDia', async () => {
+      await openRitmo()
+      await campo('dia', '1')
+      const gravouDia = Date.now() + 5000
+      while (Date.now() < gravouDia && ritmo().maxPerDay !== 1) await wait(50)
+      const umPorDia = ritmo().maxPerDay === 1
+      const vinculo = await saveBinding(WA_BRUNO, agentId, { mode: 'auto', ritmo: 'padrao' })
+      const timelineBefore = (await waTimeline(ctx)).length
+      const notificacoesAntes = limitNotices('Limite do dia atingido.').length
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: RITMO_TEXTOS.bruno })
+      await wait(3000)
+      const doBruno = (await waTimeline(ctx)).slice(timelineBefore).filter((item) => item.chatId === WA_BRUNO)
+      const nadaSaiu = !doBruno.some((item) => item.kind === 'sent' || item.kind === 'read')
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: RITMO_TEXTOS.bruno2 })
+      await wait(2000)
+      const notas = limitNotices('Limite do dia atingido.').slice(notificacoesAntes)
+      const linhas = (await logOf(WA_BRUNO)).filter((entry) => entry.action === 'rate-limited' && entry.motivo === 'dia')
+      const nadaSaiuDepois = !(await waTimeline(ctx)).slice(timelineBefore).some((item) => item.chatId === WA_BRUNO && (item.kind === 'sent' || item.kind === 'read'))
+      await openRitmo()
+      await campo('dia', '80')
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && ritmo().maxPerDay !== 80) await wait(50)
+      const result = {
+        umPorDia,
+        vinculo,
+        nadaSaiu: nadaSaiu && nadaSaiuDepois,
+        notificacoes: notas.length,
+        paraOBruno: notas.every((item) => item.chatId === WA_BRUNO),
+        textoNaNotificacao: notas.some((item) => item.body.includes(RITMO_TEXTOS.bruno) || item.body.includes(RITMO_TEXTOS.bruno2)),
+        linhaDia: linhas.length >= 1,
+        voltaA80: ritmo().maxPerDay === 80,
+      }
+      return {
+        ok: result.umPorDia && result.vinculo && result.nadaSaiu && result.notificacoes === 1 && result.paraOBruno && !result.textoNaNotificacao && result.linhaDia && result.voltaA80,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('silencio', async () => {
+      await openRitmo()
+      await clickSelector(contents, '[data-whatsapp-ritmo-silencio] [role=switch]')
+      await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-silencio-inicio]')`, 5000)
+      const inicio = ritmoHora(-1)
+      const fim = ritmoHora(1)
+      await setValue(contents, '[data-whatsapp-ritmo-silencio-inicio]', inicio)
+      await setValue(contents, '[data-whatsapp-ritmo-silencio-fim]', fim)
+      await pressEnterIn(contents, '[data-whatsapp-ritmo-silencio-fim]')
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && !(ritmo().quiet.enabled && ritmo().quiet.start === inicio && ritmo().quiet.end === fim)) await wait(50)
+      const ligado = ritmo().quiet.enabled && ritmo().quiet.start === inicio && ritmo().quiet.end === fim
+      const timelineBefore = (await waTimeline(ctx)).length
+      const notificacoesAntes = limitNotices('Horário de silêncio.').length
+      const logBefore = await logOf(WA_ANA)
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_TEXTOS.silencio })
+      await wait(3000)
+      const nadaSaiu = !(await waTimeline(ctx)).slice(timelineBefore).some((item) => item.chatId === WA_ANA && (item.kind === 'sent' || item.kind === 'read' || item.kind === 'composing'))
+      const notas = limitNotices('Horário de silêncio.').slice(notificacoesAntes)
+      const novas = (await logOf(WA_ANA)).filter((entry) => !logBefore.some((known) => JSON.stringify(known) === JSON.stringify(entry)))
+      await clickSelector(contents, '[data-whatsapp-ritmo-silencio] [role=switch]')
+      const desligado = await waitFor(contents, `document.querySelector('[data-whatsapp-ritmo-silencio] [role=switch]')?.getAttribute('aria-checked') === 'false'`, 5000)
+      const result = {
+        ligado,
+        nadaSaiu,
+        notificacoes: notas.length,
+        textoNaNotificacao: notas.some((item) => item.body.includes(RITMO_TEXTOS.silencio)),
+        linhaSilencio: novas.some((entry) => entry.action === 'out-of-hours' && entry.motivo === 'silencio'),
+        desligado: desligado && !ritmo().quiet.enabled,
+      }
+      return { ok: result.ligado && result.nadaSaiu && result.notificacoes === 1 && !result.textoNaNotificacao && result.linhaSilencio && result.desligado, detail: JSON.stringify(result) }
+    })
+
+    await step('historico', async () => {
+      const aba = await openAtendimentoTab()
+      const linha = (chatId: string, action: string, motivo: string): string =>
+        `[...document.querySelectorAll('[data-atendimento-log-row="${action}"][data-atendimento-log-chat="${chatId}"]')].find((row) => row.querySelector('[data-atendimento-log-motivo="${motivo}"]'))`
+      const linhas = await waitFor(contents, `${linha(WA_BRUNO, 'rate-limited', 'dia')} && ${linha(WA_ANA, 'out-of-hours', 'silencio')}`, 8000)
+      const view = await invoke<{ dia: string[]; silencio: string[] }>(
+        `(() => { const cells = (row) => (row ? [...row.cells].map((cell) => cell.textContent) : []); return { dia: cells(${linha(WA_BRUNO, 'rate-limited', 'dia')}), silencio: cells(${linha(WA_ANA, 'out-of-hours', 'silencio')}) } })()`,
+      )
+      await evaluate(contents, `document.querySelector('[data-atendimento-log]')?.scrollIntoView({ block: 'start' }), true`)
+      await shot('whatsapp-ritmo-historico-motivos-light')
+      const result = {
+        aba,
+        linhas,
+        limiteAtingido: view.dia[3] === 'Limite atingido' && view.dia[4] === 'Limite do dia atingido: passei a conversa para você',
+        horarioDeSilencio: view.silencio[3] === 'Horário de silêncio' && view.silencio[4] === 'Horário de silêncio: passei a conversa para você',
+        naoForaDoHorario: view.silencio[3] !== 'Fora do horário',
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('cartao', async () => {
+      // O cartão de uma conversa sem atendimento (sem o aviso de "já atendida"): os atendimentos daqui saem antes.
+      for (const chatId of [WA_ANA, WA_BRUNO]) await api('scribe:atendimento-binding-delete', { chatId })
+      // O ritmo de volta ao padrão (Natural, o do mockup 06) depois do "Rápido" da sequência, pelo canal do ritmo.
+      await api('scribe:whatsapp-ritmo-save', WHATSAPP_RITMO_DEFAULTS)
+      await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'acp' }).then(() => true)")
+      const acpStatus = await api<{ state?: string }>('scribe:acp-status')
+      if (acpStatus.state !== 'installed') await api('scribe:acp-install')
+      const naturalAntes = JSON.stringify(ritmo()) === JSON.stringify(WHATSAPP_RITMO_DEFAULTS)
+      await showAssistantLevel(contents)
+      await clickSelector(contents, '[data-action="chat-new"]')
+      await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+      const asked = await askChat(contents, ASSISTENTE_ATENDIMENTO_SOZINHO)
+      conversa = await invoke<string>(`document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+      const card = `[...document.querySelectorAll('[data-chat-action="atendimento-agente-criar"]')].at(-1)`
+      const shown = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const view = await invoke<{ modo: string; ritmo: string; opcoes: string; linhas: string[]; link: boolean }>(
+        `(() => { const c = ${card}; return { modo: c?.querySelector('[data-atendimento-card-modo][aria-pressed="true"]')?.textContent ?? '', ritmo: c?.querySelector('[data-atendimento-card-ritmo]')?.textContent ?? '', opcoes: c?.querySelector('[data-atendimento-card-opcoes]')?.textContent ?? '', linhas: [...(c?.querySelectorAll('[data-atendimento-card-risco-lista] li') ?? [])].map((li) => li.textContent), link: Boolean(c?.querySelector('[data-atendimento-card-ritmo] [data-action="chat-action-atendimento-ritmo"]')) } })()`,
+      )
+      await invoke(`(${card})?.scrollIntoView({ block: 'end' }), true`)
+      await shot('whatsapp-ritmo-cartao-criar-light')
+      await invoke(`${card}?.querySelector('[data-action="chat-action-atendimento-ritmo"]')?.click(), true`)
+      const naSecao = await waitFor(contents, `${routeIs('configuracoes')} && ${SECTION}`, 8000)
+      const rotaLida = await ritmoRouterPath(contents)
+      const visivel = await waitFor(
+        contents,
+        `(() => { const s = document.querySelector('[data-settings-scroll]')?.getBoundingClientRect(); const b = ${SECTION}?.getBoundingClientRect(); return Boolean(s && b && b.top >= s.top - 1 && b.top < s.bottom) })()`,
+        5000,
+      )
+      const result = {
+        resposta: asked.done,
+        naturalAntes,
+        cartao: shown,
+        sozinho: view.modo === 'Responder sozinho',
+        linhaDoRitmo: view.ritmo === 'Ritmo padrão: responde em 2 a 5 min, em mensagens curtas · Mudar o ritmo' && view.link,
+        opcoes: view.opcoes === 'Até 6 respostas por hora · pausa 60 min quando você responde · Ajustar no painel da conversa',
+        risco:
+          JSON.stringify(view.linhas) ===
+          JSON.stringify([
+            'espera de 2 a 5 minutos antes de responder;',
+            'marca como lida e “lê” por alguns segundos;',
+            'mostra “digitando…” antes de enviar;',
+            'manda respostas longas em até 3 mensagens curtas;',
+            'responde no máximo 6 vezes por hora.',
+          ]),
+        rota: naSecao && rotaLida === '/configuracoes/contas#ritmo-whatsapp',
+        secaoNaTela: visivel,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('cliqueSemRitmo', async () => {
+      await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'cli' }).then(() => true)")
+      const vinculo = await saveBinding(WA_ANA, agentId, { mode: 'draft', ritmo: 'padrao', maxPerHour: 30 })
+      const comLidaEDivisao = ritmo().markRead && ritmo().split
+      await openChat(WA_ANA)
+      const timelineBefore = (await waTimeline(ctx)).length
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_LONGA })
+      const inteiro = RITMO_PARTES.join('\n\n')
+      const proposta = await waitFor(contents, `document.querySelector('[data-atendimento-proposal] [data-atendimento-proposal-text]')?.value === ${JSON.stringify(inteiro)}`, 20_000)
+      const nadaAntesDoClique = (await waSentTo(ctx, WA_ANA)).length === sentBefore
+      await clickSelector(contents, '[data-action="atendimento-draft-send"]')
+      await waSentTo(ctx, WA_ANA, sentBefore + 1, 10_000)
+      await wait(1000)
+      const enviados = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const novos = (await waTimeline(ctx)).slice(timelineBefore).filter((item) => item.chatId === WA_ANA)
+      const result = {
+        vinculo,
+        comLidaEDivisao,
+        proposta,
+        nadaAntesDoClique,
+        umEnvio: enviados.length === 1 && novos.filter((item) => item.kind === 'sent').length === 1,
+        semLida: !novos.some((item) => item.kind === 'read'),
+        inteiro: enviados[0]?.text === inteiro,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    await step('limpo', async () => {
+      let state = await ctx.atendimento.state()
+      for (const binding of state.bindings) await api('scribe:atendimento-binding-delete', { chatId: binding.chatId })
+      for (const agent of state.agents) await api('scribe:atendimento-agent-delete', { id: agent.id })
+      if (conversa) await api('scribe:chat-delete', { id: conversa })
+      const salvo = await api<{ ok: boolean }>('scribe:whatsapp-ritmo-save', WHATSAPP_RITMO_DEFAULTS)
+      await invoke(`window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: '${transportBefore === 'acp' ? 'acp' : 'cli'}' }).then(() => true)`)
+      // A última mensagem do Bruno volta a ser minha (como o `atendimentoChecks` deixa a da Ana), para os roteiros seguintes.
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: RITMO_TEXTOS.brunoFim })
+      state = await ctx.atendimento.state()
+      const result = {
+        semAgente: state.agents.length === 0,
+        semAtendimento: state.bindings.length === 0,
+        semPausaGeral: !state.pausedAll,
+        ritmoPadrao: salvo.ok && JSON.stringify(ritmo()) === JSON.stringify(WHATSAPP_RITMO_DEFAULTS),
+        conversaApagada: !conversa || !chatFile(ctx.userDataDir, conversa),
+        transporte: readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+    await step('semEstilo', async () => {
+      const result = { prints: styled.length, estilosEmLinha: styled.reduce((total, value) => total + value, 0), violacoesNovas: cspViolations.length - cspBefore }
+      return { ok: result.prints === 8 && result.estilosEmLinha === 0 && result.violacoesNovas === 0, detail: JSON.stringify(result) }
+    })
+    if (themeBefore !== 'system') await invoke(`window.__scribeApi.invoke('scribe:settings-update', { theme: '${themeBefore}' }).then(() => true)`).catch(() => undefined)
+    nativeTheme.themeSource = 'system'
+    win.destroy()
+    console.log(`ritmo: whatsapp em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+  }
+}
+
 /** Contrato 200: os checks dos anexos do Assistente, na ordem do roteiro. */
 const ANEXOS_CHECKS = [
   'campo',
@@ -21214,6 +21801,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const assistenteAtendimento: Record<string, Check> = {}
   /** Contrato 200: os anexos do Assistente. */
   const anexos: Record<string, Check> = {}
+  /** Contrato 208: o ritmo das respostas automáticas do WhatsApp. */
+  const ritmo: Record<string, Check> = {}
   const assistant: Record<string, Check> = {}
   const automations: Record<string, Check> = {}
   const internet: Record<string, Check> = {}
@@ -21819,6 +22408,11 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // atendimentos, a conversa do Assistente apagada e a conexão do Claude como estava.
     await assistenteAtendimentoChecks(ctx, watch, assistenteAtendimento, screenshots)
 
+    // Contrato 208: o ritmo das respostas automáticas do WhatsApp, depois do atendimento pelo Assistente (0 agentes e 0
+    // atendimentos) e antes dos anexos e do bloqueio (que recusa o `scribe:whatsapp-ritmo-save` junto com os outros canais).
+    // Termina do mesmo jeito, com o ritmo padrão e a conexão do Claude como estava.
+    await ritmoChecks(ctx, watch, ritmo, screenshots, cspViolations)
+
     // Contrato 200: os anexos do Assistente, com o agente ACP falso, o WhatsApp e o email falsos ainda conectados; antes do
     // bloqueio (que recusa os 4 canais novos). Termina sem as conversas que criou e sem a pasta que adicionou.
     await anexosChecks(ctx, watch, anexos, screenshots, cspViolations)
@@ -21902,6 +22496,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of ASSISTENTE_ATENDIMENTO_CHECKS) if (!assistenteAtendimento[name]) failures.push(`assistenteAtendimento ${name}: não executado`)
   for (const [name, check] of Object.entries(anexos)) if (!check.ok) failures.push(`anexos ${name}: ${check.detail}`)
   for (const name of ANEXOS_CHECKS) if (!anexos[name]) failures.push(`anexos ${name}: não executado`)
+  for (const [name, check] of Object.entries(ritmo)) if (!check.ok) failures.push(`ritmo ${name}: ${check.detail}`)
+  for (const name of RITMO_CHECKS) if (!ritmo[name]) failures.push(`ritmo ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -22052,7 +22648,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 193: +6 (o cartão de criar em "Responder sozinho" com o aviso, nos dois temas, e com o risco aceito; o cartão
   // "Atendimento da conversa" ao ligar em Rascunho, ao passar para "Responder sozinho" e depois de desligar, no claro).
   // Contrato 200: +8 (anexos: campo, arrastando, faixa claro e escuro, limites, mensagem, Contexto › Pastas, cartão do PDF)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8
+  // Contrato 208: +8 (ritmo do WhatsApp: Configurações Natural claro e escuro, Personalizado, painel padrão e próprio, cartão,
+  // conversa com mensagens curtas, histórico)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -22109,6 +22707,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     assistenteAtendimento,
     // Contrato 200: só números e booleanos (nenhum nome de arquivo, texto de anexo, endereço ou nome de conversa).
     anexos,
+    // Contrato 208: só números e booleanos (nenhum nome de contato, texto de mensagem ou telefone).
+    ritmo,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,

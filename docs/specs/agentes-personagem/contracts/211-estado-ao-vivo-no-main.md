@@ -6,7 +6,7 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Pré-condições
 - `git merge --ff-only main` feito.
-- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
+- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/_archive/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
 - Leia: `src/shared/automations.ts` (`Agent`, `ScheduledTask`, `AutomationRun`, `RunStatus`, `AutomationsStatus`, `dayKey`, `wallTime`, `agoLabel`), `src/main/schedules/service.ts` (`running`, `Job`, `changed`, `onChange`, `onEvent`, `listRuns`, `listTasks`, `status`), `src/main/schedules/store.ts` (`RunsStore.list`), `src/shared/atendimento.ts` (`AtendimentoState`, `AtendimentoBinding.pausedUntil`, `AtendimentoRuntime`, `AtendimentoLogEntry`), `src/main/whatsapp/atendimento/service.ts` (`runs`, `Run.sending`, `handedOff`, `runtime`, `emit`), `src/main/whatsapp/atendimento/log.ts` (`read`), `src/main/index.ts` (onde nascem `automations`, `atendimento`, `atendimentoLog`, `atendimentoService`; os `broadcast` de `scribe:automations-changed`, `scribe:automation-event`, `scribe:atendimento-changed`, `scribe:atendimento-state-changed`; os `handle('scribe:atendimento-…')` que chamam `atendimentoService.stateChanged`; o desbloqueio), `src/shared/ipc.ts` (`InvokeChannels`, `EventChannels`, as listas de canais e o mapa de bloqueio), `test/lock-ipc.test.ts`.
 
 ## Superfície

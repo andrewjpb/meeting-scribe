@@ -6,7 +6,7 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Pré-condições
 - 209, 210 e 211 mesclados: `AgentAvatar`, `personagens.ts`, os campos `character`/`fromTemplate`/`tone`, `src/shared/agentes-ao-vivo.ts`, o canal `scribe:agents-live` e o evento `scribe:agents-live-changed`.
-- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
+- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/_archive/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
 - Antes de começar: `grep -n "data-agent-card\|data-agent-name\|data-agent-tasks\|data-agent-web-badge\|data-atendimento-agent\|data-agents-empty\|data-atendimento-empty\|Nenhum agendamento" src/main/smoke.ts` e diga no relatório o que achou. Se um check depende de texto ou atributo que este contrato tira, pare e relate (plan, "Waves").
 - Leia: `features/agents/AgentsTab.tsx` (`AgentCard`, `toInput`, os `data-*`), `features/atendimento/AtendimentoTab.tsx` (`AgentCard`, `toInput`, `firstLine`), `features/atendimento/format.ts` (`agentUsage`, `ATENDIMENTO_MODEL_LABELS`), `features/agents/automationsStore.ts` (como assina eventos), `features/atendimento/atendimentoStore.ts`, `features/atendimento/AtendimentoBadge.tsx` (`useAtendimentoTicker`, o relógio de 30 s como molde), `features/whatsapp/whatsappStore.ts` (`chats`), `design/Note.tsx`, `features/chat/ChatMessages.tsx` (`QUIET_BUTTON`).
 

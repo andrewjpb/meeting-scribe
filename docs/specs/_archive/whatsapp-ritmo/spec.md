@@ -1,7 +1,7 @@
 ---
 feature: whatsapp-ritmo
 titulo: Ritmo humano das respostas automáticas no WhatsApp
-status: aprovada
+status: arquivado
 aprovada_em: 2026-12-09
 desenho_aprovado_em: 2026-12-09
 versao_alvo: 0.31.0

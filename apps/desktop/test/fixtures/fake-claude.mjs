@@ -10,7 +10,8 @@
 // 0,6 s e devolve o lote falso (`fake-ai-notes.mjs`) entre cercas. Com a dos Detalhes do WhatsApp ("Você lê uma
 // conversa do WhatsApp…", contrato 32), espera 0,6 s e devolve os Detalhes falsos (`fake-whatsapp-insights.mjs`). Com a
 // da correção ao enviar ("Você corrige mensagens de WhatsApp…", contrato 35), devolve a correção falsa (`fake-correct.mjs`).
-// Com a do atendimento ("Você responde mensagens de WhatsApp…", contrato 144), responde confirmando o recebimento.
+// Com a do atendimento ("Você responde mensagens de WhatsApp…", contrato 144), responde confirmando o recebimento
+// (contrato 208: com "SMOKE-RITMO-LONGA" numa mensagem pendente, a resposta de dois parágrafos do smoke do ritmo).
 // Com a do Painel de e-mail ("Você lê e-mails recebidos…", contrato 156), o JSON de `fake-email-dashboard.mjs`.
 // Com a do "Pedir um board…" ("Você monta boards…", contrato 188), o JSON de `fake-board-spec.mjs`.
 // Com a da triagem ("Você faz a triagem de…", contrato 164), devolve a etiqueta: urgente quando a última mensagem da
@@ -156,6 +157,11 @@ function runMcp(command, rest) {
 }
 
 const MODEL_IDS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
+/** Contrato 208: uma linha "(pendente) …" do bloco da conversa com o marcador do smoke do ritmo (as respondidas não contam). */
+const RITMO_LONGA_PENDENTE = /^\(pendente\) .*SMOKE-RITMO-LONGA/m
+/** Contrato 208: a resposta de dois parágrafos do smoke do ritmo (a mesma do `fake-acp-agent.mjs`). */
+const ritmoLonga = (contact) =>
+  `Oi, ${contact}! Temos sim, a mesa de 6 lugares está disponível.\n\nPara Campinas a entrega leva de 5 a 7 dias úteis, com frete grátis acima de R$ 1.500.`
 const model = MODEL_IDS[args[args.indexOf('--model') + 1]] ?? MODEL_IDS.haiku
 
 if (args[0] === 'mcp') {
@@ -336,8 +342,11 @@ if (args[0] === 'mcp') {
     // nome do contato (o smoke confere o texto em `/_fake/sent`).
     if (systemPrompt.startsWith('Você responde mensagens de WhatsApp')) {
       const contact = /<contato>([^<]*)<\/contato>/.exec(input)?.[1]?.trim().split(' ')[0] || 'tudo bem'
+      // Contrato 208 (whatsapp-ritmo): a mensagem pendente com "SMOKE-RITMO-LONGA" recebe a resposta de dois parágrafos
+      // que o envio divide em duas mensagens curtas; as outras continuam com a confirmação de sempre.
+      const texto = RITMO_LONGA_PENDENTE.test(input) ? ritmoLonga(contact) : `Recebido, ${contact}! Já anotei aqui.`
       process.stdout.write(
-        `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, result: JSON.stringify({ acao: 'responder', texto: `Recebido, ${contact}! Já anotei aqui.` }), usage: { input_tokens: Math.ceil(input.length / 4), output_tokens: 20 }, total_cost_usd: 0.0003 })}\n`,
+        `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, result: JSON.stringify({ acao: 'responder', texto }), usage: { input_tokens: Math.ceil(input.length / 4), output_tokens: 20 }, total_cost_usd: 0.0003 })}\n`,
         () => process.exit(0),
       )
       return

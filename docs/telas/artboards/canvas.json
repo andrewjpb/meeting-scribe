@@ -115,7 +115,12 @@
     "AssistenteAnexosArrastando.dc.html": { "x": 1200, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · arrastando arquivos sobre a conversa (Solte para anexar)" },
     "AssistenteAnexosMensagem.dc.html": { "x": 2400, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · mensagem enviada com os chips dos anexos" },
     "AssistenteAnexosPastas.dc.html": { "x": 3600, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · Contexto com a linha Pastas, Remover e Adicionar pasta" },
-    "AssistenteAnexosPdf.dc.html": { "x": 4800, "y": 21200, "w": 1120, "h": 1000, "title": "Assistente · cartão Baixar e ler o PDF: proposto, anexado e com falha" }
+    "AssistenteAnexosPdf.dc.html": { "x": 4800, "y": 21200, "w": 1120, "h": 1000, "title": "Assistente · cartão Baixar e ler o PDF: proposto, anexado e com falha" },
+    "ContasRitmoWhatsApp.dc.html": { "x": 0, "y": 24240, "w": 1280, "h": 2400, "title": "Configurações › Contas · Ritmo das respostas automáticas: Natural, Personalizado com silêncio e Natural no escuro (um abaixo do outro)" },
+    "WhatsAppRitmoPainel.dc.html": { "x": 1360, "y": 24240, "w": 1280, "h": 1600, "title": "WhatsApp · painel do atendimento com o ritmo padrão e com o atraso próprio (um abaixo do outro)" },
+    "AssistenteRitmoCartao.dc.html": { "x": 2720, "y": 24240, "w": 1280, "h": 1000, "title": "Assistente · Criar agente de atendimento com a linha do ritmo e Mudar o ritmo" },
+    "WhatsAppRitmoConversa.dc.html": { "x": 4080, "y": 24240, "w": 1280, "h": 800, "title": "WhatsApp · resposta do agente em mensagens curtas" },
+    "AutomacoesRitmoHistorico.dc.html": { "x": 5440, "y": 24240, "w": 1280, "h": 800, "title": "Automações › Atendimento · Histórico com os motivos de limite e de silêncio" }
   },
   "order": [
     "Main.dc.html",
@@ -174,6 +179,11 @@
     "AssistenteAnexosMensagem.dc.html",
     "AssistenteAnexosPastas.dc.html",
     "AssistenteAnexosPdf.dc.html",
+    "ContasRitmoWhatsApp.dc.html",
+    "WhatsAppRitmoPainel.dc.html",
+    "AssistenteRitmoCartao.dc.html",
+    "WhatsAppRitmoConversa.dc.html",
+    "AutomacoesRitmoHistorico.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",
