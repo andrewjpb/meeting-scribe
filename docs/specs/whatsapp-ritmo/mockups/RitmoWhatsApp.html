@@ -1,0 +1,541 @@
+<!doctype html>
+<!-- Mockup estático da feature whatsapp-ritmo (09/12/2026, semana 2026-W50). Oito quadros de 1280×800 (o 06 em 1280×1000, para caber o cartão inteiro):
+     RitmoWhatsApp.html?quadro=01…08 mostra um quadro só, sem moldura (usado por gerar-png.sh com o Chrome headless).
+     Molde de formato: docs/specs/_archive/assistente-atendimento-auto/mockups/CartoesAtendimento.html. Fidelidade ao app de
+     hoje: settings/WhatsAppSection.tsx, design/Section.tsx e SettingRow.tsx (Configurações › Contas), app/SidebarStack.tsx
+     (nível Configurações), atendimento/AtendimentoPanel.tsx (painel da conversa), whatsapp/WhatsAppScreen.tsx (lista,
+     cabeçalho, balões e marca do agente), chat/AtendimentoCards.tsx e atendimento/riscoTextos.ts (cartão do Assistente),
+     atendimento/AtendimentoLog.tsx e format.ts (histórico), agents/AutomationsScreen.tsx (Automações). Dados fictícios.
+     Ícones lucide (traço 1,5). Editar à mão é ok. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Ritmo das respostas automáticas</title>
+<script>(function(){var m=location.search.match(/quadro=(0[1-8])/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<style>
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1280px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{columns:2;font-size:13px;line-height:1.7;color:#061A3D}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1280px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+/* marcação do que é novo: só na prancha, nunca nos PNGs */
+html:not(.only) .novo{outline:1px dashed var(--accent);outline-offset:2px}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent;--note-blue:#dceafb;--note-blue-text:#0e2f5c;--note-green:#ddf3e1;--note-green-text:#173f22;--note-orange:#ffe6d1;--note-orange-text:#5a2a06;--note-purple:#eae1f8;--note-purple-text:#33205a;--note-pink:#fce1ec;--note-pink-text:#5c1a35;--note-yellow:#fff4c2;--note-yellow-text:#4a3b00}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,0.28);--note-blue:#163357;--note-blue-text:#dcebff;--note-green:#1d3b26;--note-green-text:#ddf6e2;--note-orange:#4a2b14;--note-orange-text:#ffe7d4;--note-purple:#32264e;--note-purple-text:#ede4ff;--note-pink:#4a2133;--note-pink-text:#ffe0ec;--note-yellow:#463c12;--note-yellow-text:#fff3c4}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;width:1280px;height:var(--h,800px);overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app :where(p,h1,h2,h3,ul,ol,table){margin:0;padding:0}
+.app :where(ul,ol){list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;font-weight:500}
+
+/* barra lateral (SidebarStack, densa: linhas de 32) */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}
+.srow.on{background:var(--side-active);color:var(--side-text)}
+.srow .n{font-size:12px;line-height:16px;font-weight:500;color:var(--side-text)}
+.srow kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sback{flex:none;display:flex;align-items:center;gap:8px;height:32px;margin-bottom:4px;padding:0 10px;border-radius:4px;font-size:13px;font-weight:500;color:var(--side-text)}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* controles do design (Button 32, Segmented 28, Switch 36×20, campo 32) */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.dis{opacity:.5}
+.pbtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap;flex:none}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden;flex:none}
+.seg span{height:26px;padding:0 12px;display:flex;align-items:center;font-size:13px;background:var(--bg-raised);color:var(--text);white-space:nowrap}
+.seg span+span{border-left:1px solid var(--line-strong)}
+.seg span.on{background:var(--title);color:var(--bg);font-weight:500}
+.inp{display:inline-flex;align-items:center;height:32px;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;color:var(--text);white-space:nowrap;flex:none}
+.inp.num{width:56px;justify-content:center;padding:0 8px;font-variant-numeric:tabular-nums}
+.inp.time{width:72px;justify-content:center;font-variant-numeric:tabular-nums}
+.inp.ph{color:var(--text-faint)}
+.slc{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 8px 0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;color:var(--text);white-space:nowrap;flex:none}
+.slc .ic{color:var(--text-muted)}
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note .ic{margin-top:2px;color:var(--text-muted)}
+.note.rk .ic{color:var(--rec)}
+
+/* Configurações (SettingsScreen: topo fixo com o nome da aba e a busca; coluna de 760; Section e SettingRow) */
+.set{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%}
+.settop{flex:none;padding:20px 32px 8px;border-bottom:1px solid var(--line)}
+.col{width:760px;margin:0 auto}
+.settop .col{display:flex;align-items:center;justify-content:space-between;height:28px}
+.settop h1{font-size:15px;line-height:20px;font-weight:700;color:var(--title)}
+.search{display:flex;align-items:center;gap:8px;width:240px;height:32px;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);color:var(--text-faint);font-size:13px}
+.setscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:20px 32px 32px}
+.setscroll .col{display:flex;flex-direction:column;gap:24px}
+.sct{display:flex;flex-direction:column}
+.sct>h2{margin-bottom:4px}
+.sct>.desc{margin-top:2px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.rows{margin-top:8px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.rows>*{padding:0 12px;border-bottom:1px solid var(--line)}
+.rows>*:last-child{border-bottom:0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:20px;align-items:center;min-height:44px;padding-top:8px;padding-bottom:8px}
+.row .nm{display:flex;flex-direction:column;gap:1px;min-width:0}
+.row .nm b{font-size:13px;line-height:20px;font-weight:500;color:var(--text)}
+.row .nm span{font-size:12px;line-height:16px;color:var(--text-muted)}
+.row .ct{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--text)}
+.row .ct.top{align-self:start;padding-top:2px}
+.row .ct .say{width:100%;font-size:12px;line-height:16px;color:var(--text)}
+.row .ct .say b{font-weight:500}
+.block{display:flex;flex-direction:column;gap:10px;padding-top:12px!important;padding-bottom:12px!important}
+.wahead{display:flex;align-items:center;justify-content:space-between;gap:24px}
+.wahead .nm{display:flex;flex-direction:column;gap:2px}
+.wahead b{font-size:13px;font-weight:500;color:var(--text)}
+.wahead span{font-size:12px;line-height:16px;color:var(--text-muted)}
+
+/* WhatsApp (WhatsAppScreen: lista de 300, conversa, painel de 300) */
+.wa{flex:1 1 0;min-width:0;display:flex;height:100%}
+.wlist{flex:0 0 300px;width:300px;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+.wfind{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);color:var(--text-faint);font-size:12px}
+.tri{margin-top:8px;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:4px}
+.tri>div{display:grid}
+.tri>div+div{border-top:1px solid var(--line-strong)}
+.tri span{height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;background:var(--bg-raised);color:var(--text)}
+.tri span+span{border-left:1px solid var(--line-strong)}
+.tri span.on{background:var(--title);color:var(--bg);font-weight:500}
+.pbar{display:flex;align-items:center;gap:8px;padding:0 8px 8px}
+.chats{display:flex;flex-direction:column;gap:2px;padding:0 8px}
+.chat{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:4px}
+.chat.on{background:var(--bg-sunken)}
+.chat .c{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px}
+.chat .l1,.chat .l2{display:flex;align-items:center;gap:8px}
+.chat .nmx{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:500;color:var(--text)}
+.chat .nmx.un{font-weight:700;color:var(--title)}
+.chat .hr{flex:none;font-size:12px;line-height:16px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.chat .hr.un{color:var(--accent)}
+.chat .pv{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;line-height:16px;color:var(--text-muted)}
+.achip{display:inline-flex;align-items:center;gap:4px;height:18px;max-width:60%;min-width:0;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken);color:var(--accent);font-size:12px;line-height:1;flex:0 1 auto;overflow:hidden;white-space:nowrap}
+.unr{flex:none;padding:0 6px;border-radius:4px;background:var(--accent);color:var(--on-accent);font-size:12px;line-height:16px;font-weight:500}
+.av{flex:none;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:4px;font-size:12px;font-weight:700}
+.av.blue{background:var(--note-blue);color:var(--note-blue-text)}.av.green{background:var(--note-green);color:var(--note-green-text)}.av.orange{background:var(--note-orange);color:var(--note-orange-text)}.av.purple{background:var(--note-purple);color:var(--note-purple-text)}.av.pink{background:var(--note-pink);color:var(--note-pink-text)}.av.yellow{background:var(--note-yellow);color:var(--note-yellow-text)}
+.wconv{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.whead{flex:none;display:flex;align-items:center;gap:10px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.whead .tt{margin-right:auto;flex:0 1 auto;display:flex;flex-direction:column;min-width:0}
+.whead h2{font-size:15px;line-height:20px;font-weight:700;color:var(--title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.whead small{white-space:nowrap;font-size:12px;line-height:16px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.badge{display:flex;align-items:center;gap:6px;height:28px;min-width:0;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken);color:var(--accent);font-size:12px;white-space:nowrap;overflow:hidden;flex:0 1000 auto;min-width:132px}
+.badge b{color:var(--title);font-weight:700;overflow:hidden;text-overflow:ellipsis}
+.msgs{flex:1 1 0;min-height:0;overflow:hidden;padding:12px 20px;display:flex;flex-direction:column;justify-content:flex-end}
+.msgs ol{display:flex;flex-direction:column}
+.m{display:flex;align-items:flex-end;gap:8px;margin-top:4px}
+.m.first{margin-top:12px}
+.m.me{justify-content:flex-end}
+.m .bub{display:flex;flex-direction:column;gap:4px;max-width:560px;min-width:0;padding:6px 12px;border-radius:6px;font-size:14px;line-height:20px}
+.m.me .bub{background:var(--accent);color:var(--on-accent)}
+.m.ot .bub{border:1px solid var(--line);background:var(--bg-raised);color:var(--text)}
+.m .hr{align-self:flex-end;display:flex;align-items:center;gap:4px;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums}
+.m.me .hr{opacity:.8}
+.m.ot .hr{color:var(--text-faint)}
+.m .avs{flex:none;width:32px;height:32px}
+.day{align-self:center;margin:12px 0 4px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.wcomp{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.wta{min-height:72px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:14px;color:var(--text-faint)}
+.wbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wbar .l,.wbar .r{display:flex;align-items:center;gap:8px}
+.ibtn{flex:none;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);color:var(--title)}
+.kb{font-size:12px;color:var(--text-faint)}
+
+/* painel Atendimento (AtendimentoPanel: 300 de largura, cabeçalho de 44, grupos com 16 entre eles) */
+.pan{flex:0 0 300px;width:300px;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+.pan .ph{flex:none;display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px 0 12px;border-bottom:1px solid var(--line)}
+.pan .ph h2{font-size:13px;font-weight:700;color:var(--title)}
+.pan .ph .x{width:32px;height:32px;display:flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.pbody{flex:1 1 0;min-height:0;overflow:hidden}
+.pin{display:flex;flex-direction:column;gap:16px;padding:12px}
+.grp{display:flex;flex-direction:column;gap:6px}
+.gl{font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.swr{display:flex;flex-direction:column;gap:2px}
+.swt{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.hint{font-size:12px;line-height:16px;color:var(--text-muted)}
+.radio{display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:4px}
+.radio span{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;font-size:13px;background:var(--bg-raised);color:var(--text)}
+.radio span+span{border-top:1px solid var(--line-strong)}
+.radio span.on{background:var(--bg-sunken);font-weight:500;color:var(--title)}
+.radio i{flex:none;width:16px;height:16px;border:1px solid var(--text-faint);border-radius:50%;background:var(--bg-raised)}
+.radio span.on i{border:5px solid var(--accent)}
+.irow{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text)}
+.irow .k{width:52px;flex:none;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.ritmo{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ritmo .says{font-size:13px;line-height:20px;color:var(--text)}
+.ritmo .says b{font-weight:500;color:var(--title)}
+.pfoot{flex:none;display:flex;align-items:center;gap:8px;padding:12px;border-top:1px solid var(--line)}
+.pfoot .lnk{margin-left:auto;font-size:13px}
+
+/* Assistente (copiado do molde de 0.29.0) */
+.conv{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--bg)}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h1{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:12px 24px 12px}
+.cmsgs{width:100%;max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.um{display:flex;justify-content:flex-end}
+.um p{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised)}
+.ans{max-width:72ch;font-size:14px;line-height:22px;color:var(--text)}
+.foot{font-size:12px;line-height:16px;color:var(--text-faint)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:12px;color:var(--text-muted)}
+.comp{flex:none;padding:0 24px 16px}
+.cbox{max-width:720px;margin:0 auto;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ph2{padding:10px 12px 14px;font-size:14px;color:var(--text-faint);border-bottom:1px solid var(--line)}
+.crow{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.dd{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:28px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:12px;color:var(--text);white-space:nowrap}
+.dd .ic{color:var(--text-muted)}
+.btn.sm2{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.card{display:flex;flex-direction:column;gap:8px;width:100%;max-width:530px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cardt{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.cardt .ic{color:var(--text-muted)}
+.flds{display:flex;flex-direction:column;gap:4px;padding-left:22px}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) 120px;column-gap:16px}
+.fld{display:flex;flex-direction:column;gap:2px}
+.fll{font-size:12px;line-height:16px;color:var(--text-muted)}
+.flv{font-size:13px;line-height:20px;color:var(--text)}
+.crw{display:flex;flex-direction:column;gap:8px;margin-left:22px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;line-height:20px}
+.crl{display:flex;align-items:flex-start;gap:8px;color:var(--text)}
+.crl .cb{margin-top:2px}
+.cb{flex:none;width:16px;height:16px;display:flex;align-items:center;justify-content:center;border:1px solid var(--text-faint);border-radius:3px;background:var(--bg-raised);color:transparent}
+.cb.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.bind{display:flex;flex-direction:column;gap:8px;padding-left:24px}
+.cmodo{display:flex;align-items:center;gap:12px}
+.cmodo .lb{width:44px;flex:none;font-size:12px;font-weight:500;color:var(--text-muted)}
+.cswr{display:flex;flex-direction:column;gap:2px}
+.cswt{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px;color:var(--text)}
+.risk{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line-strong);border-radius:4px;font-weight:500;color:var(--title)}
+.rl{display:flex;flex-direction:column;gap:6px}
+.rl ul{display:flex;flex-direction:column;gap:4px}
+.rl li{display:flex;gap:8px}
+.rl li i{flex:none;width:4px;height:4px;margin-top:9px;background:var(--text-faint)}
+.brow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:22px;padding-top:2px}
+
+/* Automações (AutomationsScreen: cabeçalho, Pedir agora, abas; aba Atendimento com cartões e Histórico) */
+.aut{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%}
+.auttop{flex:none;padding:20px 32px 0}
+.phd{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.phd h1{font-size:20px;line-height:26px;font-weight:700;color:var(--title)}
+.phd p{margin-top:2px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.ask{margin-top:16px;display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ask h2{font-size:14px;line-height:20px;font-weight:600;color:var(--title)}
+.ask .ta{flex:1 1 0;height:56px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:4px;font-size:13px;color:var(--text-faint)}
+.tabs{margin-top:16px;display:flex;gap:20px;border-bottom:1px solid var(--line)}
+.tabs span{height:32px;display:flex;align-items:center;margin-bottom:-1px;border-bottom:2px solid transparent;font-size:13px;font-weight:500;color:var(--text-muted)}
+.tabs span.on{border-color:var(--accent);color:var(--title)}
+.autbody{flex:1 1 0;min-height:0;overflow:hidden;padding:16px 32px 32px;display:flex;flex-direction:column;gap:24px}
+.agc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.agc li{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.agc .hd{display:flex;align-items:flex-start;gap:10px}
+.agc .ib{flex:none;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:4px;background:var(--bg-sunken);color:var(--text-muted)}
+.agc h3{font-size:13px;line-height:20px;font-weight:600;color:var(--title)}
+.agc .d{font-size:12px;line-height:16px;color:var(--text-muted)}
+.agc .m2{font-size:12px;line-height:16px;color:var(--text-faint)}
+.agc .acts{display:flex;gap:4px;margin-left:-8px}
+.agc .acts span{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:12px;color:var(--text-muted)}
+.hist{display:flex;flex-direction:column;gap:12px}
+.hist .hh{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hist h3{font-size:14px;line-height:20px;font-weight:600;color:var(--title)}
+.hist table{width:100%;border-collapse:collapse;text-align:left}
+.hist th{padding:6px 16px 6px 0;font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted);border-bottom:1px solid var(--line-strong)}
+.hist td{padding:6px 16px 6px 0;font-size:13px;line-height:20px;border-bottom:1px solid var(--line);vertical-align:top}
+.hist td.w{white-space:nowrap;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.hist td.a{font-weight:500;color:var(--title);white-space:nowrap}
+.hist td.a.acc{color:var(--accent)}
+.hist td.a span{display:inline-flex;align-items:center;gap:6px}
+.hist td.a .ic{color:var(--text-muted)}
+.hist td.dt{color:var(--text-muted)}
+.hist td.dt.new{color:var(--text)}
+/* notificação do macOS (desenho do banner, sem sombra) */
+.notif{position:absolute;top:12px;right:12px;width:356px;display:flex;gap:10px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);z-index:5}
+.notif .nb{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.notif .nt{display:flex;align-items:center;justify-content:space-between;font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.notif h4{margin:0;font-size:13px;line-height:20px;font-weight:700;color:var(--title)}
+.notif p{font-size:13px;line-height:18px;color:var(--text)}
+.pointer{position:absolute;z-index:4;border:1px dashed var(--text-faint);border-radius:4px;pointer-events:none}
+
+/* quadro 07: o app e o celular de quem escreveu, lado a lado */
+.duo{flex:1 1 0;display:flex;gap:24px;padding:24px 32px;background:var(--bg-sunken)}
+.duo .pane{display:flex;flex-direction:column;gap:8px;min-width:0}
+.duo .pane>.lbl{display:flex;align-items:center;gap:6px}
+.win{flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg)}
+.phone{width:380px;flex:1 1 0;min-height:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.phone .top{flex:none;display:flex;align-items:center;gap:10px;height:52px;padding:0 14px;border-bottom:1px solid var(--line)}
+.phone .top b{font-size:14px;color:var(--title)}
+.phone .top small{display:block;font-size:12px;line-height:16px;color:var(--text-muted)}
+.phone .pm{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;padding:12px 14px;background:var(--bg-sunken)}
+.pb{max-width:280px;display:flex;flex-direction:column;gap:2px;padding:6px 10px;border-radius:6px;font-size:14px;line-height:20px}
+.pb .hr{align-self:flex-end;display:flex;align-items:center;gap:4px;font-size:11px;line-height:14px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.pb.mine{align-self:flex-end;background:var(--note-blue);color:var(--note-blue-text)}
+.pb.mine .hr{color:var(--note-blue-text);opacity:.8}
+.pb.mine .hr .tick{color:var(--accent);opacity:1;stroke-width:2}
+.t-dark .pb.mine .hr .tick{color:#a8c5f5}
+.pb.theirs{align-self:flex-start;border:1px solid var(--line);background:var(--bg-raised);color:var(--text)}
+.pb+.pb.theirs{margin-top:0}
+.pb.gap{margin-top:10px}
+.phone .pin2{flex:none;display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+.phone .pin2 span{flex:1 1 0;height:32px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;font-size:13px;color:var(--text-faint)}
+.legend{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);font-size:12px;line-height:16px;color:var(--text-muted)}
+.legend p{display:flex;gap:8px}
+.legend b{flex:none;width:44px;font-weight:500;color:var(--title);font-variant-numeric:tabular-nums}
+</style></head><body><div class="canvas">
+<div class="doc"><h1>Ritmo humano das respostas automáticas no WhatsApp</h1>
+<p class="sub">Mockup da feature <code>whatsapp-ritmo</code> (spec <code>docs/specs/whatsapp-ritmo/spec.md</code>, R1 a R12 e “Telas de impacto”), 09/12/2026, semana 2026-W50, para a versão 0.31.0. Desenhado em cima das telas de hoje: Configurações › Contas (<code>WhatsAppSection.tsx</code>, <code>Section</code>, <code>SettingRow</code>), o painel da conversa (<code>AtendimentoPanel.tsx</code>), o cartão do Assistente (<code>AtendimentoCards.tsx</code>) e o histórico das Automações (<code>AtendimentoLog.tsx</code>). Dados fictícios. Só tokens de <code>tokens.css</code>, raio 4 no controle e 6 no painel, sem sombra, Helvetica Neue, ícones lucide. Quadros de 1280×800; PNGs em <code>png/</code>. O tracejado azul marca o que é novo (só na prancha).</p>
+<h2>Quadros</h2><span class="bar"></span>
+<div class="idx"><p>01 · Configurações: ritmo Natural</p><p>02 · Configurações: Personalizado e silêncio ligado</p><p>03 · Quadro 01 no tema escuro</p><p>04 · Painel da conversa: ritmo padrão</p><p>05 · Painel da conversa: ritmo próprio</p><p>06 · Cartão “Criar agente de atendimento” com o ritmo</p><p>07 · O resultado na conversa e no celular de quem escreveu</p><p>08 · Histórico com os motivos novos e a notificação</p></div></div>
+<div id="frames"></div>
+</div>
+<script>
+const IC={"chevron-left":"<path d=\"m15 18-6-6 6-6\"/>","search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","check-check":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>","user-round":"<circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/>","gauge":"<path d=\"m12 14 4-4\"/><path d=\"M3.34 19a10 10 0 1 1 17.32 0\"/>","moon":"<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","clock":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","trash-2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","triangle-alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>","bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","panel-right":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","settings":"<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","house":"<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"/><path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>","layout-dashboard":"<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>","bell":"<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/><path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>","notebook-text":"<path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M9.5 8h5\"/><path d=\"M9.5 12H16\"/><path d=\"M9.5 16H14\"/>","square-check":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"m16 9-5.5 5.5L8 12\"/>","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>","funnel":"<path d=\"M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z\"/>","at-sign":"<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8\"/>","smartphone":"<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>","lock":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","brain":"<path d=\"M12 18V5\"/><path d=\"M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4\"/><path d=\"M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294\"/><path d=\"M17.996 5.125a4 4 0 012.526 5.77\"/><path d=\"M18 18a4 4 0 002-7.465\"/><path d=\"M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517\"/><path d=\"M6 18a4 4 0 01-2-7.465\"/><path d=\"M6.004 5.125a4 4 0 00-2.526 5.77\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","send-horizontal":"<path d=\"M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z\"/><path d=\"M6 12h16\"/>","image-off":"<line x1=\"2\" x2=\"22\" y1=\"2\" y2=\"22\"/><path d=\"M10.41 10.41a2 2 0 1 1-2.83-2.83\"/><line x1=\"13.5\" x2=\"6\" y1=\"13.5\" y2=\"21\"/><line x1=\"18\" x2=\"21\" y1=\"12\" y2=\"15\"/><path d=\"M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59\"/><path d=\"M21 15V5a2 2 0 0 0-2-2H9\"/>"};
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+var LOGO='<svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg>';
+var LOGO_N=LOGO.replace('width="28" height="28"','width="36" height="36"').replace('style="fill:var(--logo-tile)"','style="fill:var(--logo-mark)"').replace('style="stroke:var(--logo-mark)"','style="stroke:#ffffff"');
+var NAV=[['house','Início'],['layout-dashboard','Boards'],['bell','Notificações','3'],['notebook-text','Reuniões'],['square-check','Tarefas','2'],['sparkles','Assistente'],['mail','Email','12'],['funnel','Funil'],['at-sign','Redes','1'],['bot','Automações'],['smartphone','WhatsApp','4'],['settings','Configurações']];
+var TABS=['Geral','Gravação','Claude','Arquivos','Contas','Email','Plugins','Conexões','Sobre'];
+function sideFoot(){return '<div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div>';}
+function side(active){
+  var r='<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+LOGO+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav>';
+  if(active==='config'){
+    r+='<div class="sback">'+ic('chevron-left')+ic('settings')+'<span class="fl">Configurações</span></div>';
+    TABS.forEach(function(t,i){r+='<div class="srow'+(t==='Contas'?' on':'')+'"><span class="fl">'+t+'</span><kbd>⌘'+(i+1)+'</kbd></div>';});
+  } else NAV.forEach(function(n){r+='<div class="srow'+(n[1]===active?' on':'')+'">'+ic(n[0])+'<span class="fl">'+n[1]+'</span>'+(n[2]?'<span class="n tn">'+n[2]+'</span>':'')+'</div>';});
+  return r+'</nav>'+sideFoot()+'</aside>';
+}
+function sw(on){return '<span class="sw'+(on?' on':'')+'"><i></i></span>';}
+function seg(opts,on){return '<span class="seg">'+opts.map(function(o){return '<span'+(o===on?' class="on"':'')+'>'+o+'</span>';}).join('')+'</span>';}
+function sel(t,w){return '<span class="slc"'+(w?' style="width:'+w+'px"':'')+'>'+t+ic('chevron-down',14)+'</span>';}
+function row(name,desc,ctl,cls){return '<div class="row'+(cls?' '+cls:'')+'"><div class="nm"><b>'+name+'</b>'+(desc?'<span>'+desc+'</span>':'')+'</div><div class="ct">'+ctl+'</div></div>';}
+
+/* textos */
+var AVISO='Isso deixa as respostas com ritmo de gente e reduz o risco de bloqueio, mas não elimina: o WhatsApp pode bloquear contas que respondem de forma automática.';
+var WA_WARN='Este recurso usa um cliente não oficial do WhatsApp. O WhatsApp pode bloquear o seu número. Use por sua conta e risco.';
+
+/* Configurações › Contas: fim do bloco WhatsApp e a seção nova */
+function secWhatsApp(){
+  return '<section class="sct"><h2 class="lbl">WhatsApp</h2><div class="rows">'+
+  '<div class="block"><div class="wahead"><div class="nm"><b>WhatsApp</b><span class="tn">Conectado como Loja Aurora (+55 11 94000-1200)</span></div><div style="display:flex;gap:8px"><span class="btn sec">Sair da conta</span><span class="btn sec">Desligar</span></div></div>'+
+  '<div class="note">'+ic('triangle-alert')+'<p>'+WA_WARN+'</p></div></div>'+
+  row('Notificações do WhatsApp','Uma notificação do macOS a cada mensagem recebida, menos da conversa que está aberta na frente. Com o app bloqueado, sem o texto.',sw(true))+
+  row('Só pessoas (sem grupos)','Mensagens de grupo não geram notificação.',sw(true))+
+  row('Mostrar quando estou digitando','Quem está na conversa aberta vê "digitando…" enquanto você escreve. Desligado, ninguém vê.',sw(false))+
+  '</div></section>';
+}
+function secRitmo(o){
+  var ritmos=['Rápido','Natural','Calmo','Personalizado'];
+  var r='<section class="sct novo"><h2 class="lbl">Ritmo das respostas automáticas</h2><p class="desc">Vale para toda conversa em Responder sozinho que usa o ritmo padrão.</p><div class="rows">';
+  r+='<div class="block"><div class="note">'+ic('triangle-alert')+'<p>'+AVISO+'</p></div></div>';
+  r+=row('Ritmo','Quanto o agente espera depois da mensagem antes de responder. O tempo é sorteado a cada resposta.',seg(ritmos,o.ritmo)+'<p class="say">'+o.say+'</p>');
+  if(o.ritmo==='Personalizado'){
+    r+=row('Mínimo','De 5 segundos a 120 minutos.','<span class="inp num">45</span>'+sel('segundos',112));
+    r+=row('Máximo','Igual ou maior que o mínimo.','<span class="inp num">3</span>'+sel('minutos',112));
+  }
+  r+=row('Marcar como lida antes de responder','A mensagem aparece como lida, o agente “lê” por alguns segundos e só então mostra “digitando…”.',sw(true));
+  r+=row('Dividir respostas longas em mensagens curtas','Resposta com mais de um parágrafo ou de 280 caracteres sai em até 3 mensagens, cada uma com o seu “digitando…”.',sw(true));
+  r+=row('Respostas por hora, somando todas as conversas','De 1 a 60. Passou disso, a conversa fica para você, com uma notificação.','<span class="inp num">30</span><span>por hora</span>');
+  r+=row('Respostas por dia','De 1 a 300. Uma resposta dividida conta como uma.','<span class="inp num">80</span><span>por dia</span>');
+  r+=row('Não responder sozinho entre','Nesse horário as mensagens ficam para você, com uma notificação. Não são respondidas depois.',sw(o.silencio)+(o.silencio?'<span class="inp time">22:00</span><span>e</span><span class="inp time">07:00</span>':''));
+  return r+'</div></section>';
+}
+function settings(o){
+  return side('config')+'<main class="set"><div class="settop"><div class="col"><h1>Contas</h1><span class="search">'+ic('search',14)+'Buscar configuração</span></div></div>'+
+  '<div class="setscroll"><div class="col" style="transform:translateY(-'+o.scroll+'px)">'+
+  '<section class="sct"><h2 class="lbl">Agenda</h2><div class="rows">'+row('Google Agenda','Conectada como loja.aurora@exemplo.com.br','<span class="btn sec">Desconectar</span>')+'</div></section>'+
+  secWhatsApp()+secRitmo(o)+
+  '<section class="sct"><h2 class="lbl">Instagram</h2><div class="rows">'+row('Token de acesso','Cole o token da conta profissional.','<span class="inp ph" style="width:340px">Token</span>')+'</div></section>'+
+  '</div></div></main>';
+}
+
+/* WhatsApp com o painel Atendimento */
+var CHATS=[
+  ['MA','pink','Marina Alves','14:07','Dá para parcelar em até 10 vezes…','Vendas da loja',0,true],
+  ['PR','blue','Pedro Rocha','13:52','Pedro: Vocês abrem no sábado?','Vendas da loja',2],
+  ['CM','green','Carlos Mendes','13:20','Áudio · 0:42','Vendas da loja',0],
+  ['FA','orange','Família','12:05','Beatriz: Domingo no almoço?','',0],
+  ['BR','purple','Beatriz Rocha','11:47','Te mando o arquivo à tarde.','',0],
+  ['PS','yellow','Paulo Siqueira','ontem','Combinado, obrigado.','',0],
+  ['JV','orange','Júlia Vieira','qui','Recebi, valeu.','',0],
+  ['LT','pink','Lucas Teixeira','qua','Pode ser às 15h?','',0],
+  ['HC','blue','Helena Costa','ter','Vou ver e te falo.','',0],
+  ['RL','green','Rafael Lima','seg','Até segunda!','',0]
+];
+function wlist(){
+  var r='<aside class="wlist"><div style="padding:8px"><div class="wfind">'+ic('search',14)+'Buscar conversas e mensagens</div>'+
+  '<div class="tri"><div style="grid-template-columns:repeat(3,1fr)"><span class="on">Todas</span><span>Não lidas (2)</span><span>Urgentes</span></div><div style="grid-template-columns:repeat(2,1fr)"><span>Pessoal</span><span>Profissional</span></div></div></div>'+
+  '<div class="pbar"><span class="fl mut tn" style="font-size:12px">3 atendidas</span><span class="pbtn">'+ic('pause',14)+'Pausar todos os atendimentos</span></div><ul class="chats">';
+  CHATS.forEach(function(c){
+    r+='<li class="chat'+(c[7]?' on':'')+'"><span class="av '+c[1]+'">'+c[0]+'</span><span class="c"><span class="l1"><span class="nmx'+(c[6]?' un':'')+'">'+c[2]+'</span><span class="hr'+(c[6]?' un':'')+'">'+c[3]+'</span></span><span class="l2"><span class="pv">'+c[4]+'</span>'+(c[5]?'<span class="achip">'+ic('bot',14)+'<span class="tr">'+c[5]+'</span></span>':'')+(c[6]?'<span class="unr tn">'+c[6]+'</span>':'')+'</span></span></li>';
+  });
+  return r+'</ul></aside>';
+}
+var Q='Oi! Vocês ainda têm a mesa de jantar de 6 lugares? Qual o prazo de entrega para Campinas e dá para parcelar?';
+var R=['Oi, Marina! Temos sim. A mesa de 6 lugares em carvalho está disponível.','Para Campinas a entrega leva de 5 a 7 dias úteis, com frete grátis acima de R$ 1.500.','Dá para parcelar em até 10 vezes sem juros no cartão. Quer que eu separe uma para você?'];
+var RH=['14:05','14:06','14:07'];
+function bub(me,text,hr,first,agent){
+  return '<li class="m '+(me?'me':'ot')+(first?' first':'')+'">'+(me?'':'<span class="avs">'+(first?'<span class="av pink">MA</span>':'')+'</span>')+'<div class="bub"><span>'+text+'</span><span class="hr">'+(agent?ic('bot',14)+agent+' · ':'')+hr+'</span></div></li>';
+}
+function convMsgs(){
+  return '<ol><li class="day">Hoje</li>'+bub(false,Q,'14:02',true)+
+    bub(true,R[0],RH[0],true,'Vendas da loja')+bub(true,R[1],RH[1],false,'Vendas da loja')+bub(true,R[2],RH[2],false,'Vendas da loja')+'</ol>';
+}
+function wconv(opts){
+  opts=opts||{};
+  return '<section class="wconv"><header class="whead"><span class="av pink">MA</span><div class="tt"><h2>Marina Alves</h2><small>+55 19 98123-4567</small></div>'+
+  (opts.panel?'':'<p class="badge">'+ic('square',14)+'<b>Vendas da loja</b><span>· atendendo</span></p>')+
+  (opts.noButtons?'':'<span class="pbtn" style="'+(opts.panel?'background:var(--bg-sunken)':'')+'">'+ic('bot',14)+'Atendimento</span><span class="pbtn">'+ic('panel-right',14)+'Detalhes</span>')+'</header>'+
+  '<div class="msgs">'+convMsgs()+'</div>'+
+  '<div class="wcomp"><div class="wta">Escreva uma mensagem</div><div class="wbar"><div class="l"><span class="ibtn">'+ic('paperclip')+'</span><span class="btn sec">'+ic('sparkles')+'Rascunho com o Claude</span></div><div class="r">'+(opts.noButtons||opts.panel?'':'<span class="kb">Enter pula linha</span>')+'<span class="btn pri dis">Enviar<span style="opacity:.8;font-size:12px">⌘↵</span></span></div></div></div></section>';
+}
+function swrow(label,on,hint){return '<div class="swr"><div class="swt"><span>'+label+'</span>'+sw(on)+'</div>'+(hint?'<p class="hint">'+hint+'</p>':'')+'</div>';}
+function panel(own,scroll){
+  var r='<aside class="pan"><div class="ph"><h2>Atendimento</h2><span class="x">'+ic('x')+'</span></div><div class="pbody"><div class="pin" style="transform:translateY(-'+(scroll||0)+'px)">';
+  r+=swrow('Atender esta conversa',true,'<span class="tn">4 respostas hoje</span>');
+  r+='<div class="note" style="gap:10px">'+ic('info')+'<p>Só responde com o app aberto e o Mac acordado.</p></div>';
+  r+='<div class="grp"><p class="gl">Agente</p>'+sel('Vendas da loja').replace('class="slc"','class="slc" style="width:100%"')+'</div>';
+  r+='<div class="grp"><p class="gl">Modo</p><div class="radio"><span><i></i>Rascunho para eu aprovar</span><span class="on"><i></i>Responder sozinho</span></div></div>';
+  /* o bloco novo do ritmo */
+  r+='<div class="grp novo">'+swrow('Usar o ritmo padrão',!own)+
+  (own?
+    '<div class="irow"><span class="k">Mínimo</span><span class="inp num">1</span>'+sel('minutos',112)+'</div>'+
+    '<div class="irow"><span class="k">Máximo</span><span class="inp num">3</span>'+sel('minutos',112)+'</div>'+
+    '<p class="hint">Sorteado a cada resposta. De 5 segundos a 120 minutos; iguais, o atraso é fixo.</p>'
+  :
+    '<div class="ritmo"><p class="says"><b>Natural:</b> responde em 2 a 5 min, em mensagens curtas</p><span class="lnk" style="font-size:12px;line-height:16px;align-self:flex-start">Mudar o ritmo padrão</span></div>'
+  )+'</div>';
+  if(own){
+    r+='<div class="grp novo"><p class="gl">Limite de respostas por hora</p><div class="irow"><span class="inp num">6</span>por hora, nesta conversa</div></div>';
+    r+='<div class="grp novo"><p class="gl">Pausar quando eu responder</p><div class="irow"><span class="inp num">60</span>minutos</div></div>';
+    r+='<p class="hint novo">Marcar como lida, mensagens curtas, limites gerais e horário de silêncio vêm de Configurações › Contas › WhatsApp.</p>';
+  }
+  r+=swrow('Mostrar “digitando…” antes de enviar',true);
+  r+=swrow('Apresenta-se como assistente',false,'A primeira resposta do dia começa com “Aqui é o assistente”.');
+  r+=swrow('Ler imagens e áudios desta pessoa',false,'Áudios de até 5 minutos são transcritos e imagens são mostradas ao agente. Vídeo e arquivo continuam passando para você.');
+  r+='<div class="grp"><p class="gl">Quem é esta pessoa</p><div class="inp" style="height:auto;white-space:normal;padding:6px 10px;align-items:flex-start;min-height:72px">Cliente da loja. Já comprou um sofá em 2025.</div></div>';
+  r+='<div class="grp"><p class="gl">Horário de atendimento</p>'+seg(['Sempre','Escolher'],'Sempre')+'</div>';
+  if(!own){
+    r+='<div class="grp"><p class="gl">Limite de respostas por hora</p><div class="irow"><span class="inp num">6</span>por hora, nesta conversa</div></div>';
+    r+='<div class="grp"><p class="gl">Pausar quando eu responder</p><div class="irow"><span class="inp num">60</span>minutos</div></div>';
+  }
+  r+='</div></div><div class="pfoot"><span class="btn pri">Salvar</span><span class="btn sec">Cancelar</span><span class="lnk">Ver histórico</span></div></aside>';
+  return r;
+}
+function whatsapp(own,scroll){return side('WhatsApp')+'<main class="wa">'+wlist()+wconv({panel:true})+panel(own,scroll)+'</main>';}
+
+/* Assistente: o cartão Criar agente de atendimento em Responder sozinho */
+var RISCO_TITULO='Antes de deixar um agente responder sozinho';
+var RISCO_CLIENTE='O WhatsApp do app funciona com um cliente não oficial. Responder mensagens de forma automática aumenta a chance de o WhatsApp suspender ou bloquear o seu número, às vezes sem aviso.';
+var RISCO_DIMINUIR='Para diminuir o risco, nesta conversa o agente:';
+var RISCO_MESMO='Mesmo assim o risco continua. Se preferir, use o modo Rascunho: o agente só propõe e quem envia é você.';
+function cardCriar(){
+  return '<div class="card"><p class="cardt">'+ic('bot',14)+'<span>Criar agente de atendimento</span></p>'+
+  '<div class="flds"><div class="frow"><div class="fld"><p class="fll">Nome</p><p class="flv">Vendas da loja</p></div><div class="fld"><p class="fll">Modelo</p><p class="flv">Sonnet</p></div></div>'+
+  '<div class="fld"><p class="fll">Regras</p><p class="flv">Responder dúvidas de estoque, prazo de entrega e parcelamento dos móveis da vitrine. Passar para mim pedido de desconto ou troca.</p></div>'+
+  '<div class="fld"><p class="fll">Tom</p><p class="flv">Cordial e direto, como vendedor da loja.</p></div>'+
+  '</div>'+
+  '<div class="crw"><label class="crl"><span class="cb on">'+ic('check',12)+'</span><span>Atender a conversa com Marina Alves <span class="mut tn">(+55 19 98123-4567)</span></span></label>'+
+  '<div class="bind"><div class="cmodo"><span class="lb">Modo</span>'+seg(['Rascunho para eu aprovar','Responder sozinho'],'Responder sozinho')+'</div>'+
+  '<div class="cswr"><div class="cswt"><span>Apresenta-se como assistente</span>'+sw(false)+'</div><p class="hint">A primeira resposta do dia começa com “Aqui é o assistente”.</p></div>'+
+  '<p class="hint novo">Ritmo padrão: responde em 2 a 5 min, em mensagens curtas · <span class="lnk">Mudar o ritmo</span></p>'+
+  '<p class="hint">Até 6 respostas por hora · pausa 60 min quando você responde · <span class="lnk">Ajustar no painel da conversa</span></p>'+
+  '<div class="note rk">'+ic('triangle-alert')+'<div class="rl"><p style="font-weight:500;color:var(--title)">'+RISCO_TITULO+'</p><p>'+RISCO_CLIENTE+'</p><p>'+RISCO_DIMINUIR+'</p><ul><li><i></i><span>espera de 2 a 5 minutos antes de responder;</span></li><li><i></i><span>mostra “digitando…” antes de enviar;</span></li><li><i></i><span>responde no máximo 6 vezes por hora.</span></li></ul><p class="mut">'+RISCO_MESMO+'</p></div></div>'+
+  '<label class="risk"><span class="cb">'+ic('check',12)+'</span><span>Entendo o risco e quero que ele envie sozinho</span></label>'+
+  '</div></div>'+
+  '<div class="brow"><span class="btn pri dis">'+ic('plus')+'Criar agente</span><span class="btn sec">'+ic('pencil')+'Editar</span><span class="qb">Descartar</span></div></div>';
+}
+function assistente(){
+  var U='Crie um agente para atender a Marina Alves no WhatsApp sobre a mesa de jantar e responda sozinho, sem eu aprovar.';
+  var I='Montei o agente e deixei em Responder sozinho, como você pediu. Ele segue o ritmo padrão das Configurações. Para valer, marque o aceite do risco no cartão.';
+  return side('Assistente')+'<main class="conv"><header class="chh"><h1 class="fl">Agente para a Marina Alves</h1><span class="chip">Todas as reuniões (12)</span><span class="chip">Sonnet</span><span class="chip">'+ic('panel-right',14)+'Contexto</span></header>'+
+  '<div class="cscroll"><ol class="cmsgs" data-ancora><li class="um"><p>'+U+'</p></li><li class="am"><div class="ans"><p>'+I+'</p></div>'+cardCriar()+'<p class="foot tn">Sonnet · 5 s · 11,2 mil entrada · 520 saída · US$ 0,05</p></li></ol></div>'+
+  '<div class="comp"><div class="cbox"><div class="ph2">Pergunte ou peça algo…</div><div class="crow"><span class="dd">Sonnet'+ic('chevron-down',14)+'</span><span class="dd">Todas as reuniões (12)'+ic('chevron-down',14)+'</span><span class="btn sec sm2">'+ic('brain',14)+'Pensar mais</span><span class="sp"></span><span class="btn pri dis sm2">'+ic('arrow-up',14)+'Enviar</span></div></div></div></main>';
+}
+
+/* Quadro 07: o resultado */
+function resultado(){
+  var phone='<div class="phone"><div class="top"><span class="av blue">LA</span><div><b>Loja Aurora</b><small class="tn">+55 11 94000-1200</small></div></div><div class="pm">'+
+    
+    '<div class="pb mine"><span>'+Q+'</span><span class="hr">14:02<span class="tick">'+ic('check-check',16)+'</span></span></div>'+
+    '<div class="pb theirs gap"><span>'+R[0]+'</span><span class="hr">'+RH[0]+'</span></div>'+
+    '<div class="pb theirs"><span>'+R[1]+'</span><span class="hr">'+RH[1]+'</span></div>'+
+    '<div class="pb theirs"><span>'+R[2]+'</span><span class="hr">'+RH[2]+'</span></div>'+
+    '</div><div class="pin2"><span>Mensagem</span></div></div>';
+  var legend='<div class="legend novo"><p><b>14:02</b><span>Marina pergunta.</span></p><p><b>14:04</b><span>O atraso sorteado vence: a pergunta fica com os dois tiques de lida, o agente “lê” alguns segundos.</span></p><p><b>14:05</b><span>“digitando…” do tamanho da 1ª mensagem, e ela sai.</span></p><p><b>14:06</b><span>Pausa de 1 a 4 s, “digitando…”, 2ª mensagem. O mesmo para a 3ª.</span></p><p><b></b><span>Se a Marina responder no meio, o resto não sai. Nos limites, as três contam como uma resposta.</span></p></div>';
+  return side('WhatsApp')+'<main class="duo">'+
+  '<div class="pane" style="flex:1 1 0"><p class="lbl">'+'No LAP Reuniões, a conversa com a Marina</p><div class="win">'+wconv({noButtons:true})+'</div></div>'+
+  '<div class="pane" style="flex:0 0 380px"><p class="lbl">'+ic('smartphone',14)+'No celular da Marina Alves</p>'+phone+legend+'</div></main>';
+}
+
+/* Quadro 08: histórico com os motivos novos e a notificação */
+function historico(){
+  var rows=[
+    ['Hoje, 18:12','Marina Alves','gauge','Limite atingido','Limite do dia atingido: passei a conversa para você',true],
+    ['Hoje, 16:05','Carlos Mendes','gauge','Limite atingido','Limite geral da hora: passei a conversa para você',true],
+    ['Hoje, 14:07','Marina Alves','send','Respondeu','',false],
+    ['Hoje, 11:40','Pedro Rocha','user-round','Passou para você','Pediu desconto acima do combinado',false,'acc'],
+    ['Hoje, 06:48','Pedro Rocha','moon','Fora do horário','Horário de silêncio: passei a conversa para você',true],
+    ['Ontem, 19:20','Carlos Mendes','send','Respondeu','',false],
+    ['Ontem, 17:02','Marina Alves','gauge','Limite atingido','Limite da conversa na hora: passei a conversa para você',true]
+  ];
+  var t='<table><thead><tr><th>Quando</th><th>Conversa</th><th>Agente</th><th>O que fez</th><th>Detalhe</th></tr></thead><tbody>';
+  rows.forEach(function(r){t+='<tr'+(r[5]?' class="novo"':'')+'><td class="w">'+r[0]+'</td><td>'+r[1]+'</td><td class="mut">Vendas da loja</td><td class="a'+(r[6]?' '+r[6]:'')+'"><span>'+ic(r[2])+r[3]+'</span></td><td class="dt'+(r[5]?' new':'')+'">'+r[4]+'</td></tr>';});
+  t+='</tbody></table>';
+  var cards=[['Vendas da loja','Responder dúvidas de estoque, prazo de entrega e parcelamento.','3 conversas · Responder sozinho'],['Recados','Anotar recados e dizer que eu respondo depois.','Nenhuma conversa'],['Agenda de visitas','Marcar visita ao showroom nos horários livres.','1 conversa · Rascunho']];
+  var c='<ul class="agc">';cards.forEach(function(k){c+='<li><div class="hd"><span class="ib">'+ic('bot')+'</span><div style="min-width:0"><h3>'+k[0]+'</h3><p class="d">'+k[1]+'</p></div></div><p class="m2">Sonnet · '+k[2]+'</p><div class="acts"><span>'+ic('pencil')+'Editar</span><span>'+ic('copy')+'Duplicar</span><span>'+ic('trash-2')+'Excluir</span></div></li>';});c+='</ul>';
+  var notif='<div class="notif novo">'+LOGO_N+'<div class="nb"><p class="nt"><span>LAP REUNIÕES</span><span>agora</span></p><h4>Marina Alves</h4><p>Limite do dia atingido. Vendas da loja passou a conversa com Marina Alves para você.</p></div></div>';
+  return side('Automações')+'<main class="aut">'+notif+'<div class="auttop"><div class="phd"><div><h1>Automações</h1><p>Agentes que leem as suas reuniões e, se você deixar, a internet, e respondem na hora ou no horário que você escolher.</p></div><span class="btn sec">'+ic('pause')+'Pausar todos os agendamentos</span></div>'+
+  '<div class="ask"><div style="display:flex;align-items:center;justify-content:space-between"><h2>Pedir agora</h2>'+sel('Resumo da semana',200)+'</div><div style="display:flex;align-items:flex-end;gap:8px"><span class="ta">Peça algo ao agente. Ex.: Quais tarefas ficaram comigo esta semana?</span><span class="btn pri dis">'+ic('arrow-up')+'Pedir</span></div></div>'+
+  '<div class="tabs"><span>Agentes</span><span>Agendamentos</span><span>Execuções</span><span class="on">Atendimento</span></div></div>'+
+  '<div class="autbody"><div style="display:flex;flex-direction:column;gap:16px"><div style="display:flex;align-items:center;justify-content:space-between"><p class="mut">Respondem as conversas do WhatsApp que você marcar. Cada um só lê a conversa em que atua.</p><span class="btn pri">'+ic('plus')+'Novo agente</span></div>'+c+'</div>'+
+  '<section class="hist"><div class="hh"><h3>Histórico</h3><div style="display:flex;align-items:center;gap:12px"><p class="mut" style="font-size:12px">Só o que aconteceu, sem o texto das mensagens</p>'+sel('Todas as conversas',240)+'</div></div>'+t+'</section></div></main>';
+}
+
+var F=[
+ ['01','01-config-ritmo-natural','01 · Configurações › Contas › WhatsApp: ritmo Natural','Seção nova logo abaixo do bloco WhatsApp (R1). O aviso da R11 abre a seção e não some. Ritmo em Segmented de 28 com as quatro opções (R2) e, embaixo, a frase que traduz o escolhido. Ler antes e dividir ligados (R4, R6). Os dois tetos gerais (R7) e o silêncio desligado (R9).','t-light',function(){return settings({ritmo:'Natural',say:'Responde entre <b>2 e 5 minutos</b> depois da mensagem.',silencio:false,scroll:440});}],
+ ['02','02-config-personalizado-silencio','02 · Personalizado e silêncio ligado','Com “Personalizado” aparecem Mínimo e Máximo, cada um com o campo e a unidade (segundos ou minutos), na coluna de 340 dos controles. A frase acompanha. O silêncio ligado mostra os dois horários na mesma linha.','t-light',function(){return settings({ritmo:'Personalizado',say:'Responde entre <b>45 segundos e 3 minutos</b> depois da mensagem.',silencio:true,scroll:478});}],
+ ['03','03-config-ritmo-escuro','03 · Quadro 01 no tema escuro','Mesmos tokens no escuro: a nota em --bg-sunken com a barra --title, o Segmented marcado em --title com texto --bg, os interruptores em --accent.','t-dark',function(){return settings({ritmo:'Natural',say:'Responde entre <b>2 e 5 minutos</b> depois da mensagem.',silencio:false,scroll:440});}],
+ ['04','04-painel-ritmo-padrao','04 · Painel da conversa: “Usar o ritmo padrão” ligado','No lugar de “Responder depois de”, o interruptor novo (R3), ligado. Embaixo, numa caixa só de leitura, o ritmo que vale em uma linha e o link que abre Configurações › Contas na seção nova.','t-light',function(){return whatsapp(false,0);}],
+ ['05','05-painel-ritmo-proprio','05 · Painel da conversa: ritmo próprio','Desligado, aparecem os campos da conversa: mínimo e máximo, cada um com a unidade, e logo abaixo o limite por hora e a pausa (que sobem para ficar juntos do atraso). Uma frase diz o que continua vindo das Configurações. Painel rolado até o bloco.','t-light',function(){return whatsapp(true,204);}],
+ ['06','06-cartao-criar-ritmo','06 · Cartão “Criar agente de atendimento” com o ritmo','A linha das opções ganha o ritmo que vai valer e “Mudar o ritmo” (R10), que abre a seção nova. O resto da linha de hoje (limite por hora, pausa, “Ajustar no painel da conversa”) desce para a linha de baixo. O Assistente não muda o ritmo pelo cartão.','t-light',function(){return assistente();},1000],
+ ['07','07-resultado-mensagens-curtas','07 · O resultado: lida e mensagens curtas','À esquerda, a conversa no app, com as três mensagens curtas marcadas pelo agente. À direita, o que a Marina vê no celular: a pergunta com os dois tiques de lida e a resposta em três balões com horários próximos. A legenda mostra a sequência (R4, R5, R6, N5). O app não mostra tiques: o celular é só ilustração.','t-light',function(){return resultado();}],
+ ['08','08-historico-motivos-notificacao','08 · Histórico com os motivos novos e a notificação','Linhas novas no histórico das Automações (R12): limite do dia, limite geral da hora e horário de silêncio, cada uma dizendo que a conversa passou para você; o limite da própria conversa passa a dizer o mesmo (R8). No canto, a notificação do macOS da R8 (uma por conversa e por motivo, no máximo uma a cada 60 min), sem texto de mensagem.','t-light',function(){return historico();}]
+];
+var out='';
+F.forEach(function(f){out+='<section class="bd" id="q'+f[0]+'"><h2>'+f[2]+'</h2><p class="cap">'+f[3]+'</p><span class="tag">'+f[1].toUpperCase()+'</span><div class="fr0"><div class="app '+f[4]+'"'+(f[6]?' style="--h:'+f[6]+'px"':'')+'>'+f[5]()+'</div></div></section>';});
+document.getElementById('frames').outerHTML='<div style="display:flex;flex-direction:column;gap:56px">'+out+'</div>';
+if(window.__only){document.getElementById('q'+window.__only).classList.add('sel');}
+/* Assistente: a última resposta encostada no topo da conversa */
+[].forEach.call(document.querySelectorAll('[data-ancora]'),function(ol){var bd=ol.closest('.bd');if(window.__only&&!bd.classList.contains('sel'))return;var am=ol.querySelector('.am');ol.style.transform='translateY('+(-(am.offsetTop-ol.offsetTop))+'px)';});
+</script></body></html>
