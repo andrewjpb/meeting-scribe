@@ -5,6 +5,7 @@ status: aprovada
 aprovada_em: 2026-12-09
 desenho_aprovado_em: 2026-12-09
 agentes_prontos_aprovado_em: 2026-12-09
+desenho_agentes_prontos_aprovado_em: 2026-12-09
 versao_alvo: 0.32.0
 data: 2026-12-09
 semana: 2026-W50
@@ -117,12 +118,15 @@ próprio personagem: trabalhando, pausado e chamando.
   com os modelos do seu tipo: personagem, nome, papel, uma linha do que faz e o botão "Adicionar".
   Adicionar cria um agente comum, cópia do modelo, que a pessoa edita ou apaga como qualquer outro.
   O modelo que já tem agente criado a partir dele mostra "Já adicionado" e continua podendo ser
-  adicionado de novo.
+  adicionado de novo. O botão "Agentes prontos" fica ao lado de "Novo agente" nas duas abas. Cada
+  modelo traz também o modelo de IA e o período de reuniões já definidos, que a pessoa muda depois.
 - **R14 Instalação nova já vem com seis.** QUANDO o app abre pela primeira vez numa instalação nova,
   O SISTEMA DEVE criar seis agentes a partir dos modelos: Beto (reuniões), Bia (agenda) e Tuca
   (pesquisa) em Agentes; Capi (atendente), Jaci (vendas) e Gui (suporte) em Atendimento. Isso acontece
   uma única vez: apagar um deles não o recria. Instalação que já existia antes desta versão não ganha
   nenhum agente criado sozinho, mesmo que esteja sem agentes; ganha só a galeria.
+  Na instalação nova, uma faixa acima da lista avisa que os agentes vieram prontos e aponta a galeria;
+  tem um X e não volta depois de fechada.
 - **R15 Chegam parados.** Agente pronto, criado na instalação ou pela galeria, nasce sem agendamento,
   sem conversa atendida e com as mesmas permissões de um agente criado à mão: nenhuma fonte é ligada
   por conta própria. O modelo que depende de uma fonte desligada (a pesquisa depende da internet) diz
