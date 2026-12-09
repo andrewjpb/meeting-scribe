@@ -8327,9 +8327,24 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       const pressed = await invoke<string>(`document.querySelector('[data-action="toggle-whatsapp-atendimento"]')?.getAttribute('aria-pressed') ?? ''`)
       await setValue(contents, '[data-wa-atendimento] [data-atendimento-form] select', agentId, 'change')
       await clickSelector(contents, '[data-atendimento-mode="auto"]')
-      // Contrato 202 (D14): 1 minuto, que a escala do smoke vira 1 segundo.
+      // Contrato 202 (D14): 1 minuto, que a escala do smoke vira 1 segundo. Contrato 206: conversa nova nasce no ritmo
+      // padrão; desligado o interruptor, aparecem os campos do atraso próprio, com a unidade em "minutos".
+      const ritmoSwitch = await waitFor(contents, `document.querySelector('[data-atendimento-ritmo-padrao="on"] [data-action="atendimento-binding-ritmo"]')`)
+      await clickSelector(contents, '[data-action="atendimento-binding-ritmo"]')
+      const ownDelay = await waitFor(contents, `document.querySelector('[data-atendimento-ritmo-padrao="off"]') && document.querySelector('[data-atendimento-delay-min]') && document.querySelector('[data-atendimento-delay-max-unit]')`)
       await setValue(contents, '[data-atendimento-delay-min]', '1')
+      await setValue(contents, '[data-atendimento-delay-min-unit]', 'minutos', 'change')
       await setValue(contents, '[data-atendimento-delay-max]', '1')
+      await setValue(contents, '[data-atendimento-delay-max-unit]', 'minutos', 'change')
+      // As linhas do risco seguem as configurações do momento (lida e mensagens curtas vêm do ritmo padrão).
+      const ritmoAgora = readSettings(ctx.userDataDir).whatsappRitmo ?? DEFAULT_SETTINGS.whatsappRitmo
+      const expectedRisk = [
+        'espera 1 minuto antes de responder;',
+        ...(ritmoAgora.markRead ? ['marca como lida e “lê” por alguns segundos;'] : []),
+        'mostra “digitando…” antes de enviar;',
+        ...(ritmoAgora.split ? ['manda respostas longas em até 3 mensagens curtas;'] : []),
+        'responde no máximo 6 vezes por hora.',
+      ]
       await clickSelector(contents, '[data-action="atendimento-binding-save"]')
       const risk = await waitFor(contents, `document.querySelector('[data-atendimento-risk]') && document.querySelector('[data-action="atendimento-risk-accept"]')?.disabled === true`)
       const riskView = await invoke<{ title: string; lines: string[] }>(
@@ -8359,7 +8374,9 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
           pressed === 'true' &&
           risk &&
           riskView.title === 'Antes de deixar um agente responder sozinho' &&
-          JSON.stringify(riskView.lines) === JSON.stringify(['espera de 1 a 1 minutos antes de responder;', 'mostra “digitando…” antes de enviar;', 'responde no máximo 6 vezes por hora.']) &&
+          ritmoSwitch &&
+          ownDelay &&
+          JSON.stringify(riskView.lines) === JSON.stringify(expectedRisk) &&
           backToForm &&
           nothingSaved &&
           enabled &&
@@ -8372,7 +8389,7 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
           binding.delayMaxSeconds === 60 &&
           binding.ritmo === 'proprio' &&
           state.riskAcceptedAt !== null,
-        detail: `conversa=${opened}, sem selo antes=${noBadge}; painel=${panel} (aria-pressed ${pressed}); aviso=${risk} "${riskView.title}" ${JSON.stringify(riskView.lines)}; "Cancelar" volta ao formulário=${backToForm} sem salvar=${nothingSaved}; caixa habilita=${enabled}; "Salvo."=${savedUi}; selo "${badgeTitle}"; gravado ${JSON.stringify(binding ? { enabled: binding.enabled, mode: binding.mode, delay: [binding.ritmo, binding.delayMinSeconds, binding.delayMaxSeconds], agente: binding.agentId === agentId } : null)}, risco aceito=${state.riskAcceptedAt !== null}`,
+        detail: `conversa=${opened}, sem selo antes=${noBadge}; painel=${panel} (aria-pressed ${pressed}); "Usar o ritmo padrão" ligado=${ritmoSwitch}, desligado com o atraso próprio=${ownDelay}; aviso=${risk} "${riskView.title}" ${JSON.stringify(riskView.lines)}; "Cancelar" volta ao formulário=${backToForm} sem salvar=${nothingSaved}; caixa habilita=${enabled}; "Salvo."=${savedUi}; selo "${badgeTitle}"; gravado ${JSON.stringify(binding ? { enabled: binding.enabled, mode: binding.mode, delay: [binding.ritmo, binding.delayMinSeconds, binding.delayMaxSeconds], agente: binding.agentId === agentId } : null)}, risco aceito=${state.riskAcceptedAt !== null}`,
       }
     })
 
