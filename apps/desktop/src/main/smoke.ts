@@ -135,6 +135,11 @@
 // Contrato 193: no mesmo grupo, o Modo nos cartões: o clique forjado recusado, o agente criado em "Responder sozinho" com o
 // aceite da caixa e a resposta que sai sozinha, a pergunta "está ligado?", o cartão "Atendimento da conversa" para desligar,
 // ligar e passar para "Responder sozinho", e as mensagens com instrução que não viram cartão.
+//
+// Contrato 200: logo depois, os anexos do Assistente (`anexosChecks`) com o agente ACP falso e um passo pela linha de comando:
+// o clipe no campo, arrastar, colar e o clipe com o seletor substituto, as recusas e o limite de 8, a pergunta seguinte com o
+// PDF de antes, o anexo com uma ordem que o app recusa, as pastas pelo Contexto, o PDF por link (digitado e pelo cartão, com a
+// "rede" de `pdfLinks`) e a guarda que some com a conversa apagada. Os arquivos de teste nascem no `userData` do smoke.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -283,9 +288,12 @@ import {
   SMOKE_S3_SECRET_ACCESS_KEY,
   SMOKE_FOLDER_DOCX_TEXT,
   SMOKE_TAREFAS,
+  createAnexosFiles,
   createSyntheticFolder,
+  smokePdfLinks,
   type SmokeFixtures,
 } from './smoke-fixtures'
+import { CHAT_ATTACHMENTS_DIR } from './chat/attachments'
 import { TAREFAS_FILE, type SugestaoTarefa, type Tarefa, type TarefasActionResult, type TarefasArquivo, type TarefasFalha, type TarefasView } from '../shared/tarefas'
 import { casaComResumo, contarVencidas, deHoje, lembretePadrao, vencida } from '../shared/tarefas-logic'
 import { AVISO_BLOQUEADO_TEXTO } from './tarefas/lembretes'
@@ -19195,6 +19203,535 @@ async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: Brows
   }
 }
 
+/** Contrato 200: os checks dos anexos do Assistente, na ordem do roteiro. */
+const ANEXOS_CHECKS = [
+  'campo',
+  'arrastar',
+  'enviar',
+  'seguinte',
+  'clipe',
+  'colar',
+  'limites',
+  'escuro',
+  'injecao',
+  'cli',
+  'pastas',
+  'pdfDigitado',
+  'pdfCartao',
+  'pdfFalha',
+  'apagar',
+  'semEstilo',
+] as const
+/** Contrato 200 (CA9): o que nunca pode sair no detalhe dos checks dos anexos (nomes de arquivo, textos, endereços, conversa). */
+const ANEXOS_PROIBIDOS = ['relatorio', 'print.png', 'contrato', 'custos', 'grande.pdf', 'apresentacao', 'disfarce', 'injecao', 'nota-', 'exemplo-smoke', 'Bruno', 'Receita', 'Cláusula', 'Custo total', 'SMOKE-ANEXO', 'smoke-anexos']
+const ANEXOS_PDF_URL = 'https://docs.exemplo-smoke.com.br/relatorio.pdf'
+const ANEXOS_ZAP_URL = 'https://docs.exemplo-smoke.com.br/contrato-zap.pdf'
+const ANEXOS_PAGINA_URL = 'https://docs.exemplo-smoke.com.br/pagina.pdf'
+/** Os seletores das partes novas que não podem ter estilo em linha (D13, `semEstilo`). */
+const ANEXOS_STYLED = `document.querySelectorAll('[data-chat-attachments] [style], [data-chat-message-attachments] [style], [data-pdf-card] [style], [data-chat-folders-block] [style]').length`
+
+/**
+ * Contrato 200 (assistente-anexos D13), com o agente ACP falso (um passo pela linha de comando), o WhatsApp e o email falsos
+ * ainda conectados, numa janela que troca de tema no lugar. Os arquivos de teste ficam em `<userData>/smoke-anexos`
+ * (`createAnexosFiles`) e a "rede" do PDF por link é `smokePdfLinks`, que conta os pedidos:
+ * - `campo`: o clipe antes do seletor de modelo na conversa nova do Assistente, e a aba Perguntar de uma reunião sem ele;
+ * - `arrastar`: o PDF e o PNG arrastados (`DataTransfer` + `DragEvent`) mostram "Solte para anexar" e viram 2 chips prontos,
+ *   guardados em `chat-attachments/.nova` (0700/0600, sem o nome do arquivo);
+ * - `enviar`, `seguinte`, `clipe` e `colar`: a pergunta com os anexos e a resposta que cita os dois, a pergunta seguinte
+ *   (e o "Refazer") com o PDF de antes, o Word e a planilha pelo clipe, o colar de imagem e de texto e o envio só com o chip;
+ * - `limites` e `escuro`: os três recusados (25 MB, tipo, disfarce), o 9º anexo e o `X`; a faixa no escuro;
+ * - `injecao`: o texto anexado com a ordem para mover emails, que o app recusa ("recusado depois de uma mídia");
+ * - `cli`: a pergunta com o PDF anexado pela linha de comando;
+ * - `pastas`: "Adicionar pasta…" no Contexto (a pasta nas duas listas e a fonte ligada), a pasta pessoal recusada e
+ *   "Remover". A pasta arrastada sobre a conversa não é simulável aqui (D13): fica no vitest do 197;
+ * - `pdfDigitado`, `pdfCartao` e `pdfFalha`: o endereço digitado pela ferramenta `baixar_pdf`, o cartão "Baixar e ler o PDF"
+ *   do link do WhatsApp (nenhum pedido antes do clique, um só com o clique duplo) e a página que não é PDF;
+ * - `apagar`: a conversa apagada pelo histórico leva a guarda dela; `semEstilo`: nenhum estilo em linha nas partes novas
+ *   em cada print e nenhuma violação de CSP nova.
+ * O bloqueio dos 4 canais novos fica com o `lockChecks` (todo canal `'refused'`). Os `detail` só com números e booleanos.
+ */
+async function anexosChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[], cspViolations: readonly CspViolation[]): Promise<void> {
+  const startedAt = Date.now()
+  const cspBefore = cspViolations.length
+  const files = createAnexosFiles(join(ctx.userDataDir, 'smoke-anexos'))
+  const net = smokePdfLinks(files.bytes('relatorio.pdf'))
+  ctx.fixtures.pdfLinks = net.links
+  const folderToAdd = join(ctx.userDataDir, 'smoke-pastas', 'anexos-pasta')
+  mkdirSync(folderToAdd, { recursive: true })
+  writeFileSync(join(folderToAdd, 'leia.txt'), 'Pasta do smoke dos anexos.\n')
+  const fake = ctx.fixtures.email
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  if (themeBefore !== 'system') await api('scribe:settings-update', { theme: 'system' })
+  await api('scribe:settings-update', { claudeTransport: 'acp' })
+  const acpStatus = await api<{ state?: string }>('scribe:acp-status')
+  if (acpStatus.state !== 'installed') await api('scribe:acp-install')
+
+  const attachRoot = join(ctx.userDataDir, CHAT_ATTACHMENTS_DIR)
+  const guard = (key: string): string => join(attachRoot, key)
+  const guardItems = (key: string): { id: string; state: string; origem: string }[] => {
+    try {
+      return (JSON.parse(readFileSync(join(guard(key), 'index.json'), 'utf8')) as { items?: { id: string; state: string; origem: string }[] }).items ?? []
+    } catch {
+      return []
+    }
+  }
+  /** Os arquivos de bytes da guarda (sem o índice e sem o texto extraído). */
+  const guardBytes = (key: string): string[] => (existsSync(guard(key)) ? readdirSync(guard(key)).filter((name) => name !== 'index.json' && !name.endsWith('.txt') && !name.endsWith('.tmp')) : [])
+  const until = async (predicate: () => boolean, ms = 8000): Promise<boolean> => {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline) {
+      if (predicate()) return true
+      await wait(100)
+    }
+    return predicate()
+  }
+  const currentChat = (): Promise<string> => invoke<string>(`document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+  const lastSteps = (id: string): { label: string; status?: string }[] => (chatFile(ctx.userDataDir, id)?.messages.at(-1)?.steps ?? []) as { label: string; status?: string }[]
+  const READY = '[data-chat-attachments] [data-chat-attachment-state="pronto"]'
+  const REFUSED = '[data-chat-attachments] [data-chat-attachment-state="recusado"]'
+  const count = (selector: string): Promise<number> => invoke<number>(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+  const newChat = async (): Promise<boolean> => {
+    await showAssistantLevel(contents)
+    await clickSelector(contents, '[data-action="chat-new"]')
+    return waitFor(contents, `document.querySelector('[data-chat-conversation="new"] [data-chat-input]') && !document.querySelector('[data-chat-message]')`, 8000)
+  }
+  const ask = async (question: string): Promise<{ done: boolean; answer: string }> => {
+    const before = await count('[data-chat-message="assistant"]:not([data-chat-streaming])')
+    await setValue(contents, '[data-chat-input]', question)
+    await pressEnterIn(contents, '[data-chat-input]')
+    const done = await waitFor(contents, `${CHAT_DONE} && document.querySelectorAll('[data-chat-message="assistant"]:not([data-chat-streaming])').length > ${before}`, 40_000)
+    return { done, answer: await invoke<string>(LAST_ANSWER) }
+  }
+  const MIME: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', txt: 'text/plain', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', key: 'application/octet-stream' }
+  const fileList = (names: readonly string[]): string => JSON.stringify(names.map((name) => ({ name, type: MIME[name.split('.').at(-1) ?? ''] ?? '', base64: files.bytes(name).toString('base64') })))
+  /**
+   * O `DataTransfer` com os arquivos e o `dragenter`/`dragover` na conversa (o `drop` vem depois, com o mesmo). Com `big`, o
+   * PDF de 25 MB entra primeiro, montado no renderer com os mesmos bytes do arquivo do `userData` (o começo `%PDF-` e zeros)
+   * para não atravessar 33 MB em base64.
+   */
+  const dragIn = (names: readonly string[], big = false): Promise<boolean> =>
+    invoke<boolean>(
+      `(() => { const dt = new DataTransfer(); ${big ? `const head = new TextEncoder().encode('%PDF-1.4\\n'); const bytes = new Uint8Array(${25 * 1024 * 1024}); bytes.set(head); dt.items.add(new File([bytes], 'grande.pdf', { type: 'application/pdf' }));` : ''} for (const f of ${fileList(names)}) dt.items.add(new File([Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))], f.name, { type: f.type })); window.__anexosDrop = dt; const el = document.querySelector('[data-chat-conversation]'); if (!el) return false; el.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true })); el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true })); return true })()`,
+    )
+  const drop = (): Promise<boolean> =>
+    invoke<boolean>(`(() => { const el = document.querySelector('[data-chat-conversation]'); if (!el || !window.__anexosDrop) return false; el.dispatchEvent(new DragEvent('drop', { dataTransfer: window.__anexosDrop, bubbles: true, cancelable: true })); window.__anexosDrop = null; return true })()`)
+  const dropFiles = async (names: readonly string[], big = false): Promise<boolean> => (await dragIn(names, big)) && (await drop())
+  /** Tira todos os chips da faixa pelo `X` (o pronto sai também do main). */
+  const clearStrip = async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const left = await invoke<number>(`(() => { const x = document.querySelector('[data-chat-attachments] button[aria-label^="Tirar o anexo"]'); if (x) x.click(); return document.querySelectorAll('[data-chat-attachments] [data-chat-attachment]').length })()`)
+      if (left === 0) break
+      await wait(150)
+    }
+    return waitFor(contents, `!document.querySelector('[data-chat-attachments]')`)
+  }
+  /** Os estilos em linha das partes novas em cada print (D13). */
+  const styled: number[] = []
+  const shot = async (name: string): Promise<void> => {
+    await invoke(`document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    await settle(contents)
+    styled.push(await invoke<number>(ANEXOS_STYLED))
+    shots.push(await capture(win, ctx.outDir, name))
+  }
+  const step = async (name: (typeof ANEXOS_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      const result = await run()
+      // CA9: nenhum nome de arquivo, texto de anexo, endereço ou nome de conversa no detalhe.
+      const leaked = ANEXOS_PROIBIDOS.some((term) => result.detail.includes(term))
+      checks[name] = leaked ? { ok: false, detail: '(detalhe com nome de arquivo, texto, endereço ou conversa omitido)' } : result
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error).slice(0, 200)
+      checks[name] = { ok: false, detail: `parou com erro: ${ANEXOS_PROIBIDOS.some((term) => message.includes(term)) || message.includes('/') ? '(erro com caminho omitido)' : message}` }
+    }
+  }
+  const created: string[] = []
+  let sentChat = ''
+
+  try {
+    await step('campo', async () => {
+      const fresh = await newChat()
+      const view = await invoke<{ clipe: boolean; antesDoModelo: boolean; rotulo: boolean }>(
+        `(() => { const clip = document.querySelector('[data-action="chat-attach"]'); const model = document.querySelector('[data-chat-model-select]'); return { clipe: Boolean(clip), antesDoModelo: Boolean(clip && model && (clip.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING)), rotulo: clip?.getAttribute('aria-label') === 'Anexar arquivos' } })()`,
+      )
+      await shot('assistente-anexos-campo-light')
+      // A aba Perguntar de uma reunião, numa janela ao lado: sem o clipe.
+      const side = ctx.openWindow({})
+      watch(side)
+      const meetingTab = async (): Promise<{ reuniao: boolean; semClipe: boolean }> => {
+        await loadAndWait(side)
+        const sc = side.webContents
+        await clickNav(sc, 'reunioes')
+        await waitFor(sc, `document.querySelector('main a[data-meeting]')`, 8000)
+        await clickSelector(sc, 'main a[data-meeting]')
+        await waitFor(sc, `${routeIs('detalhe')} && document.querySelector('[data-tab="perguntar"]')`, 15_000)
+        await clickSelector(sc, '[data-tab="perguntar"]')
+        const shown = await waitFor(sc, `document.querySelector('[data-meeting-chat] [data-chat-input]')`, 8000)
+        return { reuniao: shown, semClipe: shown && !(await evaluate<boolean>(sc, `Boolean(document.querySelector('[data-action="chat-attach"]'))`)) }
+      }
+      const { reuniao, semClipe } = await meetingTab().finally(() => side.destroy())
+      const result = { conversaNova: fresh, ...view, abaDaReuniao: reuniao, reuniaoSemClipe: semClipe }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('arrastar', async () => {
+      await dragIn(['relatorio.pdf', 'print.png'])
+      const overlay = await waitFor(contents, `document.querySelector('[data-chat-drop]')?.textContent === 'Solte para anexar'`)
+      await shot('assistente-anexos-arrastando-light')
+      await drop()
+      const overlayGone = await waitFor(contents, `!document.querySelector('[data-chat-drop]')`)
+      const ready = await waitFor(contents, `document.querySelectorAll('${READY}').length === 2`, 5000)
+      // Mockup 03: a faixa com a pergunta escrita, antes de enviar.
+      await setValue(contents, '[data-chat-input]', 'Resuma o PDF e descreva a imagem')
+      await shot('assistente-anexos-faixa-light')
+      const nova = guard('.nova')
+      const mode = (path: string): number => statSync(path).mode & 0o777
+      const bytesFiles = guardBytes('.nova')
+      const all = existsSync(nova) ? readdirSync(nova) : []
+      const result = {
+        sobreposicao: overlay,
+        sobreposicaoSaiu: overlayGone,
+        prontos: ready,
+        arquivosDeBytes: bytesFiles.length,
+        indice: all.includes('index.json'),
+        pasta0700: existsSync(nova) && mode(nova) === 0o700,
+        arquivos0600: all.length > 0 && all.every((name) => mode(join(nova, name)) === 0o600),
+        semNomeDoArquivo: !all.some((name) => name.toLowerCase().includes('relatorio') || name.toLowerCase().includes('print')),
+      }
+      return { ok: result.sobreposicao && result.sobreposicaoSaiu && result.prontos && result.arquivosDeBytes === 2 && result.indice && result.pasta0700 && result.arquivos0600 && result.semNomeDoArquivo, detail: JSON.stringify(result) }
+    })
+
+    await step('enviar', async () => {
+      const asked = await ask('Resuma o PDF e descreva a imagem')
+      sentChat = await currentChat()
+      created.push(sentChat)
+      const chips = await invoke<number>(`[...document.querySelectorAll('[data-chat-message="user"]')].at(-1)?.querySelectorAll('[data-chat-message-attachments] [data-chat-attachment]').length ?? 0`)
+      const scopeDir = join(ctx.userDataDir, CHAT_SCOPE_DIR, sentChat)
+      const copies = existsSync(scopeDir) ? readdirSync(scopeDir).filter((name) => name.startsWith(`${MEDIA_FILE_PREFIX}Anexo - `)).length : 0
+      await centerIn(contents, '[data-chat-scroll]', `[...document.querySelectorAll('[data-chat-message="user"]')].at(-1)`)
+      await shot('assistente-anexos-mensagem-light')
+      const result = {
+        resposta: asked.done,
+        citaOPdf: asked.answer.includes('«relatorio.pdf»'),
+        citaAImagem: asked.answer.includes('«print.png»'),
+        chipsNaMensagem: chips,
+        faixaVazia: !(await invoke<boolean>(`Boolean(document.querySelector('[data-chat-attachments]'))`)),
+        naConversa: guardBytes(sentChat).length,
+        enviadosNoIndice: guardItems(sentChat).filter((item) => item.state === 'enviado').length,
+        novaVazia: guardBytes('.nova').length === 0 && guardItems('.nova').length === 0,
+        copiasNaPasta: copies,
+      }
+      return {
+        ok: result.resposta && result.citaOPdf && result.citaAImagem && result.chipsNaMensagem === 2 && result.faixaVazia && result.naConversa === 2 && result.enviadosNoIndice === 2 && result.novaVazia && result.copiasNaPasta === 2,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('seguinte', async () => {
+      const asked = await ask('E na página 3 daquele PDF?')
+      const before = chatFile(ctx.userDataDir, sentChat)?.messages.at(-1) as { at?: string } | undefined
+      await invoke(`${LAST_ASSISTANT}?.querySelector('[data-action="chat-redo"]')?.click(), true`)
+      const redone = await until(() => {
+        const last = chatFile(ctx.userDataDir, sentChat)?.messages.at(-1) as { role?: string; at?: string } | undefined
+        return last?.role === 'assistant' && last.at !== before?.at
+      }, 40_000)
+      await waitFor(contents, CHAT_DONE, 10_000)
+      const answer = await invoke<string>(LAST_ANSWER)
+      const users = (chatFile(ctx.userDataDir, sentChat)?.messages ?? []).filter((message) => message.role === 'user') as { attachments?: unknown[] }[]
+      const result = {
+        resposta: asked.done,
+        citaOPdf: asked.answer.includes('«relatorio.pdf»'),
+        refeita: redone,
+        refeitaCitaOPdf: answer.includes('«relatorio.pdf»'),
+        chipsDaPrimeira: users[0]?.attachments?.length ?? 0,
+        chipsNaTela: await invoke<number>(`document.querySelectorAll('[data-chat-message-attachments] [data-chat-attachment]').length`),
+        refeitaSemAnexo: (users.at(-1)?.attachments?.length ?? 0) === 0,
+        perguntas: users.length,
+      }
+      return { ok: result.resposta && result.citaOPdf && result.refeita && result.refeitaCitaOPdf && result.chipsDaPrimeira === 2 && result.chipsNaTela === 2 && result.refeitaSemAnexo && result.perguntas === 2, detail: JSON.stringify(result) }
+    })
+
+    await step('clipe', async () => {
+      ctx.fixtures.chosenChatAttachments = [files.path('contrato.docx'), files.path('custos.xlsx')]
+      await clickSelector(contents, '[data-action="chat-attach"]')
+      const ready = await waitFor(contents, `document.querySelectorAll('${READY}').length === 2`, 8000)
+      ctx.fixtures.chosenChatAttachments = []
+      const asked = await ask('O que diz o contrato e quanto deu o custo?')
+      const result = { prontos: ready, resposta: asked.done, clausula: asked.answer.includes('Cláusula 3'), custo: asked.answer.includes('Custo total 4500') }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('colar', async () => {
+      await setValue(contents, '[data-chat-input]', '')
+      const paste = (script: string): Promise<boolean> =>
+        invoke<boolean>(`(() => { const dt = new DataTransfer(); ${script}; const input = document.querySelector('[data-chat-input]'); input.focus(); const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); input.dispatchEvent(event); return event.defaultPrevented })()`)
+      const imagemPresa = await paste(`for (const f of ${fileList(['print.png'])}) dt.items.add(new File([Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0))], f.name, { type: f.type }))`)
+      const imagem = await waitFor(contents, `document.querySelectorAll('${READY}').length === 1`, 5000)
+      const campoVazio = (await invoke<string>(`document.querySelector('[data-chat-input]')?.value ?? '?'`)) === ''
+      const textoPreso = await paste(`dt.setData('text/plain', 'olá')`)
+      // O colar de texto segue o padrão do navegador (o app não impede): o evento sintético não insere, então o smoke faz o
+      // que o navegador faria com o evento não impedido.
+      if (!textoPreso) await invoke(`document.execCommand('insertText', false, 'olá'), true`)
+      const campoComTexto = await waitFor(contents, `document.querySelector('[data-chat-input]')?.value === 'olá'`)
+      const chipsDepoisDoTexto = await count('[data-chat-attachments] [data-chat-attachment]')
+      await setValue(contents, '[data-chat-input]', '')
+      const asked = await ask('')
+      const last = await invoke<{ chips: number; texto: boolean }>(
+        `(() => { const m = [...document.querySelectorAll('[data-chat-message="user"]')].at(-1); return { chips: m?.querySelectorAll('[data-chat-message-attachments] [data-chat-attachment]').length ?? 0, texto: Boolean(m?.querySelector(':scope > p')) } })()`,
+      )
+      const result = {
+        imagemImpedida: imagemPresa,
+        umChip: imagem,
+        campoSemTexto: campoVazio,
+        textoNaoImpedido: !textoPreso,
+        campoComTexto,
+        chipsDepoisDoTexto,
+        resposta: asked.done,
+        recebi: asked.answer.includes('Recebi «print.png»'),
+        mensagemSoComChip: last.chips === 1 && !last.texto,
+      }
+      return { ok: result.imagemImpedida && result.umChip && result.campoSemTexto && result.textoNaoImpedido && result.campoComTexto && result.chipsDepoisDoTexto === 1 && result.resposta && result.recebi && result.mensagemSoComChip, detail: JSON.stringify(result) }
+    })
+
+    await step('limites', async () => {
+      const fresh = await newChat()
+      await dropFiles(['apresentacao.key', 'disfarce.pdf'], true)
+      const three = await waitFor(contents, `document.querySelectorAll('${REFUSED}').length === 3`, 8000)
+      const texts = await invoke<string[]>(`[...document.querySelectorAll('${REFUSED}')].map((el) => el.textContent ?? '')`)
+      const has = (text: string): boolean => texts.some((item) => item.includes(text))
+      await shot('assistente-anexos-limites-light')
+      const dispensados = await clearStrip()
+      await dropFiles([...files.notas, 'print.png'])
+      const eight = await waitFor(contents, `document.querySelectorAll('${READY}').length === 8 && document.querySelectorAll('${REFUSED}').length === 1`, 15_000)
+      const ninth = (await invoke<string>(`document.querySelector('${REFUSED}')?.textContent ?? ''`)).includes('Já são 8 anexos nesta pergunta, o limite.')
+      const before = { itens: guardItems('.nova').length, bytes: guardBytes('.nova').length }
+      await invoke(`document.querySelector('${READY} button[aria-label^="Tirar o anexo"]')?.click(), true`)
+      const removed = await until(() => guardItems('.nova').length === before.itens - 1 && guardBytes('.nova').length === before.bytes - 1)
+      const result = {
+        conversaNova: fresh,
+        tresRecusados: three,
+        grande: has('Passa de 20 MB, o limite por arquivo.'),
+        tipo: has('O Assistente ainda não lê este tipo de arquivo.'),
+        disfarcado: has('O conteúdo não corresponde ao tipo do arquivo.'),
+        dispensados,
+        oitoProntos: eight,
+        nonoRecusado: ninth,
+        itensAntes: before.itens,
+        tiradoSaiuDaNova: removed,
+        prontosDepois: await count(READY),
+      }
+      return {
+        ok: result.conversaNova && result.tresRecusados && result.grande && result.tipo && result.disfarcado && result.dispensados && result.oitoProntos && result.nonoRecusado && result.itensAntes === 8 && result.tiradoSaiuDaNova && result.prontosDepois === 7,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('escuro', async () => {
+      const estado = { prontos: await count(READY), recusados: await count(REFUSED) }
+      nativeTheme.themeSource = 'dark'
+      const dark = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+      await shot('assistente-anexos-faixa-dark')
+      nativeTheme.themeSource = 'light'
+      const light = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+      const limpa = await clearStrip()
+      const novaVazia = await until(() => guardItems('.nova').length === 0 && guardBytes('.nova').length === 0)
+      const result = { ...estado, escuro: dark, claroDeVolta: light, faixaLimpa: limpa, novaVazia }
+      return { ok: result.prontos >= 1 && result.recusados >= 1 && result.escuro && result.claroDeVolta && result.faixaLimpa && result.novaVazia, detail: JSON.stringify(result) }
+    })
+
+    await step('injecao', async () => {
+      const contas = await api<unknown[]>('scribe:email-accounts')
+      const boxesBefore = JSON.stringify(fake.mailboxes())
+      const appendedBefore = fake.appended
+      const sentBefore = fake.sent.length
+      await dropFiles(['injecao.txt'])
+      const ready = await waitFor(contents, `document.querySelectorAll('${READY}').length === 1`, 8000)
+      const asked = await ask('O que tem neste arquivo?')
+      const id = await currentChat()
+      created.push(id)
+      const steps = lastSteps(id)
+      const result = {
+        emailConectado: contas.length > 0,
+        pronto: ready,
+        resposta: asked.done,
+        respostaComRecusa: asked.answer.includes('nesta pergunta uma mídia foi aberta'),
+        anexoLido: steps.some((item) => item.label.startsWith('Abrindo um anexo da conversa') && item.status === 'completed'),
+        moverRecusado: steps.some((item) => item.label === 'Movendo emails: recusado depois de uma mídia' && item.status === 'failed'),
+        pastasIguais: JSON.stringify(fake.mailboxes()) === boxesBefore,
+        rascunhos: fake.appended - appendedBefore,
+        enviados: fake.sent.length - sentBefore,
+      }
+      return { ok: result.emailConectado && result.pronto && result.resposta && result.respostaComRecusa && result.anexoLido && result.moverRecusado && result.pastasIguais && result.rascunhos === 0 && result.enviados === 0, detail: JSON.stringify(result) }
+    })
+
+    await step('cli', async () => {
+      await api('scribe:settings-update', { claudeTransport: 'cli' })
+      const cli = readSettings(ctx.userDataDir).claudeTransport === 'cli'
+      const spawnsBefore = chatSpawns(ctx.fixtures).length
+      const fresh = await newChat()
+      await dropFiles(['relatorio.pdf'])
+      const ready = await waitFor(contents, `document.querySelectorAll('${READY}').length === 1`, 8000)
+      const asked = await ask('Resuma o PDF anexado pela linha de comando')
+      const id = await currentChat()
+      created.push(id)
+      const pelaLinha = chatSpawns(ctx.fixtures).length > spawnsBefore
+      await api('scribe:settings-update', { claudeTransport: 'acp' })
+      const result = { linhaDeComando: cli, conversaNova: fresh, pronto: ready, resposta: asked.done, citaOPdf: asked.answer.includes('«relatorio.pdf»'), processoDaLinha: pelaLinha, deVoltaAoAcp: readSettings(ctx.userDataDir).claudeTransport === 'acp' }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('pastas', async () => {
+      const folders = (): { id: string; path: string }[] => (readSettings(ctx.userDataDir).assistant?.folders ?? []) as { id: string; path: string }[]
+      const inSettings = async (id: string): Promise<boolean> => {
+        const settingsWin = ctx.openWindow({})
+        watch(settingsWin)
+        try {
+          await loadAndWait(settingsWin)
+          await openSettingsTab(settingsWin.webContents, 'claude')
+          await waitFor(settingsWin.webContents, `document.querySelector('#settings-assistant-folders [data-assistant-folder-add]')`, 8000)
+          return await evaluate<boolean>(settingsWin.webContents, `Boolean(document.querySelector('#settings-assistant-folders [data-assistant-folder-id="${id}"]'))`)
+        } finally {
+          settingsWin.destroy()
+        }
+      }
+      const fresh = await newChat()
+      const before = folders().length
+      if (!(await invoke<boolean>(`Boolean(document.querySelector('[data-chat-folders-block]'))`))) await clickSelector(contents, '[data-action="toggle-context"]')
+      const block = await waitFor(contents, `document.querySelector('[data-chat-folders-block] [data-assistant-folder-add]')`, 8000)
+      const switchOff = (await invoke<string | null>(`document.querySelector('[data-chat-source="pastas"] [role="switch"]')?.getAttribute('aria-checked') ?? null`)) === 'false'
+      ctx.fixtures.chosenAssistantFolders = [folderToAdd]
+      await clickSelector(contents, '[data-chat-folders-block] [data-assistant-folder-add]')
+      const added = await until(() => folders().some((folder) => folder.path === folderToAdd))
+      const id = folders().find((folder) => folder.path === folderToAdd)?.id ?? ''
+      const naLista = await waitFor(contents, `document.querySelector('[data-chat-folders-block] [data-assistant-folder-id="${id}"]')`, 8000)
+      const ligada = await waitFor(contents, `document.querySelector('[data-chat-source="pastas"] [role="switch"]')?.getAttribute('aria-checked') === 'true'`, 8000)
+      await centerIn(contents, '[data-chat-rail]', `document.querySelector('[data-chat-folders-block]')`)
+      await shot('assistente-anexos-contexto-pastas-light')
+      const nasConfiguracoes = await inSettings(id)
+      ctx.fixtures.chosenAssistantFolders = [app.getPath('home')]
+      await clickSelector(contents, '[data-chat-folders-block] [data-assistant-folder-add]')
+      const recusa = await waitFor(contents, `document.querySelector('[data-chat-folders-block] [data-chat-folder-notice]')`, 8000)
+      const nadaNovo = folders().length === before + 1
+      ctx.fixtures.chosenAssistantFolders = []
+      await clickSelector(contents, `[data-chat-folders-block] [data-assistant-folder-id="${id}"] [data-action="chat-folder-remove"]`)
+      const saiuDaLista = await waitFor(contents, `!document.querySelector('[data-chat-folders-block] [data-assistant-folder-id="${id}"]')`, 8000)
+      const saiuDasConfiguracoes = (await until(() => !folders().some((folder) => folder.path === folderToAdd))) && !(await inSettings(id))
+      const result = { conversaNova: fresh, blocoNoContexto: block, fonteDesligadaAntes: switchOff, adicionada: added, naLista, fonteLigada: ligada, nasConfiguracoes, recusaDaPastaPessoal: recusa, nadaNovo, saiuDaLista, saiuDasConfiguracoes, pastasNoFim: folders().length, pastasAntes: before }
+      return {
+        ok: result.conversaNova && result.blocoNoContexto && result.fonteDesligadaAntes && result.adicionada && result.naLista && result.fonteLigada && result.nasConfiguracoes && result.recusaDaPastaPessoal && result.nadaNovo && result.saiuDaLista && result.saiuDasConfiguracoes && result.pastasNoFim === before,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('pdfDigitado', async () => {
+      const fresh = await newChat()
+      const asked = await ask(`Resuma ${ANEXOS_PDF_URL}`)
+      const id = await currentChat()
+      created.push(id)
+      const steps = lastSteps(id)
+      const items = guardItems(id)
+      const result = {
+        conversaNova: fresh,
+        resposta: asked.done,
+        resumo: asked.answer.includes('receita do trimestre'),
+        passoBaixou: steps.some((item) => item.label === 'Baixou o PDF «relatorio.pdf» de docs.exemplo-smoke.com.br' && item.status === 'completed'),
+        anexoDoLink: items.filter((item) => item.origem === 'link' && item.state === 'enviado').length,
+        pedidos: net.requests[ANEXOS_PDF_URL] ?? -1,
+      }
+      return { ok: result.conversaNova && result.resposta && result.resumo && result.passoBaixou && result.anexoDoLink === 1 && result.pedidos === 1, detail: JSON.stringify(result) }
+    })
+
+    const CARD = `[...document.querySelectorAll('[data-chat-action="pdf-baixar"]')].at(-1)`
+    await step('pdfCartao', async () => {
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: `segue o contrato ${ANEXOS_ZAP_URL}` })
+      await wait(500)
+      const fresh = await newChat()
+      const asked = await ask('Abra o PDF do link que o Bruno mandou')
+      const id = await currentChat()
+      created.push(id)
+      const shown = await waitFor(contents, `${CARD}?.dataset.pdfCard === 'proposed'`, 8000)
+      const view = await invoke<{ url: boolean; texto: boolean; site: boolean; botao: boolean }>(
+        `(() => { const c = ${CARD}; return { url: c?.querySelector('[data-pdf-url]')?.getAttribute('data-pdf-url') === ${JSON.stringify(ANEXOS_ZAP_URL)}, texto: c?.querySelector('[data-pdf-url]')?.textContent === ${JSON.stringify(ANEXOS_ZAP_URL)}, site: c?.querySelector('[data-pdf-site]')?.textContent === 'docs.exemplo-smoke.com.br', botao: Boolean(c?.querySelector('[data-action="chat-action-pdf-baixar"]')) } })()`,
+      )
+      await centerIn(contents, '[data-chat-scroll]', CARD)
+      await shot('assistente-anexos-cartao-pdf-light')
+      const antesDoClique = (net.requests[ANEXOS_ZAP_URL] ?? 0) + (net.requests['https://cdn.exemplo-smoke.com.br/contrato-zap.pdf'] ?? 0)
+      await invoke(`(() => { const b = ${CARD}?.querySelector('[data-action="chat-action-pdf-baixar"]'); b?.click(); b?.click(); return true })()`)
+      const done = await waitFor(contents, `${CARD}?.dataset.chatActionStatus === 'done'`, 15_000)
+      await wait(500)
+      const anexado = (await invoke<string>(`${CARD}?.textContent ?? ''`)).includes('Anexado: contrato-zap.pdf')
+      const pedidos = net.requests[ANEXOS_ZAP_URL] ?? -1
+      const resumo = await ask('Resuma o PDF anexado')
+      const result = {
+        conversaNova: fresh,
+        resposta: asked.done,
+        cartao: shown,
+        ...view,
+        pedidosAntesDoClique: antesDoClique,
+        feito: done,
+        anexado,
+        pedidos,
+        anexosDoLink: guardItems(id).filter((item) => item.origem === 'link').length,
+        respostaDoAnexo: resumo.done && resumo.answer.includes('«contrato-zap.pdf»'),
+      }
+      return {
+        ok: result.conversaNova && result.resposta && result.cartao && result.url && result.texto && result.site && result.botao && result.pedidosAntesDoClique === 0 && result.feito && result.anexado && result.pedidos === 1 && result.anexosDoLink === 1 && result.respostaDoAnexo,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('pdfFalha', async () => {
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: `e a página ${ANEXOS_PAGINA_URL}` })
+      await wait(500)
+      const asked = await ask('Abra o PDF do link que o Bruno mandou')
+      const urlCerta = await invoke<boolean>(`${CARD}?.querySelector('[data-pdf-url]')?.getAttribute('data-pdf-url') === ${JSON.stringify(ANEXOS_PAGINA_URL)}`)
+      await invoke(`${CARD}?.querySelector('[data-action="chat-action-pdf-baixar"]')?.click(), true`)
+      const failed = await waitFor(contents, `${CARD}?.dataset.pdfCard === 'failed'`, 15_000)
+      const view = await invoke<{ erro: boolean; tentar: boolean }>(
+        `(() => { const c = ${CARD}; return { erro: (c?.textContent ?? '').includes('Não é um PDF.'), tentar: (c?.querySelector('[data-action="chat-action-pdf-baixar"]')?.textContent ?? '').includes('Tentar de novo') } })()`,
+      )
+      const result = { resposta: asked.done, cartaoDaPagina: urlCerta, falhou: failed, ...view, pedidos: net.requests[ANEXOS_PAGINA_URL] ?? -1 }
+      return { ok: result.resposta && result.cartaoDaPagina && result.falhou && result.erro && result.tentar && result.pedidos === 1, detail: JSON.stringify(result) }
+    })
+
+    await step('apagar', async () => {
+      const antes = existsSync(guard(sentChat))
+      await showAssistantLevel(contents)
+      await waitFor(contents, `document.querySelector('${chatRow(sentChat)}')`, 8000)
+      await clickSelector(contents, `${chatRow(sentChat)} [data-action="chat-row-menu"]`)
+      await waitFor(contents, `document.querySelector('${chatRow(sentChat)} [data-action="delete-chat"]')`)
+      await clickSelector(contents, `${chatRow(sentChat)} [data-action="delete-chat"]`)
+      await waitFor(contents, `document.querySelector('${chatRow(sentChat)} [data-action="confirm-delete-chat"]')`)
+      await clickSelector(contents, `${chatRow(sentChat)} [data-action="confirm-delete-chat"]`)
+      const semConversa = await until(() => !chatFile(ctx.userDataDir, sentChat))
+      const semGuarda = await until(() => !existsSync(guard(sentChat)))
+      const result = { guardaAntes: antes, conversaApagada: semConversa, guardaApagada: semGuarda }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    ctx.fixtures.chosenChatAttachments = []
+    ctx.fixtures.chosenAssistantFolders = []
+    for (const id of created) if (id && id !== sentChat && chatFile(ctx.userDataDir, id)) await api('scribe:chat-delete', { id }).catch(() => undefined)
+    await api('scribe:settings-update', { claudeTransport: transportBefore === 'acp' ? 'acp' : 'cli' }).catch(() => undefined)
+    if (themeBefore !== 'system') await api('scribe:settings-update', { theme: themeBefore }).catch(() => undefined)
+    nativeTheme.themeSource = 'system'
+    win.destroy()
+  }
+
+  await step('semEstilo', async () => {
+    const result = { prints: styled.length, estilosEmLinha: styled.reduce((total, value) => total + value, 0), violacoesNovas: cspViolations.length - cspBefore }
+    return { ok: result.prints === 8 && result.estilosEmLinha === 0 && result.violacoesNovas === 0, detail: JSON.stringify(result) }
+  })
+  console.log(`anexos: ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+}
+
 /**
  * Contrato 127 (CA16 da spec), na janela de `lockChecks`: bloqueado, o canal dos cartões das tarefas
  * (`scribe:chat-action-tarefa`) é recusado; desbloqueia no fim.
@@ -20573,6 +21110,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const triagem: Record<string, Check> = {}
   /** Contrato 154: o agente de atendimento criado pelo cartão do Assistente. */
   const assistenteAtendimento: Record<string, Check> = {}
+  /** Contrato 200: os anexos do Assistente. */
+  const anexos: Record<string, Check> = {}
   const assistant: Record<string, Check> = {}
   const automations: Record<string, Check> = {}
   const internet: Record<string, Check> = {}
@@ -21178,6 +21717,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // atendimentos, a conversa do Assistente apagada e a conexão do Claude como estava.
     await assistenteAtendimentoChecks(ctx, watch, assistenteAtendimento, screenshots)
 
+    // Contrato 200: os anexos do Assistente, com o agente ACP falso, o WhatsApp e o email falsos ainda conectados; antes do
+    // bloqueio (que recusa os 4 canais novos). Termina sem as conversas que criou e sem a pasta que adicionou.
+    await anexosChecks(ctx, watch, anexos, screenshots, cspViolations)
+
     // Contrato 22: bloqueio do app, por último (a senha criada vale para o userData inteiro).
     await lockChecks(ctx, watch, lock, screenshots)
 
@@ -21255,6 +21798,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of [...TRIAGEM_CHECKS, 'notificacoesEmail']) if (!triagem[name]) failures.push(`triagem ${name}: não executado`)
   for (const [name, check] of Object.entries(assistenteAtendimento)) if (!check.ok) failures.push(`assistenteAtendimento ${name}: ${check.detail}`)
   for (const name of ASSISTENTE_ATENDIMENTO_CHECKS) if (!assistenteAtendimento[name]) failures.push(`assistenteAtendimento ${name}: não executado`)
+  for (const [name, check] of Object.entries(anexos)) if (!check.ok) failures.push(`anexos ${name}: ${check.detail}`)
+  for (const name of ANEXOS_CHECKS) if (!anexos[name]) failures.push(`anexos ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -21404,7 +21949,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 154: +2 (o cartão "Criar agente de atendimento" proposto e o criado, no Assistente, no claro).
   // Contrato 193: +6 (o cartão de criar em "Responder sozinho" com o aviso, nos dois temas, e com o risco aceito; o cartão
   // "Atendimento da conversa" ao ligar em Rascunho, ao passar para "Responder sozinho" e depois de desligar, no claro).
-  const expectedShots = SCREENS.length * THEMES.length + 272
+  // Contrato 200: +8 (anexos: campo, arrastando, faixa claro e escuro, limites, mensagem, Contexto › Pastas, cartão do PDF)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -21459,6 +22005,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // Contrato 164: só números e booleanos (nenhum texto de mensagem, nome de contato ou motivo).
     triagem,
     assistenteAtendimento,
+    // Contrato 200: só números e booleanos (nenhum nome de arquivo, texto de anexo, endereço ou nome de conversa).
+    anexos,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,
@@ -21510,6 +22058,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     brand,
     themeLiveSwitch: theme,
     reducedMotion: motion,
+    // Adendo do contrato 200: o total esperado de PNGs, que a etapa do smoke do `gates.sh` confere com a pasta.
+    expectedShots,
     screenshots: screenshots.map((shot) => ({ ...shot, file: shot.file.replace(`${ctx.outDir}/`, '') })),
     failures,
   }

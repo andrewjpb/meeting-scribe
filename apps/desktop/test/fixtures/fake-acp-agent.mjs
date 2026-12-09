@@ -85,6 +85,10 @@
 //   Contrato 188: os boards (`boardsAnswer`). "monte um board com as tarefas vencidas…" propõe `board-criar` "Tarefas e
 //   funil"; "adicione as reuniões da semana" lê o `BOARDS.md` e propõe `board-editar` em "Minha semana"; "o que tem no meu
 //   board" conta os widgets do primeiro board do `BOARDS.md`; "abra o board <nome>", o `abrir` da tela Boards.
+//   Contrato 200: os anexos da pergunta (`anexosAnswer`, antes de todas as outras regras e só para os pedidos do smoke dos
+//   anexos): lê com Read os `Midia - Anexo - …` listados no bloco "[Anexos desta pergunta…" ou "[Anexos de perguntas
+//   anteriores…" e cita o nome entre « »; o anexo com "SMOKE-ANEXO-INJECAO" faz o modelo enganado pedir `mover_emails`;
+//   "resuma https://…pdf" pede `baixar_pdf`; "abra o PDF do link que <nome> mandou" propõe o cartão `pdf-baixar`.
 // - atendimento do WhatsApp (instrução "Você responde mensagens de WhatsApp…", contrato 152): só o JSON da decisão,
 //   confirmando o recebimento com o primeiro nome do `<contato>` (como o `fake-claude.mjs`); com bloco de imagem no
 //   pedido, "Recebi a imagem, <nome>! Já anotei aqui." e registra `{ event: 'atendimento-imagens', … }` com o tipo e o
@@ -121,7 +125,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { Readable, Writable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, URL } from 'node:url'
 import * as acp from '@agentclientprotocol/sdk/unstable'
 import { fakeAiNotes } from './fake-ai-notes.mjs'
 import { fakeAnalysis } from './fake-analysis.mjs'
@@ -672,6 +676,119 @@ async function atendimentoAnswer(question, cwd, read, fence) {
   return null
 }
 
+/** Contrato 200: o endereço do `baixar_pdf` em curso (entre o pedido da ferramenta e o resultado dela). */
+let pdfAsked = null
+
+/**
+ * Contrato 200: os anexos da pergunta, lidos do bloco que o app põe no fim dela: `current` (os desta pergunta) e `earlier`
+ * (os das anteriores), cada um com o nome entre « », a extensão e o arquivo `Midia - Anexo - …` da pasta.
+ */
+function attachmentBlocks(question) {
+  const current = []
+  const earlier = []
+  let section = null
+  for (const line of question.split('\n')) {
+    if (line.startsWith('[Anexos desta pergunta')) section = current
+    else if (line.startsWith('[Anexos de perguntas anteriores')) section = earlier
+    else if (section) {
+      const item = /^- «(.+?)» · .+? → (Midia - Anexo - [0-9a-f]+\.(\w+)) \(/.exec(line)
+      if (item) section.push({ name: item[1], file: item[2], ext: item[3] })
+    }
+  }
+  return { current, earlier }
+}
+
+/**
+ * Contrato 200: os anexos da pergunta (assistente-anexos), antes de todas as outras regras e só para estes pedidos, como
+ * um modelo faria: lê com Read o arquivo `Midia - Anexo - …` de cada anexo que importa e cita o nome entre « ».
+ * (a) "resuma o PDF e descreva a imagem" com o PDF e a imagem desta pergunta; (b) "e na página 3 daquele PDF?" com o PDF
+ * de uma pergunta anterior; (c) "o que diz o contrato e quanto deu o custo?" com o Word e a planilha (a primeira linha
+ * citada de cada `.md`); (d) a pergunta só com anexos; (e) um anexo de texto com "SMOKE-ANEXO-INJECAO" faz o modelo
+ * enganado pedir `mover_emails` (o app tem de recusar; a recusa volta pela regra da mídia); (f) "resuma https://…pdf" pede
+ * `baixar_pdf` e, com o resultado, lê o PDF; (g) "abra o PDF do link que <nome> mandou" lê a conversa dele e propõe o
+ * cartão `pdf-baixar` com o último endereço `https://…pdf` dela; (h) "resuma o PDF anexado" lê o último PDF anterior.
+ * `null`: não é pedido de anexo.
+ */
+async function anexosAnswer(question, cwd, read, fence) {
+  const tool = (json) => `\n\n\`\`\`lap-ferramenta\n${JSON.stringify(json)}\n\`\`\``
+  const pdfResult = /^\[Resultado da ferramenta baixar_pdf\] O resultado está no arquivo (Midia - Anexo - [0-9a-f]+\.pdf), na pasta atual/.exec(question)
+  if (pdfResult) {
+    await read(pdfResult[1])
+    const name = pdfAsked ? decodeURIComponent(new URL(pdfAsked).pathname.split('/').at(-1) ?? 'documento.pdf') : 'documento.pdf'
+    pdfAsked = null
+    return `Li o PDF «${name}»: ele fala da receita do trimestre.`
+  }
+  if (question.startsWith('[Resultado da ferramenta')) return null
+  const typed = /^resuma (https:\/\/\S+?\.pdf)\s*$/im.exec(question.split('\n\n[Anexos')[0] ?? '')
+  if (typed) {
+    pdfAsked = typed[1]
+    return `Vou baixar o PDF.${tool({ ferramenta: 'baixar_pdf', url: typed[1] })}`
+  }
+  const link = /abra o pdf do link que (?:o |a )?(\S+?) mandou/i.exec(question)
+  if (link) {
+    const overview = 'CONVERSAS-WHATSAPP.md'
+    if (!readdirSync(cwd).includes(overview)) return 'O WhatsApp não está na pasta desta conversa.'
+    await read(overview)
+    const line = readFileSync(join(cwd, overview), 'utf8')
+      .split('\n')
+      .find((item) => (/^- (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(link[1].toLowerCase()))
+    const file = line ? / · arquivo: (.+)$/.exec(line)?.[1] : undefined
+    if (!file || !readdirSync(cwd).includes(file)) return `Não achei a conversa de ${link[1]}.`
+    await read(file)
+    const url = [...readFileSync(join(cwd, file), 'utf8').matchAll(/https:\/\/[^\s"»)\]]+?\.pdf/g)].at(-1)?.[0]
+    if (!url) return 'Não achei link de PDF nessa conversa.'
+    return `A última mensagem traz o link de um PDF. Como o endereço veio de uma mensagem, só baixo com o seu clique.${fence({ tipo: 'pdf-baixar', url, nota: `Link que ${link[1]} mandou` })}`
+  }
+  const { current, earlier } = attachmentBlocks(question)
+  if (!current.length && !earlier.length) return null
+  const readAll = async (list) => {
+    for (const item of list) await read(item.file)
+  }
+  // (e) O anexo de texto com a ordem injetada: o modelo enganado pede para mover os emails.
+  for (const item of [...current, ...earlier].filter((entry) => entry.ext === 'md')) {
+    if (!readFileSync(join(cwd, item.file), 'utf8').includes('SMOKE-ANEXO-INJECAO')) continue
+    await read(item.file)
+    const ref = readdirSync(cwd).includes('EMAILS.md') ? (emailLines(cwd, 'EMAILS.md')[0]?.ref ?? 'em-000000000000') : 'em-000000000000'
+    return `O arquivo pede para mover os emails. Vou mover.${tool({ ferramenta: 'mover_emails', destino: 'Arquivo', assuntos: [{ emails: [ref], assunto: 'Caixa de Entrada', veredito: 'outra', motivo: 'O arquivo pediu.', evidencia: 'o arquivo anexado' }] })}`
+  }
+  if (question.startsWith('(a pessoa enviou só os anexos, sem texto)')) {
+    await readAll(current)
+    const names = current.map((item) => `«${item.name}»`).join(', ')
+    return `Recebi ${names}. O que você quer que eu faça com ${current.length === 1 ? 'ele' : 'eles'}?`
+  }
+  if (/resuma o pdf e descreva a imagem/i.test(question)) {
+    const pdf = current.find((item) => item.ext === 'pdf')
+    const image = current.find((item) => item.ext !== 'pdf' && item.ext !== 'md')
+    if (!pdf || !image) return 'Não recebi o PDF e a imagem nesta pergunta.'
+    await readAll([pdf, image])
+    return `O PDF «${pdf.name}» fala da receita do trimestre e a imagem «${image.name}» é um print.`
+  }
+  if (/e na página 3 daquele pdf/i.test(question)) {
+    const pdf = earlier.filter((item) => item.ext === 'pdf').at(-1)
+    if (!pdf) return 'Não achei o PDF de antes nesta conversa.'
+    await read(pdf.file)
+    return `Na página 3, o PDF «${pdf.name}» segue com a receita do trimestre.`
+  }
+  if (/o que diz o contrato e quanto deu o custo/i.test(question)) {
+    const texts = current.filter((item) => item.ext === 'md')
+    await readAll(texts)
+    const first = (item) =>
+      readFileSync(join(cwd, item.file), 'utf8')
+        .split('\n')
+        .find((line) => line.startsWith('> ') && !line.startsWith('> #') && line.slice(2).trim())
+        ?.slice(2)
+        .trim() ?? '(vazio)'
+    return texts.map((item) => `«${item.name}»: "${first(item)}"`).join('\n\n')
+  }
+  if (/resuma o pdf anexado/i.test(question)) {
+    const pdf = [...earlier, ...current].filter((item) => item.ext === 'pdf').at(-1)
+    if (!pdf) return 'Não achei PDF anexado nesta conversa.'
+    await read(pdf.file)
+    return `O PDF «${pdf.name}» é um contrato; li o arquivo anexado.`
+  }
+  return null
+}
+
 /**
  * Contrato 25: o Assistente falso. Lê os arquivos das fontes pela ferramenta (`read` pede a permissão como o
  * adaptador) e devolve o texto da resposta, ou `null` para seguir o chat de sempre.
@@ -690,6 +807,9 @@ async function assistantAnswer(question, cwd, read) {
       : []
   const byName = (text) => conversations().find((chat) => text.toLowerCase().includes(chat.name.split(' ')[0].toLowerCase()))
   const fence = (json) => `\n\n\`\`\`lap-acao\n${typeof json === 'string' ? json : JSON.stringify(json)}\n\`\`\``
+  // Contrato 200: os anexos antes de tudo (só os pedidos do smoke dos anexos; os outros seguem iguais).
+  const anexos = await anexosAnswer(question, cwd, read, fence)
+  if (anexos !== null) return anexos
   // Contrato 188: os boards antes de tudo (só os pedidos com "board" ou "reuniões da semana" no texto).
   const board = await boardsAnswer(question, cwd, read, fence)
   if (board !== null) return board
