@@ -3375,8 +3375,27 @@ function countDistinctColors(bitmap: Buffer): number {
   return colors.size
 }
 
+/**
+ * O Electron às vezes recusa a captura com `UnknownVizError` quando a janela acabou de trocar de tema ou de conteúdo
+ * e ainda não desenhou um quadro novo (visto em `tarefas-vazia-light`, em 09/12/2026). Tenta de novo até 4 vezes,
+ * com 300 ms entre elas; se a quarta falhar, o erro sobe como antes e o smoke para.
+ */
+async function capturePageComNovaTentativa(win: BrowserWindow): Promise<Awaited<ReturnType<WebContents['capturePage']>>> {
+  let ultimo: unknown
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    try {
+      return await win.webContents.capturePage()
+    } catch (error) {
+      ultimo = error
+      console.log(`[smoke] captura recusada (${error instanceof Error ? error.message : 'erro'}), tentativa ${tentativa + 1} de 4`)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+  }
+  throw ultimo
+}
+
 async function capture(win: BrowserWindow, outDir: string, name: string): Promise<Screenshot> {
-  const image = await win.webContents.capturePage()
+  const image = await capturePageComNovaTentativa(win)
   const file = join(outDir, `${name}.png`)
   writeFileSync(file, image.toPNG())
   const pixels = image.getSize()
@@ -5753,7 +5772,7 @@ function sharpEdges(bitmap: Buffer, width: number, height: number, exclude: { x:
 }
 
 async function edgesOutsideCard(win: BrowserWindow): Promise<number> {
-  const image = await win.webContents.capturePage()
+  const image = await capturePageComNovaTentativa(win)
   const size = image.getSize()
   const scale = await evaluate<number>(win.webContents, 'window.devicePixelRatio')
   const card = await evaluate<{ x: number; y: number; width: number; height: number } | null>(win.webContents, LOCK_CARD_RECT)
