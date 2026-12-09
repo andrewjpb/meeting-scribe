@@ -8209,6 +8209,13 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
   const transportBefore = readSettings(ctx.userDataDir).claudeTransport
   await invoke("window.__scribeApi.invoke('scribe:settings-update', { claudeTransport: 'cli' }).then(() => true)")
   const anaBinding = async (): Promise<AtendimentoBinding | undefined> => (await ctx.atendimento.state()).bindings.find((binding) => binding.chatId === WA_ANA)
+  const anaLog = async (): Promise<AtendimentoLogEntry[]> =>
+    invoke<AtendimentoLogEntry[]>(`window.__scribeApi.invoke('scribe:atendimento-log-list', { chatId: '${WA_ANA}' }).then((r) => (r.ok ? r.entries : []))`)
+  /** As linhas novas do histórico da Ana, da mais antiga para a mais nova (a lista vem da mais nova para a mais antiga). */
+  const newRows = (before: readonly AtendimentoLogEntry[], after: readonly AtendimentoLogEntry[]): AtendimentoLogEntry[] => {
+    const known = new Set(before.map((entry) => JSON.stringify(entry)))
+    return after.filter((entry) => !known.has(JSON.stringify(entry))).sort((a, b) => a.at.localeCompare(b.at))
+  }
   const openAtendimentoTab = async (target: WebContents = contents): Promise<boolean> => {
     await clickNav(target, 'automacoes')
     await waitFor(target, `${routeIs('automacoes')} && document.querySelector('#automations-tab-atendimento')`, 8000)
@@ -8417,7 +8424,8 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       }
     })
 
-    // CA8: uma resposta minha que não saiu do app (o celular falso) pausa a conversa; o painel diz até quando.
+    // CA8: uma resposta minha que não saiu do app (o celular falso) pausa a conversa; o painel diz até quando, e "Retomar
+    // agora" (contrato 219) tira a pausa na hora, com a linha "Retomado por você" no histórico.
     await atendimentoStep(checks, 'pausaMinha', async () => {
       await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: ATENDIMENTO_TEXTS.mine })
       const paused = await waitFor(contents, `${WA_BADGE}.startsWith('Recados · pausado até ')`, 8000)
@@ -8427,13 +8435,37 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       const minutes = until ? Math.round((Date.parse(until) - Date.now()) / 60_000) : -1
       await openPanel()
       const note = await waitFor(contents, `(document.querySelector('[data-wa-atendimento]')?.textContent ?? '').includes(${JSON.stringify(`Pausado até ${label} porque você respondeu.`)})`)
-      await closePanel()
-      // Não há "Retomar agora" (fora do contrato 143): a pausa sai pelo store, para os checks seguintes.
-      const cleared = await ctx.atendimento.clearPause(WA_ANA)
+      const button = await waitFor(contents, `(document.querySelector('[data-wa-atendimento] [data-action="atendimento-resume"]')?.textContent ?? '') === 'Retomar agora'`)
+      const logBefore = await anaLog()
+      await clickSelector(contents, '[data-wa-atendimento] [data-action="atendimento-resume"]')
       const resumed = await waitFor(contents, `${WA_BADGE} === 'Recados · atendendo'`, 8000)
+      const noteGone = await waitFor(contents, `!(document.querySelector('[data-wa-atendimento]')?.textContent ?? '').includes('porque você respondeu.')`)
+      const logged = newRows(logBefore, await anaLog()).map((entry) => entry.action)
+      await closePanel()
+      // A linha na tela, em Automações › Atendimento; depois, a conversa de volta para os passos seguintes.
+      const tab = await openAtendimentoTab()
+      const historyRow = await waitFor(
+        contents,
+        `[...document.querySelectorAll('[data-atendimento-log-row="resumed"][data-atendimento-log-chat="${WA_ANA}"]')].some((row) => row.cells[3]?.textContent === 'Retomado por você')`,
+        8000,
+      )
+      const back = await openChat(WA_ANA)
       return {
-        ok: paused && badgeTitle === `Recados · pausado até ${label}` && minutes >= 58 && minutes <= 60 && note && cleared && resumed && (await anaBinding())?.pausedUntil === null,
-        detail: `selo "${badgeTitle}" (pausa gravada ${until}, ${minutes} min); nota no painel "Pausado até ${label} porque você respondeu."=${note}; pausa tirada pelo store=${cleared}, selo de volta=${resumed}`,
+        ok:
+          paused &&
+          badgeTitle === `Recados · pausado até ${label}` &&
+          minutes >= 58 &&
+          minutes <= 60 &&
+          note &&
+          button &&
+          resumed &&
+          noteGone &&
+          (await anaBinding())?.pausedUntil === null &&
+          JSON.stringify(logged) === JSON.stringify(['resumed']) &&
+          tab &&
+          historyRow &&
+          back,
+        detail: `selo "${badgeTitle}" (pausa gravada ${until}, ${minutes} min); nota no painel "Pausado até ${label} porque você respondeu."=${note}; "Retomar agora"=${button}, selo de volta=${resumed}, nota sumiu=${noteGone}; histórico ${JSON.stringify(logged)}, "Retomado por você" na aba=${tab && historyRow}; conversa de volta=${back}`,
       }
     })
 
@@ -8511,13 +8543,6 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       const text = ATENDIMENTO_MEDIA_RESETS[resets++ % ATENDIMENTO_MEDIA_RESETS.length] ?? 'Ok.'
       await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text })
       return waitFor(contents, `${WA_BADGE} === 'Recados · atendendo'`, 8000)
-    }
-    const anaLog = async (): Promise<AtendimentoLogEntry[]> =>
-      invoke<AtendimentoLogEntry[]>(`window.__scribeApi.invoke('scribe:atendimento-log-list', { chatId: '${WA_ANA}' }).then((r) => (r.ok ? r.entries : []))`)
-    /** As linhas novas do histórico da Ana, da mais antiga para a mais nova (a lista vem da mais nova para a mais antiga). */
-    const newRows = (before: readonly AtendimentoLogEntry[], after: readonly AtendimentoLogEntry[]): AtendimentoLogEntry[] => {
-      const known = new Set(before.map((entry) => JSON.stringify(entry)))
-      return after.filter((entry) => !known.has(JSON.stringify(entry))).sort((a, b) => a.at.localeCompare(b.at))
     }
     const transcriptsFile = join(ctx.userDataDir, 'whatsapp', 'transcripts.json')
     const savedTranscripts = (): number => {
@@ -8620,11 +8645,14 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       // Um segundo a mais: "exatamente um" quer dizer que nada sai depois.
       await wait(1000)
       const sent = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
-      const rows = newRows(logBefore, await anaLog())
+      const logAfter = await anaLog()
+      const rows = newRows(logBefore, logAfter)
       const leakedIpc = (await anaLog()).some((entry) => JSON.stringify(entry).includes(SMOKE_AUDIO_TRANSCRIPT))
       // O histórico na tela (Automações › Atendimento): "Respondeu" na linha mais nova da Ana e nenhuma célula com a transcrição.
+      // A aba pode abrir ainda com a lista lida num passo anterior: a espera só termina quando a tela tem as linhas da Ana
+      // que o histórico tem depois desta resposta (adendo 2 do contrato 201), e não com qualquer linha antiga dela.
       const tab = await openAtendimentoTab()
-      await waitFor(contents, `document.querySelector('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')`, 8000)
+      const fresh = await waitFor(contents, `document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]').length >= ${logAfter.length}`, 8000)
       const cells = await invoke<string[][]>(`[...document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')].map((row) => [...row.cells].map((cell) => cell.textContent))`)
       const leakedUi = cells.flat().some((cell) => cell.includes(SMOKE_AUDIO_TRANSCRIPT))
       const reopened = await openChat(WA_ANA)
@@ -8639,7 +8667,7 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
         envios: sent.length,
         resposta: sent[0]?.text === ATENDIMENTO_REPLY,
         acoes: rows.map((entry) => entry.action),
-        respondeuNaTela: tab && cells[0]?.[3] === 'Respondeu',
+        respondeuNaTela: tab && fresh && cells[0]?.[3] === 'Respondeu',
         semTranscricaoNoHistorico: !leakedIpc && !leakedUi,
         conversaDeVolta: reopened,
       }
