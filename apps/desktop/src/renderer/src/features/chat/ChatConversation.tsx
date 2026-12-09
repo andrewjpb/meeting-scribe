@@ -1,15 +1,20 @@
-import { ArrowDown, ArrowUp, Brain, CalendarDays, Hash, MessageCircle, PanelRight, Settings, Square, Users, type LucideIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowDown, ArrowUp, Brain, CalendarDays, Hash, MessageCircle, PanelRight, Paperclip, Settings, Square, Users, X, type LucideIcon } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { CHAT_COUNTER_FROM, CHAT_TEXT_MAX, CHAT_TITLE_MAX, DEFAULT_CHAT_SCOPE, type ChatMessage, type ChatScope, type ChatScopeKind } from '@shared/chat'
+import { CHAT_ATTACH_FOLDER_NOTICE } from '@shared/chat-attachments'
 import { settingsPath } from '@shared/routes'
 import type { ChatModel } from '@shared/settings-defaults'
+import { useLock } from '../../app/lockStore'
 import { useSettings } from '../../app/settingsStore'
 import { Button } from '../../design/Button'
 import { EditableTitle } from '../../design/EditableTitle'
 import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
+import { carriesFiles } from '../whatsapp/attach'
+import { canSend, isFolderItem, pasteKind, readyIds, type PendingAttachment } from './attachmentsInput'
+import { AttachmentStrip, DropOverlay } from './ChatAttachments'
 import { AssistantMessage, LiveAssistantMessage, UserMessage } from './ChatMessages'
 import { draftOf, listKey, useChat, viewKey } from './chatStore'
 import { ContextPanel, MODEL_OPTIONS, RailContext, type ContextTarget } from './ContextPanel'
@@ -94,6 +99,13 @@ const SUGGESTION_CARD =
 
 const BAR_SELECT =
   'no-drag h-7 rounded-[var(--radius-control)] border border-line-strong bg-bg-raised px-1.5 text-12 text-text transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-bg-sunken'
+/** Contrato 197 (mockup 01): o clipe, um ícone discreto na barra do campo. */
+const BAR_ICON =
+  'no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-text-muted transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-bg-sunken hover:text-title disabled:pointer-events-none disabled:opacity-50'
+/** Contrato 197: sem anexo (uma referência só, para o seletor do store estabilizar). */
+const NO_ATTACHMENTS: readonly PendingAttachment[] = []
+/** Contrato 197: o aviso da pasta solta, com "Adicionar pasta…" virando botão. */
+const [FOLDER_NOTICE_BEFORE = '', FOLDER_NOTICE_AFTER = ''] = CHAT_ATTACH_FOLDER_NOTICE.split('Adicionar pasta…')
 
 /**
  * Uma conversa (contratos 15 e 16): cabeçalho com o título editável, o escopo e o modelo; mensagens com a
@@ -116,6 +128,15 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
   const savedDraft = useChat((state) => state.drafts[listKey(meetingId)])
   const draft = draftOf({ drafts: savedDraft ? { [listKey(meetingId)]: savedDraft } : {} }, meetingId)
   const defaultModel = useChat((state) => state.defaultModel)
+  // Contrato 197: anexos só na conversa do Assistente e com o app desbloqueado (N4).
+  const locked = useLock((state) => state.status.locked)
+  const attachHere = meetingId === null && !locked
+  const storedAttachments = useChat((state) => state.pendingAttachments[key])
+  const attachments = attachHere ? (storedAttachments ?? NO_ATTACHMENTS) : NO_ATTACHMENTS
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  /** A pasta solta junto (R2): a linha que manda para "Adicionar pasta…" do Contexto. */
+  const [folderNotice, setFolderNotice] = useState(false)
   const [text, setText] = useState('')
   /** ↑ no campo vazio: a última pergunta volta ao campo e o envio a troca. */
   const [editing, setEditing] = useState(false)
@@ -227,13 +248,22 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
     node.style.height = `${Math.min(node.scrollHeight, INPUT_MAX_HEIGHT)}px`
   }, [text])
 
+  // Contrato 197: editando a última pergunta (↑), o "Refazer" reusa os anexos dela; os da faixa ficam para depois.
+  const sendable = editing ? NO_ATTACHMENTS : attachments
+  /** A pergunta indo ao main (não o "Refazer"): a faixa sai da tela e os anexos dela aparecem na mensagem. */
+  const sendingNow = pending !== undefined && !redoing
+
   const send = (value: string): void => {
     const question = value.trim()
-    if (!question || busy || claude === 'not-found' || noneChosen) return
+    if (!canSend({ text: question, list: sendable, busy, claude: claude !== 'not-found', noneChosen })) return
+    const ids = readyIds(sendable)
     setText('')
     atBottom.current = true
     const redoId = editing ? chatId : null
     setEditing(false)
+    // R4: os recusados saem da faixa no envio; o aviso da pasta também.
+    if (!redoId) useChat.getState().clearRefused(key)
+    setFolderNotice(false)
     // Nada foi enviado: o texto volta para o campo.
     const giveBack = (): void => setText((current) => current || question)
     void flushPendingScope(scopeTimer, pendingScope, saveScopeBeforeAsking, scopeSaving).then((saved) => {
@@ -249,7 +279,7 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
       }
       void useChat
         .getState()
-        .send(chatId, meetingId, question)
+        .send(chatId, meetingId, question, ids)
         .then((id) => {
           if (!id) giveBack()
         })
@@ -357,6 +387,52 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
     if (kind === 'meetings') showContext('picker')
   }
 
+  // Contrato 197 (R1 a R3): o clipe, arrastar e soltar sobre a conversa e colar no campo. Bloqueado, nada disso anexa.
+  const pick = (): void => {
+    if (!attachHere || busy || editing) return
+    setFolderNotice(false)
+    void useChat.getState().pickFiles(chatId, meetingId)
+  }
+  const onDragEnter = (event: DragEvent<HTMLElement>): void => {
+    if (!attachHere || !carriesFiles([...event.dataTransfer.types])) return
+    event.preventDefault()
+    dragDepth.current += 1
+    setDragging(true)
+  }
+  const onDragOver = (event: DragEvent<HTMLElement>): void => {
+    if (!attachHere || !carriesFiles([...event.dataTransfer.types])) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = sendingNow ? 'none' : 'copy'
+  }
+  const onDragLeave = (event: DragEvent<HTMLElement>): void => {
+    if (!attachHere || !carriesFiles([...event.dataTransfer.types])) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+  const onDrop = (event: DragEvent<HTMLElement>): void => {
+    if (!attachHere || !carriesFiles([...event.dataTransfer.types])) return
+    event.preventDefault()
+    dragDepth.current = 0
+    setDragging(false)
+    if (sendingNow) return
+    // A pasta não é anexada (R2): fica o aviso; os arquivos soltos junto vão.
+    const items = [...event.dataTransfer.items].filter((item) => item.kind === 'file')
+    const folder = items.some((item) => isFolderItem(item))
+    const files = items.length ? items.flatMap((item) => (isFolderItem(item) ? [] : [item.getAsFile()].filter((file) => file !== null))) : [...event.dataTransfer.files]
+    setFolderNotice(folder)
+    if (files.length) void useChat.getState().attachFiles(chatId, meetingId, files)
+  }
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
+    if (meetingId !== null) return
+    const data = event.clipboardData
+    const files = [...data.files]
+    if (pasteKind([...data.types], data.getData('text/plain'), files.length) !== 'arquivos') return
+    event.preventDefault()
+    if (!attachHere || sendingNow) return
+    setFolderNotice(false)
+    void useChat.getState().attachFiles(chatId, meetingId, files)
+  }
+
   if (claude === 'not-found') {
     return (
       <div data-chat-conversation="no-claude" className="flex min-h-0 flex-1 flex-col px-6 pt-4">
@@ -387,7 +463,15 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
-      <div data-chat-conversation={chatId ?? 'new'} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        data-chat-conversation={chatId ?? 'new'}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        {attachHere && dragging && <DropOverlay />}
         <header data-chat-header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-5">
           <div className="min-w-0 flex-1">
             {chat ? (
@@ -466,7 +550,7 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
                     // Refazendo: a resposta antiga e a pergunta que vai de novo saem da tela até voltar.
                     if (redoing && index >= lastUser) return null
                     return message.role === 'user' ? (
-                      <UserMessage key={`${index}-${message.at}`} text={message.text} editing={editing && index === lastUser} card={cards} />
+                      <UserMessage key={`${index}-${message.at}`} text={message.text} editing={editing && index === lastUser} card={cards} attachments={message.attachments} />
                     ) : (
                       <AssistantMessage
                         key={`${index}-${message.at}`}
@@ -480,7 +564,13 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
                       />
                     )
                   })}
-                  {pending !== undefined && <UserMessage text={pending || (messages[lastUser]?.text ?? '')} card={cards} />}
+                  {pending !== undefined && (
+                    <UserMessage
+                      text={pending || (redoing ? (messages[lastUser]?.text ?? '') : '')}
+                      card={cards}
+                      attachments={redoing ? messages[lastUser]?.attachments : attachments.flatMap((item) => (item.state === 'pronto' ? [{ id: item.id, name: item.name, kind: item.kind, size: item.size }] : []))}
+                    />
+                  )}
                   {answer && <LiveAssistantMessage answer={answer} card={cards} chatId={chatId} />}
                 </ol>
               )}
@@ -515,6 +605,31 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
                 Editando a última pergunta · Esc cancela
               </p>
             )}
+            {attachHere && folderNotice && (
+              <p data-chat-attach-notice role="status" className="flex items-center gap-1 px-3 pt-2 text-12 text-text-muted">
+                <span className="min-w-0">
+                  {FOLDER_NOTICE_BEFORE}
+                  <button
+                    type="button"
+                    data-action="chat-attach-open-folders"
+                    onClick={() => showContext('pastas')}
+                    className="no-drag font-medium text-accent underline-offset-2 hover:underline"
+                  >
+                    Adicionar pasta…
+                  </button>
+                  {FOLDER_NOTICE_AFTER}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Fechar o aviso"
+                  onClick={() => setFolderNotice(false)}
+                  className="no-drag inline-flex size-4 shrink-0 items-center justify-center text-text-muted hover:text-title"
+                >
+                  <Icon icon={X} size={14} />
+                </button>
+              </p>
+            )}
+            {attachHere && !sendingNow && <AttachmentStrip list={attachments} onRemove={(localId) => void useChat.getState().removeAttachment(chatId, meetingId, localId)} />}
             <textarea
               ref={input}
               data-chat-input
@@ -526,9 +641,15 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
               aria-keyshortcuts="Enter Meta+Enter"
               onChange={(event) => setText(event.target.value)}
               onKeyDown={onKeyDown}
+              onPaste={onPaste}
               className="no-drag min-h-11 resize-none bg-transparent px-3 pt-2.5 pb-1 text-14 text-text select-text placeholder:text-text-faint focus-visible:outline-none"
             />
             <div className={`flex flex-wrap items-center gap-2 px-2 pb-2 ${cards ? 'mx-1 border-t border-line pt-2' : ''}`}>
+              {attachHere && (
+                <button type="button" data-action="chat-attach" aria-label="Anexar arquivos" title="Anexar arquivos" onClick={pick} disabled={busy || editing} className={BAR_ICON}>
+                  <Icon icon={Paperclip} />
+                </button>
+              )}
               <label className="sr-only" htmlFor={`chat-model-${key}`}>
                 Modelo
               </label>
@@ -578,7 +699,7 @@ export function ChatConversation({ chatId, meetingId, meetings, contextOpen, onC
                   Parar
                 </Button>
               ) : (
-                <Button action="chat-send" icon={ArrowUp} onClick={() => send(text)} disabled={busy || !text.trim() || claude !== 'found' || noneChosen}>
+                <Button action="chat-send" icon={ArrowUp} onClick={() => send(text)} disabled={!canSend({ text, list: sendable, busy, claude: claude === 'found', noneChosen })}>
                   Enviar
                 </Button>
               )}

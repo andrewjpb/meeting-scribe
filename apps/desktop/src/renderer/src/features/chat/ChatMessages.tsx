@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router'
 import { withoutPendingActions } from '@shared/assistant'
 import { chatErrorText, chatWebUsage, chatWebUsageLabel, type ChatMessage, type ChatMeta, type ChatPlanEntry, type ChatStep, type ChatStepStatus } from '@shared/chat'
 import { acpReady } from '@shared/acp'
+import type { ChatAttachmentInfo } from '@shared/chat-attachments'
 import { EMAIL_ORGANIZE_STEP_ID } from '@shared/email-organize'
 import { useAcp } from '../../app/acpStore'
 import { useAgentLabel } from '../../app/agentLabel'
@@ -12,6 +13,7 @@ import { meetingPath, ROUTE_PATHS } from '@shared/routes'
 import { Icon } from '../../design/Icon'
 import { dayLabel, timeLabel } from '../meetings/format'
 import { ActionCards } from './ActionCards'
+import { AttachmentChip } from './ChatAttachments'
 import type { LiveAnswer } from './chatStore'
 import { ChatMarkdown } from './ChatMarkdown'
 import { McpApprovalCard } from './McpApprovalCard'
@@ -79,15 +81,33 @@ const CARD_ACTIONS = 'mt-1 flex flex-wrap items-center gap-1 border-t border-lin
 /** Ações do cartão: o botão discreto com um fio que aparece no passar do mouse. */
 const CARD_BUTTON = `${QUIET_BUTTON} border border-transparent hover:border-line`
 
-/** Pergunta da pessoa: bloco com fundo sutil, à direita (no Assistente, com mais respiro). */
-export function UserMessage({ text, editing = false, card = false }: { text: string; editing?: boolean; card?: boolean }) {
+/**
+ * Pergunta da pessoa: bloco com fundo sutil, à direita (no Assistente, com mais respiro). Contrato 197 (mockup 05): os
+ * anexos dela em chips acima do texto, sem `X`; só com anexos, só os chips.
+ */
+export function UserMessage({ text, editing = false, card = false, attachments }: { text: string; editing?: boolean; card?: boolean; attachments?: readonly ChatAttachmentInfo[] | undefined }) {
+  const bubble = (
+    <p
+      className={`max-w-[72ch] rounded-[var(--radius-panel)] bg-bg-sunken px-3 ${card ? 'py-2' : 'py-1.5'} text-14 whitespace-pre-line text-text select-text ${editing ? 'outline-1 outline-dashed outline-line-strong' : ''}`}
+    >
+      {text}
+    </p>
+  )
+  if (!attachments?.length) {
+    return (
+      <li data-chat-message="user" className="flex justify-end">
+        {bubble}
+      </li>
+    )
+  }
   return (
-    <li data-chat-message="user" className="flex justify-end">
-      <p
-        className={`max-w-[72ch] rounded-[var(--radius-panel)] bg-bg-sunken px-3 ${card ? 'py-2' : 'py-1.5'} text-14 whitespace-pre-line text-text select-text ${editing ? 'outline-1 outline-dashed outline-line-strong' : ''}`}
-      >
-        {text}
-      </p>
+    <li data-chat-message="user" className="flex flex-col items-end gap-1.5">
+      <ul data-chat-message-attachments aria-label="Anexos" className="flex max-w-full flex-wrap justify-end gap-2">
+        {attachments.map((attachment) => (
+          <AttachmentChip key={attachment.id} id={attachment.id} name={attachment.name} size={attachment.size} kind={attachment.kind} state="pronto" />
+        ))}
+      </ul>
+      {text !== '' && bubble}
     </li>
   )
 }

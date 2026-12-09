@@ -327,3 +327,121 @@ describe('store do chat (CA3)', () => {
     expect(useChat.getState().lists['all']?.[0]?.title).toBe('Novo')
   })
 })
+
+describe('anexos da pergunta no store (contrato 197, CA7)', () => {
+  const invoke = vi.fn()
+  const chat: Chat = { id: 'c1', meetingId: null, title: 'Anexos: a.pdf', createdAt: AT, messages: [{ role: 'user', text: '', at: AT }], scope: { kind: 'all' }, model: 'sonnet', thinkMore: false }
+  const ID = 'ab12cd34ef567890'
+  /** Um `File` falso: só nome, tamanho e os bytes (nada de caminho). */
+  const fakeFile = (name: string, size = 4): File => ({ name, size, arrayBuffer: () => Promise.resolve(new Uint8Array(size).buffer) }) as unknown as File
+
+  beforeEach(() => {
+    invoke.mockReset()
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'scribe:chat-send') return Promise.resolve({ ok: true, chat })
+      return Promise.resolve([])
+    })
+    vi.stubGlobal('window', { __scribeApi: { invoke, send: vi.fn(), on: () => () => undefined } })
+    useChat.setState({ claude: 'found', lists: {}, chats: {}, answers: {}, drafts: {}, sending: {}, redoing: {}, selected: {}, failures: {}, pendingAttachments: {} })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('com ids, a pergunta leva attachments; sem ids, o campo nem vai', async () => {
+    useChat.setState({ pendingAttachments: { 'new:all': [{ localId: 'l1', id: ID, name: 'a.pdf', size: 10, kind: 'pdf', state: 'pronto' }] } })
+    expect(await useChat.getState().send(null, null, '', [ID])).toBe('c1')
+    expect(invoke).toHaveBeenCalledWith('scribe:chat-send', { chatId: null, meetingId: null, text: '', attachments: [ID], scope: { kind: 'all' } })
+    // Enviada: os chips saem e a chave da conversa nova também.
+    expect(useChat.getState().pendingAttachments['new:all']).toBeUndefined()
+    invoke.mockClear()
+    await useChat.getState().send('c1', null, 'Oi?')
+    const request = invoke.mock.calls.find(([channel]) => channel === 'scribe:chat-send')?.[1] as Record<string, unknown>
+    expect(request).toEqual({ chatId: 'c1', meetingId: null, text: 'Oi?' })
+    expect('attachments' in request).toBe(false)
+  })
+
+  it('erro anexo: a falha diz para anexar de novo e os chips ficam', async () => {
+    const chips = [{ localId: 'l1', id: ID, name: 'a.pdf', size: 10, kind: 'pdf' as const, state: 'pronto' as const }]
+    useChat.setState({ pendingAttachments: { c1: chips } })
+    invoke.mockImplementation(() => Promise.resolve({ ok: false, error: 'anexo' }))
+    expect(await useChat.getState().send('c1', null, 'Leia', [ID])).toBeNull()
+    expect(useChat.getState().failures['c1']).toBe('Um anexo não está mais disponível. Anexe de novo.')
+    expect(useChat.getState().pendingAttachments['c1']).toEqual(chips)
+  })
+
+  it('soltar: conferindo na hora, pronto ou recusado depois; acima de 20 MB nem vai ao main', async () => {
+    let release: (value: unknown) => void = () => undefined
+    invoke.mockImplementation((channel: string, request: { name: string }) => {
+      if (channel !== 'scribe:chat-attach-add') return Promise.resolve([])
+      if (request.name === 'a.pdf') return new Promise((done) => (release = done))
+      return Promise.resolve({ ok: false, error: 'tipo' })
+    })
+    const going = useChat.getState().attachFiles(null, null, [fakeFile('a.pdf'), fakeFile('b.key'), fakeFile('grande.pdf', 21 * 1024 * 1024)])
+    expect(useChat.getState().pendingAttachments['new:all']?.map((item) => item.state)).toEqual(['conferindo', 'conferindo', 'recusado'])
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
+    const [, request] = invoke.mock.calls[0] as [string, { chatId: string | null; name: string; bytes: Uint8Array }]
+    expect(Object.keys(request).sort()).toEqual(['bytes', 'chatId', 'name'])
+    expect(request.bytes).toBeInstanceOf(Uint8Array)
+    release({ ok: true, attachment: { id: ID, name: 'a.pdf', kind: 'pdf', size: 4 } })
+    await going
+    const list = useChat.getState().pendingAttachments['new:all'] ?? []
+    expect(list.map((item) => (item.state === 'recusado' ? item.error : item.state))).toEqual(['pronto', 'tipo', 'grande'])
+    // Só os dois que passaram foram ao main.
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'scribe:chat-attach-add')).toHaveLength(2)
+  })
+
+  it('bloqueado: o canal recusa e nenhum chip fica', async () => {
+    invoke.mockImplementation(() => Promise.reject(new Error("Error invoking remote method 'scribe:chat-attach-add': Error: locked")))
+    await useChat.getState().attachFiles(null, null, [fakeFile('a.pdf'), fakeFile('b.png')])
+    expect(useChat.getState().pendingAttachments['new:all']).toBeUndefined()
+  })
+
+  it('outra falha de transporte: o chip fica recusado com falhou', async () => {
+    invoke.mockImplementation(() => Promise.reject(new Error('canal fechado')))
+    await useChat.getState().attachFiles(null, null, [fakeFile('a.pdf')])
+    expect(useChat.getState().pendingAttachments['new:all']).toMatchObject([{ state: 'recusado', error: 'falhou' }])
+  })
+
+  it('tirar um pronto avisa o main com o id dele; o recusado só sai da faixa', async () => {
+    useChat.setState({
+      pendingAttachments: {
+        c1: [
+          { localId: 'l1', id: ID, name: 'a.pdf', size: 10, kind: 'pdf', state: 'pronto' },
+          { localId: 'l2', name: 'b.key', size: 10, state: 'recusado', error: 'tipo' },
+        ],
+      },
+    })
+    await useChat.getState().removeAttachment('c1', null, 'l1')
+    expect(invoke).toHaveBeenCalledWith('scribe:chat-attach-remove', { chatId: 'c1', id: ID })
+    invoke.mockClear()
+    await useChat.getState().removeAttachment('c1', null, 'l2')
+    expect(invoke).not.toHaveBeenCalled()
+    expect(useChat.getState().pendingAttachments['c1']).toBeUndefined()
+  })
+
+  it('apagar a conversa tira os anexos dela', async () => {
+    useChat.setState({ pendingAttachments: { c1: [{ localId: 'l1', id: ID, name: 'a.pdf', size: 10, kind: 'pdf', state: 'pronto' }], c2: [] } })
+    await useChat.getState().remove('c1', null)
+    expect(useChat.getState().pendingAttachments['c1']).toBeUndefined()
+    expect(useChat.getState().pendingAttachments['c2']).toEqual([])
+  })
+
+  it('clique duplo no clipe: um seletor só até o primeiro voltar; cancelar não muda nada', async () => {
+    let release: (value: unknown) => void = () => undefined
+    invoke.mockImplementation((channel: string) => (channel === 'scribe:chat-attach-pick' ? new Promise((done) => (release = done)) : Promise.resolve([])))
+    const first = useChat.getState().pickFiles(null, null)
+    const second = useChat.getState().pickFiles(null, null)
+    await second
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'scribe:chat-attach-pick')).toHaveLength(1)
+    release({
+      items: [
+        { name: 'a.pdf', size: 10, result: { ok: true, attachment: { id: ID, name: 'a.pdf', kind: 'pdf', size: 10 } } },
+        { name: 'b.key', size: 20, result: { ok: false, error: 'tipo' } },
+      ],
+    })
+    await first
+    expect(useChat.getState().pendingAttachments['new:all']?.map((item) => item.state)).toEqual(['pronto', 'recusado'])
+    invoke.mockImplementation(() => Promise.resolve(null))
+    await useChat.getState().pickFiles(null, null)
+    expect(useChat.getState().pendingAttachments['new:all']).toHaveLength(2)
+  })
+})
