@@ -30,6 +30,8 @@ interface AtendimentoStoreState {
   log: AtendimentoLogEntry[]
   /** Filtro do histórico (`null`: todas as conversas). */
   logChatId: string | null
+  /** Contrato 219: a conversa com o "Retomar agora" em curso (`null`: nenhuma). */
+  resuming: string | null
   load: () => Promise<void>
   loadRuntime: () => Promise<void>
   /** Sem argumento, usa o filtro guardado. */
@@ -41,6 +43,8 @@ interface AtendimentoStoreState {
   saveBinding: (input: AtendimentoBindingInput) => Promise<{ ok: true; binding: AtendimentoBinding | null } | Failure>
   deleteBinding: (chatId: string) => Promise<{ ok: true } | Failure>
   pauseAll: (paused: boolean) => Promise<{ ok: true } | Failure>
+  /** Contrato 219: "Retomar agora" desfaz a pausa por resposta minha na conversa; com um pedido em curso, nada sai. */
+  resume: (chatId: string) => Promise<{ ok: true } | Failure>
   acceptRisk: () => Promise<{ ok: true } | Failure>
   discardDraft: (chatId: string) => Promise<{ ok: boolean }>
   setLogChatId: (chatId: string | null) => Promise<void>
@@ -110,6 +114,7 @@ export const useAtendimento = create<AtendimentoStoreState>()((set, get) => ({
   runtime: {},
   log: [],
   logChatId: null,
+  resuming: null,
 
   load: async () => {
     listen()
@@ -187,6 +192,17 @@ export const useAtendimento = create<AtendimentoStoreState>()((set, get) => ({
   deleteBinding: async (chatId) => settle(await window.__scribeApi.invoke('scribe:atendimento-binding-delete', { chatId })),
 
   pauseAll: async (paused) => settle(await window.__scribeApi.invoke('scribe:atendimento-pause-all', { paused })),
+
+  resume: async (chatId) => {
+    // O clique duplo chega antes de o botão desabilitar: o segundo não vira outro pedido.
+    if (get().resuming !== null) return { ok: true }
+    set({ resuming: chatId })
+    try {
+      return await settle(await window.__scribeApi.invoke('scribe:atendimento-resume', { chatId }))
+    } finally {
+      set({ resuming: null })
+    }
+  },
 
   acceptRisk: async () => settle(await window.__scribeApi.invoke('scribe:atendimento-risk-accept')),
 

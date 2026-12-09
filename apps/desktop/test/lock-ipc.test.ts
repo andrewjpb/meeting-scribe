@@ -433,6 +433,17 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     await expect(invoke('scribe:chat-action-pdf')).resolves.toBe('resposta')
   })
 
+  it('contrato 219 (CA4): o "Retomar agora" do atendimento é recusado bloqueado, antes do handler (a pausa fica)', async () => {
+    locked = true
+    expect(INVOKE_CHANNELS).toContain('scribe:atendimento-resume')
+    expect(WHEN_LOCKED['scribe:atendimento-resume']).toBe('refused')
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:atendimento-resume')?.(trusted, { chatId: '5511911110000@s.whatsapp.net' }))).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:atendimento-resume')).resolves.toBe('resposta')
+    expect(calls).toEqual(['scribe:atendimento-resume'])
+  })
+
   it('contrato 69: todos os canais das redes são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:redes-'))
     expect(channels.sort()).toEqual([

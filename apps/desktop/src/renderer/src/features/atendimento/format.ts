@@ -17,6 +17,7 @@ const ACTION_LABELS: Readonly<Record<AtendimentoLogAction, string>> = {
   'rate-limited': 'Limite atingido',
   'out-of-hours': 'Fora do horário',
   failed: 'Não conseguiu responder',
+  resumed: 'Retomado por você',
 }
 
 /** "O que fez" de uma linha do histórico. */

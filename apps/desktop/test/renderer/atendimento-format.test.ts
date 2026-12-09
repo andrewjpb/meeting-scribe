@@ -17,6 +17,8 @@ describe('logActionLabel (CA9)', () => {
     ['rate-limited', 'Limite atingido'],
     ['out-of-hours', 'Fora do horário'],
     ['failed', 'Não conseguiu responder'],
+    // Contrato 219 (CA7): a linha do "Retomar agora".
+    ['resumed', 'Retomado por você'],
   ] as const)('%s → %s', (action, label) => {
     expect(logActionLabel(action)).toBe(label)
   })

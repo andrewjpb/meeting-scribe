@@ -270,8 +270,9 @@ describe('canais do atendimento', () => {
       expect(INVOKE_CHANNELS).toContain(channel)
       expect(WHEN_LOCKED[channel]).toBe('refused')
     }
-    // Contrato 141: mais os quatro do serviço (runtime, testar agente, enviar e descartar a proposta).
-    expect(INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:atendimento-'))).toHaveLength(CANAIS.length + 4)
+    // Contrato 141: mais os quatro do serviço (runtime, testar agente, enviar e descartar a proposta); contrato 219: mais
+    // o "Retomar agora".
+    expect(INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:atendimento-'))).toHaveLength(CANAIS.length + 5)
   })
 
   it('CA15: pedido fora do formato devolve invalid sem lançar', async () => {

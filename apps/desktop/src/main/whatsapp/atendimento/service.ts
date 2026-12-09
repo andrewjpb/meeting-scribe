@@ -29,6 +29,7 @@ import {
   type AtendimentoDraftDiscardResult,
   type AtendimentoDraftSendResult,
   type AtendimentoLogAction,
+  type AtendimentoResult,
   type AtendimentoRuntime,
   type AtendimentoState,
 } from '../../../shared/atendimento'
@@ -126,6 +127,11 @@ export interface AtendimentoService {
   /** Enviar a proposta pelo caminho de clique; sem clique válido, recusado e a proposta fica. */
   draftSend(senderId: number, request: unknown): Promise<AtendimentoDraftSendResult>
   draftDiscard(request: unknown): Promise<AtendimentoDraftDiscardResult>
+  /**
+   * Contrato 219: "Retomar agora" desfaz a pausa por resposta minha na conversa. Só limpa `pausedUntil`: não envia nada e
+   * não responde o que chegou durante a pausa. Sem atendimento ou sem pausa, nada muda e a resposta é `ok`.
+   */
+  resume(request: unknown): Promise<AtendimentoResult>
   /** Saída do app: temporizadores e propostas saem; nada é enviado depois. */
   dispose(): void
 }
@@ -631,6 +637,18 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       await append(chatId, draft.agentId, 'draft-discarded')
       emit(chatId)
       return { ok: true }
+    },
+
+    async resume(request) {
+      const parsed = atendimentoChatRequestSchema.safeParse(request)
+      if (!parsed.success) return { ok: false, error: 'invalid' }
+      const { chatId } = parsed.data
+      const binding = (await deps.store.state()).bindings.find((known) => known.chatId === chatId)
+      if (binding?.pausedUntil && Date.parse(binding.pausedUntil) > now() && (await deps.store.setPausedUntil(chatId, null).catch(() => false))) {
+        await append(chatId, binding.agentId, 'resumed')
+        emit(chatId)
+      }
+      return { ok: true, state: await deps.store.state() }
     },
 
     dispose() {
