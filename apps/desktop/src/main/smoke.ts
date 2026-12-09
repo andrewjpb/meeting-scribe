@@ -18795,7 +18795,7 @@ async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: Brows
         abriuAba,
         abriuConversa,
       }
-      return { ok: Object.values(result).every(Boolean), detail: `${JSON.stringify(result)}; "Criando…" visto=${criando}; selo "${seloTexto}"` }
+      return { ok: Object.values(result).every(Boolean), detail: `${JSON.stringify(result)}; "Criando…" visto=${criando}; selo com o agente=${seloTexto.startsWith(`${ASSISTENTE_ATENDIMENTO_NOME} · `)}` }
     })
 
     await step('nomeRepetido', async () => {
