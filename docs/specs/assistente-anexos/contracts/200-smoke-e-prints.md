@@ -66,3 +66,20 @@ Os 8 do D13, um por mockup. `expectedShots = SCREENS.length * THEMES.length + K 
 ## Gates
 - `cd ~/Documents/GitHub/meeting-scribe-anexos-200 && SMOKE_NO_SANDBOX=1 caffeinate -dimsu pnpm gates` (tela acesa e desbloqueada; smoke instável fora deste grupo: rode de novo e diga no relatório).
 - Nenhum teste vitest novo; o smoke é o teste deste contrato.
+
+## Adendo de 09/12/2026 (coordenadora): o gate não pode dar verde com o smoke pela metade
+
+Motivo: nesta feature, um smoke morto no meio (20 PNGs, sem `report.json`) terminou com `gates ok`.
+
+### Superfície a mais
+- `apps/desktop/scripts/gates.sh` (etapa `5/8 smoke`) e, se for o lugar certo, o script que a etapa chama.
+
+### Critérios de aceite a mais
+- **CA-G1** Dado que a etapa do smoke terminou, quando `apps/desktop/out/smoke/report.json` não existe ou não foi escrito nesta execução (o arquivo de uma execução anterior não vale: a etapa apaga o antigo antes de começar, ou confere a data), então `gates.sh` termina com código diferente de zero e imprime "smoke sem report.json desta execução".
+- **CA-G2** Dado um `report.json` desta execução com pelo menos um `"ok": false`, então `gates.sh` termina com código diferente de zero e lista os checks que falharam.
+- **CA-G3** Dado que o número de PNGs em `apps/desktop/out/smoke/` é diferente do número que o próprio smoke declara como esperado (o total de `expectedShots`, que o smoke passa a gravar no `report.json` ou num arquivo ao lado), então `gates.sh` termina com código diferente de zero e imprime os dois números.
+- **CA-G4** Prova: um teste de script (por exemplo `apps/desktop/test/gates-smoke-check.test.ts` chamando a função ou o trecho de conferência com pastas de mentira) cobre os três casos acima e o caso verde. Não é para matar um smoke de verdade no gate.
+- A contagem esperada depois deste contrato é a vigente (340) + 8 = 348.
+
+### Invariante
+- As outras sete etapas do `gates.sh` não mudam de ordem nem de comando.

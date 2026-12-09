@@ -47,3 +47,21 @@ As notas da 0.30.0 para quem usa: o que mudou em cinco a oito linhas (anexar, co
 ## Gates
 - `cd ~/Documents/GitHub/meeting-scribe-anexos && SMOKE_NO_SANDBOX=1 caffeinate -dimsu pnpm gates`
 - Nenhum teste novo; `test/assistant.test.ts` verde.
+
+## Adendo de 09/12/2026 (coordenadora)
+
+### 1. Divergências entre o README e o guia do app, a corrigir neste contrato
+- Agenda Google e Microsoft: o README diz "em breve", o guia (`apps/desktop/resources/assistente/guia-do-app.md`) descreve funcionando. Vale o que o código faz hoje: confira e alinhe os dois.
+- Google Drive: mesma divergência, mesma regra.
+- Licença: o README cita uma licença e o arquivo de licença do repositório diz outra (GPL-3.0 × MIT). Vale o arquivo `LICENSE` da raiz; alinhe o README e o `package.json` se divergirem, sem trocar a licença.
+
+### 2. A versão 0.30.0 leva também o "Retomar agora" (contrato 219, feature `atendimento-retomar`)
+- `notas-release.md` da 0.30.0 inclui o botão "Retomar agora" do atendimento pausado.
+- Guia do app e README: onde descrevem a pausa "porque você respondeu", dizer que dá para retomar na hora pelo painel.
+- Smoke: no passo `pausaMinha` de `apps/desktop/src/main/smoke.ts`, trocar o atalho `ctx.atendimento.clearPause(...)` pelo clique no botão `[data-action="atendimento-resume"]` do painel, mantendo as mesmas asserções (o selo volta a "Recados · atendendo") e acrescentando a de que o histórico tem a linha "Retomado por você". O comentário "Não há 'Retomar agora'" sai.
+- Fechamento: arquivar também `docs/specs/atendimento-retomar/` em `docs/specs/_archive/atendimento-retomar/`.
+- O prompt de teste navegado da 0.30.0 inclui um bloco para o "Retomar agora".
+
+### 3. Pendências a registrar nas notas internas (não corrigir aqui)
+- Arquivo colado ou solto enquanto a pergunta está sendo enviada é descartado sem aviso.
+- Clique no cartão "Baixar e ler" não exige a fonte Internet ligada; redirecionamento de https para http é aceito.
