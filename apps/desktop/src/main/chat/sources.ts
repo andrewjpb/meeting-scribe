@@ -23,6 +23,8 @@
 // Contrato 153 (R7): o `AUTOMACOES.md` ganha a seção "Atendimento no WhatsApp": os agentes de atendimento (nome e modelo) e
 // as conversas atendidas (o nome da conversa, o agente, o modo, ligado ou não e a pausa). Nunca as regras, o tom ou o
 // "nunca" dos agentes; sem agente e sem atendimento, a seção não sai; com o app bloqueado, nada.
+// Contrato 192 (D10): cada conversa com o id, o "apresenta-se como assistente" e a linha do "Pausar todos", e a frase que
+// manda propor o cartão `atendimento-conversa`.
 import { randomUUID } from 'node:crypto'
 import { chmod, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -216,10 +218,15 @@ function triagemLines(triagem: NonNullable<AutomationsSnapshot['triagem']>): str
   ]
 }
 
-/** Contrato 153: o atendimento no WhatsApp como o `AUTOMACOES.md` mostra (nada das regras, do tom e do "nunca"). */
+/**
+ * Contrato 153: o atendimento no WhatsApp como o `AUTOMACOES.md` mostra (nada das regras, do tom e do "nunca"). Contrato
+ * 192 (D10): o id de cada conversa, o "Apresenta-se como assistente" e o "Pausar todos", para o Assistente propor o cartão
+ * da conversa e responder "está ligado?".
+ */
 export interface AtendimentoOverview {
   agents: readonly { name: string; model: AtendimentoModel }[]
-  bindings: readonly { chatName: string; agentName: string; mode: AtendimentoMode; enabled: boolean; pausedUntil: string | null }[]
+  bindings: readonly { chatId: string; chatName: string; agentName: string; mode: AtendimentoMode; enabled: boolean; identify: boolean; pausedUntil: string | null }[]
+  pausedAll: boolean
 }
 
 const ATENDIMENTO_MODEL_LABELS: Readonly<Record<AtendimentoModel, string>> = { haiku: 'Haiku', sonnet: 'Sonnet' }
@@ -235,10 +242,10 @@ export async function atendimentoOverview(state: AtendimentoState, chatName: (ch
     state.bindings.map(async (binding) => {
       const paused = binding.pausedUntil !== null && Date.parse(binding.pausedUntil) > now ? binding.pausedUntil : null
       const name = (await chatName(binding.chatId).catch(() => null)) ?? binding.chatId.split('@')[0] ?? binding.chatId
-      return { chatName: name, agentName: agentName(binding.agentId), mode: binding.mode, enabled: binding.enabled, pausedUntil: paused }
+      return { chatId: binding.chatId, chatName: name, agentName: agentName(binding.agentId), mode: binding.mode, enabled: binding.enabled, identify: binding.identify, pausedUntil: paused }
     }),
   )
-  return { agents: state.agents.map((agent) => ({ name: agent.name, model: agent.model })), bindings }
+  return { agents: state.agents.map((agent) => ({ name: agent.name, model: agent.model })), bindings, pausedAll: state.pausedAll }
 }
 
 /** Contrato 153: a seção "Atendimento no WhatsApp" (vazia quando não há agente nem atendimento). */
@@ -248,15 +255,18 @@ function atendimentoLines(overview: AtendimentoOverview | null | undefined, time
     '',
     '## Atendimento no WhatsApp',
     '',
-    'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia.',
+    'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia. Para ligar, trocar o agente ou o modo, pausar ou desligar o atendimento de uma conversa, proponha o cartão atendimento-conversa com o id da conversa desta lista.',
     '',
+    ...(overview.pausedAll ? ['Todos os atendimentos estão pausados (Pausar todos).'] : []),
     ...(overview.agents.length ? overview.agents.map((agent) => `- Agente de atendimento: ${redesOneLine(agent.name, 100)} · modelo ${ATENDIMENTO_MODEL_LABELS[agent.model]}`) : ['Nenhum agente de atendimento.']),
     ...overview.bindings.map((binding) =>
       [
         `- Conversa atendida: ${redesOneLine(binding.chatName, 200)}`,
+        `id da conversa: ${binding.chatId}`,
         `agente ${redesOneLine(binding.agentName, 100)}`,
         `modo ${ATENDIMENTO_MODE_LABELS[binding.mode]}`,
         binding.enabled ? 'ligado' : 'desligado',
+        `apresenta-se como assistente: ${binding.identify ? 'sim' : 'não'}`,
         binding.pausedUntil ? `pausado até ${at(binding.pausedUntil, timeZone)}` : null,
       ]
         .filter(Boolean)

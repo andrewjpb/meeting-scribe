@@ -1872,9 +1872,12 @@ function createAppServices(userData: string): AppServices {
     // Contrato 176: a mídia da mensagem do cartão do arquivo, pelo mesmo `findMedia` dos `scribe:whatsapp-file-*`.
     whatsappMedia: async (chatId: string, messageId: string) => (lockService?.isLocked() ? null : whatsapp.findMedia(chatId, messageId)),
     // Contrato 153: o atendimento, só para ler os avisos do cartão do agente; bloqueado, o bloco fica como texto.
+    // Contrato 192: também o "Hoje" do cartão da conversa.
     atendimento: async () => (lockService?.isLocked() ? null : atendimento.state()),
     now: Date.now,
     timeZone,
+    // Contrato 192: as linhas sem conteúdo das travas do atendimento.
+    ...devLog,
   }
   const chat = createChatService({
     store: chatStore,
@@ -1883,10 +1886,13 @@ function createAppServices(userData: string): AppServices {
     whatsapp: { exportChats: (folder, chatIds, days) => whatsapp.exportChats(folder, chatIds, days) },
     assistant: {
       prepare: (folder, scope) => writeSources(assistantSources, folder, scope),
-      // Contrato 168: os anexos de uma resposta de email só pelo índice das pastas desta conversa.
-      extract: (text, chatId) =>
+      // Contrato 168: os anexos de uma resposta de email só pelo índice das pastas desta conversa. Contrato 192 (D3): a
+      // pergunta da pessoa neste turno ("sozinho" só com o pedido dela) e se o turno leu mídia ("sozinho" nunca).
+      extract: (text, chatId, pergunta, midiaNoTurno) =>
         extractActions(text, {
           ...actionResolver,
+          pergunta,
+          midiaNoTurno,
           folderFile: (id) => {
             const entry = folderIndex.resolve(chatId, id)
             const folder = entry ? folderIndex.folderOf(entry) : null
@@ -2341,6 +2347,9 @@ function createAppServices(userData: string): AppServices {
       state: () => atendimento.state(),
       saveAgent: (input) => atendimento.saveAgent(input),
       saveBinding: (input) => atendimento.saveBinding(input),
+      // Contrato 192 (D6, D9): o mesmo aceite do `scribe:atendimento-risk-accept` e a pausa do próprio atendimento.
+      acceptRisk: () => atendimento.acceptRisk(),
+      setPausedUntil: (chatId, iso) => atendimento.setPausedUntil(chatId, iso),
       saved: (state) => {
         atendimentoService.stateChanged(state)
         if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
@@ -3088,7 +3097,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-action-triagem', appOrigin, (_event, request) => chatActions.triagem(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // 187: boards (D16): "Confirmar" nos cartões dos boards, recusado com o app bloqueado.
   handle('scribe:chat-action-board', appOrigin, (_event, request) => chatActions.board(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
-  // Contrato 153: o agente de atendimento só é criado aqui, no clique do cartão; a conversa, sempre em modo Rascunho.
+  // Contrato 153: o agente de atendimento só é criado aqui, no clique do cartão. Contrato 192: também o cartão da conversa;
+  // "Responder sozinho" só com o aceite no próprio pedido.
   handle('scribe:chat-action-atendimento', appOrigin, (_event, request) => chatActions.atendimento(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 21: o cartão de aprovação de uma ferramenta MCP e a aba "Conexões". Nenhum segredo volta por aqui.
   handle('scribe:chat-approval', appOrigin, (_event, request) => chat.answerApproval(request))

@@ -39,6 +39,10 @@
 // Contrato 153: o agente de atendimento do WhatsApp. A conversa (nome, telefone, tipo) e os agentes que já existem vêm do
 // app; o clique cria o agente e, com a conversa, a marca sempre em modo Rascunho, pelas funções injetadas (o store do
 // atendimento, montado em `index.ts`): nada daqui importa o atendimento. As regras do agente nunca vão para o log.
+// Contrato 192: o modo e o "Apresenta-se como assistente" no cartão de criar e o cartão `atendimento-conversa` (ligar,
+// trocar o agente ou o modo, pausar, desligar). O bloco da IA só propõe: "sozinho" sem o pedido da pessoa neste turno vira
+// Rascunho (`pediuSozinho`), o bloco com campo de aceite é descartado, e o clique grava o automático só com `aceiteRisco`
+// no próprio pedido, registrado pelo mesmo `acceptRisk` do painel antes de gravar o atendimento.
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -51,9 +55,26 @@ import {
   BOARD_PASSARIA_TEXT,
   BOARD_SUMIU_TEXT,
   boardWidgetInexistenteText,
+  ATENDIMENTO_ACTION_KINDS,
+  ATENDIMENTO_AGENTE_CITADO_TEXT,
   ATENDIMENTO_AGENTE_CRIADO_TEXT,
+  ATENDIMENTO_AGENTE_MARCADO_AUTO_TEXT,
   ATENDIMENTO_AGENTE_MARCADO_TEXT,
+  ATENDIMENTO_CARD_PAUSA_MAX_DIAS,
+  ATENDIMENTO_CONVERSA_ACOES,
+  ATENDIMENTO_CONVERSA_MUDOU_TEXT,
+  ATENDIMENTO_DESLIGADO_AVISO_TEXT,
+  ATENDIMENTO_DESLIGADO_TEXT,
+  ATENDIMENTO_GRUPO_TEXT,
   ATENDIMENTO_MARCAR_FALHOU_TEXT,
+  ATENDIMENTO_MODO_LABELS,
+  ATENDIMENTO_NADA_MUDA_TEXT,
+  ATENDIMENTO_PAUSA_FAIXA_TEXT,
+  ATENDIMENTO_PAUSADO_TEXT,
+  ATENDIMENTO_SEM_ATENDIMENTO_TEXT,
+  atendimentoAgenteTrocadoText,
+  atendimentoLigadoText,
+  atendimentoModoTrocadoText,
   EMAIL_CARD_ITEMS_MAX,
   emailSentText,
   AUTOMATIONS_TABS,
@@ -121,12 +142,16 @@ import {
   type ChatAction,
   type ChatActionBoard,
   type ChatActionBoardEditar,
+  type AtendimentoConversaHoje,
+  type ChatActionAtendimento,
+  type ChatActionAtendimentoConversa,
   type ChatActionAtendimentoCriar,
   type ChatActionCalendar,
   type ChatActionEvent,
   type ChatActionFunil,
   type ChatActionFunilContato,
   type ChatActionOportunidadeCriar,
+  type ChatActionAtendimentoRequest,
   type ChatActionResult,
   type ChatActionTarefa,
   type ChatActionTriagem,
@@ -161,17 +186,22 @@ import {
 } from '../../shared/automations'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
 import {
+  ATENDIMENTO_BINDING_DEFAULTS,
   ATENDIMENTO_INSTRUCTIONS_MAX,
   ATENDIMENTO_MODELS,
+  ATENDIMENTO_MODES,
   ATENDIMENTO_NAME_MAX,
   ATENDIMENTO_NEVER_MAX,
   ATENDIMENTO_TONE_MAX,
+  atendimentoBindingInputDe,
   isGroupChat,
   type AtendimentoAgentInput,
   type AtendimentoAgentSaveResult,
   type AtendimentoBindingInput,
   type AtendimentoBindingSaveResult,
   type AtendimentoError,
+  type AtendimentoMode,
+  type AtendimentoResult,
   type AtendimentoState,
 } from '../../shared/atendimento'
 import type { Chat, ChatMessage } from '../../shared/chat'
@@ -255,6 +285,20 @@ const funilOpcional = (max: number) =>
     .nullable()
     .optional()
     .transform((value) => (value ? value.replace(/\s+/g, ' ').trim().slice(0, max).trim() || null : null))
+
+/** Contrato 192 (D1): o modo no bloco da IA, nas palavras do cartão; o cartão guarda o do store (`draft`, `auto`). */
+const ATENDIMENTO_BLOCO_MODOS = ['rascunho', 'sozinho'] as const
+/** Contrato 192 (D2): as chaves dos blocos de atendimento que o app conhece; nenhuma é de aceite. */
+const ATENDIMENTO_BLOCO_CHAVES: readonly string[] = ['tipo', 'nome', 'regras', 'tom', 'nunca', 'modelo', 'conversa', 'modo', 'identificar', 'acao', 'agente', 'pausarAte']
+/** Contrato 192 (D2): a frase da recusa do bloco com campo de aceite (também a marca para o log em `extractActions`). */
+const ATENDIMENTO_ACEITE_NO_BLOCO = 'campo de aceite no bloco'
+/**
+ * Contrato 192 (D2, N3): o bloco de atendimento que traz uma chave desconhecida com cara de aceite do risco é reprovado
+ * inteiro (fica no texto); a chave desconhecida inofensiva continua ignorada.
+ */
+function semCampoDeAceite(value: Record<string, unknown>, ctx: z.RefinementCtx): void {
+  if (Object.keys(value).some((key) => !ATENDIMENTO_BLOCO_CHAVES.includes(key) && /aceit|risc|risk|accept/i.test(key))) ctx.addIssue({ code: 'custom', message: ATENDIMENTO_ACEITE_NO_BLOCO })
+}
 
 /** O JSON que o Claude escreve, com os nomes do contrato. Campo a mais é ignorado. */
 const proposedSchema = z.discriminatedUnion('tipo', [
@@ -377,16 +421,40 @@ const proposedSchema = z.discriminatedUnion('tipo', [
         .optional(),
     })
     .refine((value) => value.nome !== undefined || Boolean(value.adicionar?.length || value.remover?.length || value.substituir?.length), 'nome, adicionar, remover ou substituir'),
-  // Contrato 153: o agente de atendimento. Modo nenhum: um "modo" escrito pelo modelo é ignorado (o main fixa Rascunho).
-  z.object({
-    tipo: z.literal('atendimento-agente-criar'),
-    nome: line(ATENDIMENTO_NAME_MAX),
-    regras: z.string().max(ATENDIMENTO_INSTRUCTIONS_MAX),
-    tom: z.string().max(ATENDIMENTO_TONE_MAX).nullable().optional(),
-    nunca: z.string().max(ATENDIMENTO_NEVER_MAX).nullable().optional(),
-    modelo: z.enum(ATENDIMENTO_MODELS),
-    conversa: whatsappChatId.nullable().optional(),
-  }),
+  // Contrato 153: o agente de atendimento. Contrato 192 (D1, D2): o modo e o "identificar" são só proposta (quem decide é o
+  // clique); um campo de aceite no bloco o descarta inteiro.
+  z
+    .object({
+      tipo: z.literal('atendimento-agente-criar'),
+      nome: line(ATENDIMENTO_NAME_MAX),
+      regras: z.string().max(ATENDIMENTO_INSTRUCTIONS_MAX),
+      tom: z.string().max(ATENDIMENTO_TONE_MAX).nullable().optional(),
+      nunca: z.string().max(ATENDIMENTO_NEVER_MAX).nullable().optional(),
+      modelo: z.enum(ATENDIMENTO_MODELS),
+      conversa: whatsappChatId.nullable().optional(),
+      modo: z.enum(ATENDIMENTO_BLOCO_MODOS).optional(),
+      identificar: z.boolean().optional(),
+    })
+    .loose()
+    .superRefine(semCampoDeAceite),
+  // Contrato 192 (D8): o atendimento de uma conversa, com um agente que já existe. `agente` em ligar e trocar-agente; `modo`
+  // em trocar-modo; `pausarAte` só em pausar; pausar e desligar sem modo nem "identificar".
+  z
+    .object({
+      tipo: z.literal('atendimento-conversa'),
+      conversa: whatsappChatId,
+      acao: z.enum(ATENDIMENTO_CONVERSA_ACOES),
+      agente: z.string().trim().min(1).max(100).optional(),
+      modo: z.enum(ATENDIMENTO_BLOCO_MODOS).optional(),
+      identificar: z.boolean().optional(),
+      pausarAte: zonedIso.optional(),
+    })
+    .loose()
+    .superRefine(semCampoDeAceite)
+    .refine((value) => (value.acao === 'ligar' || value.acao === 'trocar-agente' ? value.agente !== undefined : true), 'agente')
+    .refine((value) => (value.acao === 'trocar-modo' ? value.modo !== undefined : true), 'modo')
+    .refine((value) => (value.acao === 'pausar' ? value.pausarAte !== undefined : value.pausarAte === undefined), 'pausarAte')
+    .refine((value) => (value.acao === 'pausar' || value.acao === 'desligar' ? value.modo === undefined && value.identificar === undefined : true), 'modo em pausar ou desligar'),
 ])
 type Proposed = z.infer<typeof proposedSchema>
 type FunilProposed = Extract<Proposed, { tipo: ChatActionFunil['kind'] }>
@@ -430,6 +498,18 @@ export interface ActionResolver {
   whatsappMedia?: (chatId: string, messageId: string) => Promise<WhatsAppMedia | null>
   /** Contrato 153: o estado do atendimento no WhatsApp, só para ler (os avisos do cartão); `null` com o app bloqueado. */
   atendimento?: () => Promise<AtendimentoState | null>
+  /**
+   * Contrato 192 (D3): a pergunta da pessoa neste turno (a mensagem `user` que disparou a resposta). Sem ela, vale como
+   * "não pediu": o "sozinho" proposto vira Rascunho.
+   */
+  pergunta?: string
+  /**
+   * Contrato 192 (devolução): o turno leu mídia ou material (a marca do contrato 149, `mediaSeen` do serviço do chat):
+   * nenhum cartão de atendimento nasce em "sozinho".
+   */
+  midiaNoTurno?: boolean
+  /** Contrato 192: as linhas sem conteúdo das travas do atendimento (bloco descartado, "sozinho" sem o pedido). */
+  log?: (message: string) => void
   now: () => number
   timeZone: () => string
   newId?: () => string
@@ -1115,11 +1195,151 @@ function atendimentoDraft(input: AtendimentoDraft): AtendimentoDraft | null {
 }
 
 type AtendimentoProposed = Extract<Proposed, { tipo: 'atendimento-agente-criar' }>
+type AtendimentoConversaProposed = Extract<Proposed, { tipo: 'atendimento-conversa' }>
+
+/**
+ * Contrato 192 (D3): os termos com que a pessoa pede "Responder sozinho", sem acento e sem caixa. A lista é defesa a mais
+ * (a instrução e o clique com a caixa são as outras): termo que falta só faz o cartão nascer em Rascunho. "direto" vale
+ * como palavra inteira ("diretoria" não conta).
+ */
+const SOZINHO_TERMOS = ['sozinh', 'sem eu aprovar', 'sem aprovar', 'sem aprovacao', 'sem eu revisar', 'sem revisao', 'sem revisar', 'automatic', 'por conta propria']
+const SOZINHO_PALAVRAS = /\bdireto\b/g
+/** Contrato 192 (devolução): a negação até 4 palavras antes do termo, no mesmo trecho da frase, desfaz o pedido. */
+const SOZINHO_NEGACOES = new Set(['nao', 'nunca', 'sem', 'jamais'])
+const SOZINHO_NEGACAO_JANELA = 4
+
+/** As posições de um termo no trecho. */
+function posicoes(trecho: string, termo: string): number[] {
+  const achadas: number[] = []
+  for (let at = trecho.indexOf(termo); at !== -1; at = trecho.indexOf(termo, at + 1)) achadas.push(at)
+  return achadas
+}
+
+/**
+ * Contrato 192 (D3, R3, N2): a pergunta da pessoa neste turno pede que o agente responda sozinho. Devolução: o termo
+ * negado ("não responda sozinho", "nunca envie direto", "sem responder sozinho") não conta; a negação vale até 4 palavras
+ * antes do termo e não atravessa vírgula ou ponto ("responda sozinho, não precisa me perguntar" pede).
+ */
+export function pediuSozinho(pergunta: string): boolean {
+  const texto = semAcento(pergunta).toLocaleLowerCase('pt-BR')
+  return texto.split(/[,.;:!?\n]+/).some((parte) => {
+    const trecho = parte.replace(/\s+/g, ' ').trim()
+    const achadas = [...SOZINHO_TERMOS.flatMap((termo) => posicoes(trecho, termo)), ...[...trecho.matchAll(SOZINHO_PALAVRAS)].map((match) => match.index)]
+    return achadas.some((at) => !trecho.slice(0, at).split(' ').filter(Boolean).slice(-SOZINHO_NEGACAO_JANELA).some((palavra) => SOZINHO_NEGACOES.has(palavra)))
+  })
+}
+
+/**
+ * Contrato 192 (D1, D3): o modo do cartão a partir do bloco. "sozinho" só quando a pessoa pediu com as palavras dela neste
+ * turno; sem isso, Rascunho (e uma linha de log sem conteúdo). Sem `modo` no bloco, `null`. Devolução (extensão do
+ * contrato 149): o turno que leu mídia ou material nunca propõe "sozinho", nem com o pedido da pessoa; a pessoa ainda
+ * troca o modo no cartão, com o aceite.
+ */
+function modoProposto(modo: (typeof ATENDIMENTO_BLOCO_MODOS)[number] | undefined, resolver: ActionResolver): AtendimentoMode | null {
+  if (modo === undefined) return null
+  if (modo === 'rascunho') return 'draft'
+  if (resolver.midiaNoTurno) {
+    resolver.log?.('[assistente] atendimento: "sozinho" proposto num turno que leu mídia; o cartão nasce em Rascunho')
+    return 'draft'
+  }
+  if (pediuSozinho(resolver.pergunta ?? '')) return 'auto'
+  resolver.log?.('[assistente] atendimento: "sozinho" proposto sem o pedido da pessoa; o cartão nasce em Rascunho')
+  return 'draft'
+}
+
+/**
+ * Contrato 192 (D8): o atendimento da conversa agora, como o cartão o guarda em `hoje` (a pausa só se ainda vale); `null`
+ * sem atendimento. O nome do agente que sumiu: "agente excluído".
+ */
+export function hojeDaConversa(state: AtendimentoState, chatId: string, now: number): AtendimentoConversaHoje | null {
+  const binding = state.bindings.find((item) => item.chatId === chatId)
+  if (!binding) return null
+  const pausedUntil = binding.pausedUntil !== null && Date.parse(binding.pausedUntil) > now ? binding.pausedUntil : null
+  const agentName = state.agents.find((agent) => agent.id === binding.agentId)?.name ?? 'agente excluído'
+  return { agentId: binding.agentId, agentName, enabled: binding.enabled, mode: binding.mode, identify: binding.identify, pausedUntil }
+}
+
+/** Contrato 192: o mesmo atendimento, sem olhar o nome do agente (o estado relido no clique contra o do cartão). */
+const mesmoHoje = (a: AtendimentoConversaHoje | null, b: AtendimentoConversaHoje | null): boolean =>
+  a === null || b === null ? a === b : a.agentId === b.agentId && a.enabled === b.enabled && a.mode === b.mode && a.identify === b.identify && a.pausedUntil === b.pausedUntil
+
+/**
+ * Contrato 192 (D8): o depois do clique igual ao de hoje (ligar o que já está ligado com o mesmo agente, modo e
+ * "identificar"; desligar o desligado; trocar para o agente e o modo de hoje). Pausar sempre muda.
+ */
+function nadaMuda(action: Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'modo' | 'identificar'>): boolean {
+  const { hoje } = action
+  if (!hoje || action.acao === 'pausar') return false
+  if (action.acao === 'desligar') return !hoje.enabled
+  const agentId = action.acao === 'trocar-modo' ? hoje.agentId : (action.agente?.id ?? null)
+  const enabled = action.acao === 'ligar' ? true : hoje.enabled
+  return agentId === hoje.agentId && enabled === hoje.enabled && action.modo === hoje.mode && action.identificar === hoje.identify
+}
+
+/**
+ * Contrato 192 (D8, R8 a R10, N4, N5): o cartão "Atendimento da conversa", com o que o app tem agora. Conversa desconhecida:
+ * o bloco fica como texto; grupo, agente que não existe e as ações que não cabem no atendimento de hoje viram o cartão com
+ * o aviso em `error` (sem repetir o que o modelo escreveu). Nada é gravado.
+ */
+async function resolveAtendimentoConversa(proposed: AtendimentoConversaProposed, base: { id: string; status: 'proposed'; result: null }, state: AtendimentoState, resolver: ActionResolver): Promise<ChatActionAtendimentoConversa | null> {
+  const id = proposed.conversa
+  const found = await resolver.whatsappChat?.(id).catch(() => null)
+  if (!found) return null
+  const now = resolver.now()
+  const grupo = found.kind === 'group' || isGroupChat(id)
+  const hoje = grupo ? null : hojeDaConversa(state, id, now)
+  const binding = grupo ? undefined : state.bindings.find((item) => item.chatId === id)
+  const citaAgente = proposed.acao === 'ligar' || proposed.acao === 'trocar-agente'
+  const pedido = proposed.agente ?? ''
+  const citado = citaAgente ? (state.agents.find((agent) => agent.id === pedido) ?? state.agents.find((agent) => atendimentoNameKey(agent.name) === atendimentoNameKey(pedido))) : undefined
+  const deHoje = hoje ? state.agents.find((agent) => agent.id === hoje.agentId) : undefined
+  const agente = citaAgente ? citado : deHoje
+  const muda = proposed.acao !== 'pausar' && proposed.acao !== 'desligar'
+  const modo = (muda ? modoProposto(proposed.modo, resolver) : null) ?? hoje?.mode ?? 'draft'
+  const identificar = (muda ? proposed.identificar : undefined) ?? hoje?.identify ?? false
+  const pausa = proposed.pausarAte !== undefined ? Date.parse(proposed.pausarAte) : null
+  const opcoesDe = binding ?? ATENDIMENTO_BINDING_DEFAULTS
+  const action: ChatActionAtendimentoConversa = {
+    ...base,
+    kind: 'atendimento-conversa',
+    acao: proposed.acao,
+    chat: { id, name: cardText(found.name, 200), phone: grupo ? null : (found.phone ?? phoneOfChatId(id)) },
+    hoje,
+    agente: agente ? { id: agente.id, name: agente.name } : null,
+    modo,
+    identificar,
+    pausarAte: pausa === null ? null : new Date(pausa).toISOString(),
+    opcoes: {
+      delayMinMinutes: opcoesDe.delayMinMinutes,
+      delayMaxMinutes: opcoesDe.delayMaxMinutes,
+      typing: opcoesDe.typing,
+      maxPerHour: opcoesDe.maxPerHour,
+      pauseOnMyReplyMinutes: opcoesDe.pauseOnMyReplyMinutes,
+    },
+    aceiteRiscoEm: null,
+    error: null,
+  }
+  const error = grupo
+    ? ATENDIMENTO_GRUPO_TEXT
+    : citaAgente && !citado
+      ? ATENDIMENTO_AGENTE_CITADO_TEXT
+      : proposed.acao !== 'ligar' && !hoje
+        ? ATENDIMENTO_SEM_ATENDIMENTO_TEXT
+        : proposed.acao === 'pausar' && hoje && !hoje.enabled
+          ? ATENDIMENTO_DESLIGADO_AVISO_TEXT
+          : pausa !== null && (pausa <= now || pausa > now + ATENDIMENTO_CARD_PAUSA_MAX_DIAS * 86_400_000)
+            ? ATENDIMENTO_PAUSA_FAIXA_TEXT
+            : nadaMuda(action)
+              ? ATENDIMENTO_NADA_MUDA_TEXT
+              : null
+  return { ...action, error }
+}
 
 /**
  * Contrato 153 (R3, R5, N4): o cartão do agente de atendimento, com o que o app tem agora. A conversa (nome e telefone) vem
  * do WhatsApp do app: desconhecida, o bloco fica como texto; grupo, o cartão sai sem ela e com o aviso. Os avisos do nome
- * repetido e da conversa já atendida saem do estado do atendimento. Nada é gravado.
+ * repetido e da conversa já atendida saem do estado do atendimento. Nada é gravado. Contrato 192 (D1, D3): com a conversa,
+ * o modo e o "identificar" propostos; sem ela, Rascunho e `false`.
  */
 async function resolveAtendimento(proposed: AtendimentoProposed, base: { id: string; status: 'proposed'; result: null }, state: AtendimentoState, resolver: ActionResolver): Promise<ChatAction | null> {
   const draft = atendimentoDraft({ nome: proposed.nome, regras: proposed.regras, tom: proposed.tom ?? '', nunca: proposed.nunca ?? '', modelo: proposed.modelo })
@@ -1143,7 +1363,9 @@ async function resolveAtendimento(proposed: AtendimentoProposed, base: { id: str
       }
     }
   }
-  return { ...base, kind: 'atendimento-agente-criar', ...draft, chat, bind: chat !== null, avisos, atendidaPor, agentId: null, bound: false, error: null }
+  const modo = chat ? (modoProposto(proposed.modo, resolver) ?? 'draft') : 'draft'
+  const identificar = chat ? (proposed.identificar ?? false) : false
+  return { ...base, kind: 'atendimento-agente-criar', ...draft, chat, bind: chat !== null, avisos, atendidaPor, agentId: null, bound: false, modo, identificar, aceiteRiscoEm: null, error: null }
 }
 
 /** A ação validada, com o que o app leu; `null` se ela não vale (o bloco fica como texto). */
@@ -1163,6 +1385,8 @@ function boardPorRef(boards: readonly Board[], ref: string): Board | null {
 }
 
 const isBoardAction = (action: ChatAction): action is ChatActionBoard => (BOARD_ACTION_KINDS as readonly string[]).includes(action.kind)
+/** Contrato 192 (D7): os dois cartões do atendimento, que o mesmo canal executa pelo tipo gravado. */
+const isAtendimentoAction = (action: ChatAction): action is ChatActionAtendimento => (ATENDIMENTO_ACTION_KINDS as readonly string[]).includes(action.kind)
 
 /** O widget gravado com uma posição que a grade entende (o quebrado pode não ter). */
 const temPosicao = (widget: Widget): boolean => typeof widget.pos === 'object' && widget.pos !== null && dentroDaGrade(widget.pos)
@@ -1449,6 +1673,11 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
       const state = await resolver.atendimento?.().catch(() => null)
       return state ? resolveAtendimento(proposed, base, state, resolver) : null
     }
+    // Contrato 192 (N5): bloqueado, sem cartão.
+    case 'atendimento-conversa': {
+      const state = await resolver.atendimento?.().catch(() => null)
+      return state ? resolveAtendimentoConversa(proposed, base, state, resolver) : null
+    }
   }
 }
 
@@ -1476,11 +1705,16 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
         json = undefined
       }
       const parsed = proposedSchema.safeParse(json)
+      // Contrato 192 (D2): o bloco de atendimento com campo de aceite fica no texto; a linha do log não leva o conteúdo.
+      if (!parsed.success && parsed.error.issues.some((issue) => issue.message === ATENDIMENTO_ACEITE_NO_BLOCO)) resolver.log?.('[assistente] atendimento: bloco com campo de aceite descartado')
       const choices = actions.filter((known) => known.kind === 'whatsapp-resposta').length
       // Contrato 187 (R16): no máximo um cartão de board por resposta; o segundo bloco fica no texto.
       const boardBlock = parsed.success && (parsed.data.tipo === 'board-criar' || parsed.data.tipo === 'board-editar')
       const boardTaken = boardBlock && actions.some(isBoardAction)
-      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX) && !boardTaken) action = await resolve(parsed.data, newId(), resolver)
+      // Contrato 192 (D8): no máximo um cartão de atendimento (criar ou da conversa) por resposta; o segundo fica no texto.
+      const atendimentoBlock = parsed.success && (parsed.data.tipo === 'atendimento-agente-criar' || parsed.data.tipo === 'atendimento-conversa')
+      const atendimentoTaken = atendimentoBlock && actions.some(isAtendimentoAction)
+      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX) && !boardTaken && !atendimentoTaken) action = await resolve(parsed.data, newId(), resolver)
     }
     if (action) actions.push(action)
     else kept.push(text.slice(start, end))
@@ -1497,6 +1731,28 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
 function emailReplyHistory(action: EmailReplyAction): string {
   const attached = action.attachments.map((item) => (emailReplyAttachmentSource(item) === 'whatsapp' ? `${item.folderLabel} / ${item.relPath}` : `${item.folderLabel}/${item.relPath}`))
   return `${attached.length ? `, com os anexos ${attached.join('; ')}` : ''}${action.missing.length ? `, sem ${action.missing.join('; ')}` : ''}`
+}
+
+/** Contrato 192 (D13): "ligar com o agente X em Responder sozinho", "pausar até 15/12 15:40" (na hora local), "desligar". */
+function atendimentoConversaHistorico(action: ChatActionAtendimentoConversa): string {
+  const agente = action.agente?.name ?? 'agente excluído'
+  switch (action.acao) {
+    case 'ligar':
+      return `ligar com o agente ${agente} em ${ATENDIMENTO_MODO_LABELS[action.modo]}`
+    case 'trocar-agente':
+      return `trocar o agente para ${agente}`
+    case 'trocar-modo':
+      return `trocar o modo para ${ATENDIMENTO_MODO_LABELS[action.modo]}`
+    case 'pausar': {
+      const ms = action.pausarAte ? Date.parse(action.pausarAte) : Number.NaN
+      if (Number.isNaN(ms)) return 'pausar'
+      const date = new Date(ms)
+      const two = (value: number): string => String(value).padStart(2, '0')
+      return `pausar até ${two(date.getDate())}/${two(date.getMonth() + 1)} ${two(date.getHours())}:${two(date.getMinutes())}`
+    }
+    case 'desligar':
+      return 'desligar'
+  }
 }
 
 /** Para o histórico de um processo novo: o que foi proposto e o que a pessoa fez com cada cartão. */
@@ -1563,8 +1819,13 @@ export function actionsHistory(actions: readonly ChatAction[] | undefined): stri
       case 'atendimento-agente-criar': {
         // O agente criado num clique que não marcou a conversa existe, mesmo com o cartão descartado ou em falha.
         const partial = action.agentId && (action.status === 'failed' || action.status === 'dismissed') ? `; o agente foi criado${action.chat ? ' e a conversa não foi marcada' : ''}` : ''
-        return `- criar o agente de atendimento "${action.nome}" (modelo ${action.modelo === 'sonnet' ? 'Sonnet' : 'Haiku'})${action.chat ? (action.bind ? ` para atender a conversa com ${action.chat.name} em modo Rascunho` : ` sem marcar a conversa com ${action.chat.name}`) : ''} (${state}${partial})`
+        // Contrato 192 (D13): com o modo.
+        const modo = action.modo === 'auto' ? 'em Responder sozinho' : 'em modo Rascunho'
+        return `- criar o agente de atendimento "${action.nome}" (modelo ${action.modelo === 'sonnet' ? 'Sonnet' : 'Haiku'})${action.chat ? (action.bind ? ` para atender a conversa com ${action.chat.name} ${modo}` : ` sem marcar a conversa com ${action.chat.name}`) : ''} (${state}${partial})`
       }
+      // Contrato 192 (D13): o que o cartão da conversa faz, sem as regras do agente.
+      case 'atendimento-conversa':
+        return `- atendimento da conversa com ${action.chat.name}: ${atendimentoConversaHistorico(action)} (${state})`
     }
   })
   return ['[Cartões propostos nesta resposta:', ...lines, ']'].join('\n')
@@ -1642,6 +1903,10 @@ export interface ChatActionsDeps {
     state: () => Promise<AtendimentoState>
     saveAgent: (input: AtendimentoAgentInput) => Promise<AtendimentoAgentSaveResult>
     saveBinding: (input: AtendimentoBindingInput) => Promise<AtendimentoBindingSaveResult>
+    /** Contrato 192 (D6): o mesmo aceite do risco do painel (`riskAcceptedAt`, a primeira data vale), antes do automático. */
+    acceptRisk: () => Promise<AtendimentoResult>
+    /** Contrato 192 (D9): a pausa da conversa, a mesma que o atendimento grava quando o dono responde. */
+    setPausedUntil: (chatId: string, iso: string) => Promise<boolean>
     saved: (state: AtendimentoState) => void
   }
   log?: (message: string) => void
@@ -1675,7 +1940,10 @@ export interface ChatActions {
   triagem(request: unknown): Promise<ChatActionResult>
   /** Contrato 187 (D16): "Confirmar" nos cartões dos boards, pelo tipo gravado. */
   board(request: unknown): Promise<ChatActionResult>
-  /** Contrato 153: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`, `bind`). */
+  /**
+   * Contrato 153: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`, `bind`). Contrato 192
+   * (D7): também o "Confirmar" do cartão da conversa, pelo tipo gravado; `modo`, `identificar` e `aceiteRisco` pelo D4.
+   */
   atendimento(request: unknown): Promise<ChatActionResult>
 }
 
@@ -1845,8 +2113,41 @@ const atendimentoCamposSchema = z
     modelo: z.enum(ATENDIMENTO_MODELS).optional(),
   })
   .strict()
-/** Estrito: um modo (ou qualquer outro campo) no pedido o torna inválido. */
-const atendimentoRequestSchema = z.object({ ...refFields, campos: atendimentoCamposSchema.optional(), bind: z.boolean().optional() }).strict()
+/** Estrito: qualquer outro campo no pedido o torna inválido. Contrato 192 (D4): o aceite só como `true`. */
+const atendimentoRequestSchema = z
+  .object({
+    ...refFields,
+    campos: atendimentoCamposSchema.optional(),
+    bind: z.boolean().optional(),
+    modo: z.enum(ATENDIMENTO_MODES).optional(),
+    identificar: z.boolean().optional(),
+    aceiteRisco: z.literal(true).optional(),
+  })
+  .strict()
+/** Contrato 192: o pedido do clique sem a referência do cartão. */
+export type AtendimentoPedido = Pick<ChatActionAtendimentoRequest, 'campos' | 'bind' | 'modo' | 'identificar' | 'aceiteRisco'>
+
+/**
+ * Contrato 192 (D4, D5): a regra do pedido por cartão (a tabela do D4). O clique que grava um atendimento leva `modo` e
+ * `identificar`, e `aceiteRisco: true` se e só se o modo é o automático, mesmo com um aceite antigo gravado; o que não grava
+ * não leva nenhum dos três; `campos` e `bind` só no de criar. `grava`: o modo e o "identificar" do atendimento gravado, ou
+ * `null` quando o clique não grava atendimento.
+ */
+export function checarPedidoAtendimento(
+  card: ChatActionAtendimento,
+  pedido: AtendimentoPedido,
+): { ok: true; grava: { modo: AtendimentoMode; identificar: boolean } | null } | { ok: false } {
+  let grava: boolean
+  if (card.kind === 'atendimento-agente-criar') grava = (pedido.bind ?? card.bind) && card.chat !== null
+  else {
+    if (pedido.campos !== undefined || pedido.bind !== undefined) return { ok: false }
+    grava = card.acao === 'ligar' || card.acao === 'trocar-agente' || card.acao === 'trocar-modo'
+  }
+  if (!grava) return pedido.modo === undefined && pedido.identificar === undefined && pedido.aceiteRisco === undefined ? { ok: true, grava: null } : { ok: false }
+  if (pedido.modo === undefined || pedido.identificar === undefined) return { ok: false }
+  if ((pedido.modo === 'auto') !== (pedido.aceiteRisco === true)) return { ok: false }
+  return { ok: true, grava: { modo: pedido.modo, identificar: pedido.identificar } }
+}
 /**
  * Contrato 153 (CA7): a frase de cada recusa do atendimento no cartão, a mesma da tela do atendimento
  * (`atendimentoErrorReason`, no renderer).
@@ -1863,12 +2164,15 @@ export function atendimentoErrorText(error: AtendimentoError): string {
       return 'Não encontrado. Atualize a tela.'
     case 'invalid':
       return 'Confira os campos e tente de novo.'
+    // Contrato 192: o store recusou o automático sem o aceite gravado.
+    case 'risk-required':
+      return 'Marque a caixa do aviso de risco para ele responder sozinho.'
     default:
-      return 'Não foi possível salvar.'
+      return ATENDIMENTO_SALVAR_FALHOU_TEXT
   }
 }
-/** Contrato 153 (D3): o modo do atendimento criado pelo cartão. Constante: nunca vem do modelo nem do pedido do clique. */
-const ATENDIMENTO_CARD_MODE = 'draft' as const
+/** Contrato 192 (D6): o aceite do risco (ou a gravação) que não deu certo. */
+const ATENDIMENTO_SALVAR_FALHOU_TEXT = 'Não foi possível salvar.'
 /** Contrato 117 (R39): os contatos sem e-mail do cartão de criar ficam numa nota da oportunidade. */
 export const funilNotaCitados = (nomes: readonly string[]): string => `Citados na conversa com o Assistente: ${nomes.join(', ')}`
 
@@ -1926,6 +2230,72 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
     })
     if (error) return { ok: false, error }
     return saved ? { ok: true, chat: saved } : { ok: false, error: 'missing' }
+  }
+
+  /**
+   * Contrato 192 (D8, D9, D12): o "Confirmar" do cartão da conversa. O estado é relido: o atendimento que mudou depois da
+   * proposta (ou o agente de depois que sumiu) vira falha sem gravar nada. Só muda o que a ação pede; o resto do atendimento
+   * fica como está (`atendimentoBindingInputDe`). O automático registra o aceite antes de gravar (D6).
+   */
+  async function atendimentoConversa(
+    ref: Ref,
+    current: ChatActionAtendimentoConversa,
+    grava: { modo: AtendimentoMode; identificar: boolean } | null,
+    atendimento: NonNullable<ChatActionsDeps['atendimento']>,
+  ): Promise<ChatActionResult> {
+    if (current.error) return { ok: false, error: 'invalid' }
+    const failed = (error: string): Promise<ChatActionResult> =>
+      write(ref, (action) => (action.kind === 'atendimento-conversa' ? { ...action, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) } : null))
+    const done = (result: string, aceiteRiscoEm: string | null = null): Promise<ChatActionResult> =>
+      write(ref, (action) =>
+        action.kind === 'atendimento-conversa' ? { ...action, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}), aceiteRiscoEm, status: 'done', result, error: null } : null,
+      )
+    const chatId = current.chat.id
+    const state = await atendimento.state()
+    if (!mesmoHoje(hojeDaConversa(state, chatId, now()), current.hoje)) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
+    const binding = state.bindings.find((item) => item.chatId === chatId)
+
+    if (current.acao === 'pausar') {
+      const ate = current.pausarAte ? Date.parse(current.pausarAte) : Number.NaN
+      // Devolução: a faixa inteira de novo no clique (o cartão gravado pode ter sido mexido): de agora até o teto de dias.
+      if (!current.pausarAte || Number.isNaN(ate) || ate <= now() || ate > now() + ATENDIMENTO_CARD_PAUSA_MAX_DIAS * 86_400_000) return await failed(ATENDIMENTO_PAUSA_FAIXA_TEXT)
+      if (!(await atendimento.setPausedUntil(chatId, current.pausarAte))) return await failed(ATENDIMENTO_SALVAR_FALHOU_TEXT)
+      atendimento.saved(await atendimento.state())
+      return await done(ATENDIMENTO_PAUSADO_TEXT)
+    }
+
+    let input: AtendimentoBindingInput
+    let result: string
+    let aceiteRiscoEm: string | null = null
+    if (current.acao === 'desligar') {
+      if (!binding) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
+      input = { ...atendimentoBindingInputDe(binding), enabled: false }
+      result = ATENDIMENTO_DESLIGADO_TEXT
+    } else {
+      if (!grava) return { ok: false, error: 'invalid' }
+      const agentId = current.acao === 'trocar-modo' ? binding?.agentId : current.agente?.id
+      const agent = agentId ? state.agents.find((item) => item.id === agentId) : undefined
+      if (!agent) return await failed(atendimentoErrorText('agent-not-found'))
+      const base = binding ? atendimentoBindingInputDe(binding) : { chatId, agentId: agent.id }
+      input = { ...base, agentId: agent.id, mode: grava.modo, identify: grava.identificar, ...(current.acao === 'ligar' ? { enabled: true } : {}) }
+      result = current.acao === 'ligar' ? atendimentoLigadoText(grava.modo) : current.acao === 'trocar-agente' ? atendimentoAgenteTrocadoText(agent.name) : atendimentoModoTrocadoText(grava.modo)
+      if (grava.modo === 'auto') {
+        const accepted = await atendimento.acceptRisk()
+        if (!accepted.ok) {
+          deps.log?.(`[assistente] atendimento: o aceite do risco não foi gravado (${accepted.error})`)
+          return await failed(ATENDIMENTO_SALVAR_FALHOU_TEXT)
+        }
+        atendimento.saved(accepted.state)
+        aceiteRiscoEm = new Date(now()).toISOString()
+      }
+    }
+    const saved = await atendimento.saveBinding(input)
+    if (!saved.ok) {
+      deps.log?.(`[assistente] atendimento: o atendimento da conversa não foi gravado (${saved.error})`)
+      return await failed(atendimentoErrorText(saved.error))
+    }
+    atendimento.saved(saved.state)
+    return await done(result, aceiteRiscoEm)
   }
 
   /**
@@ -2593,18 +2963,24 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
       busy.add(key)
       try {
         const current = actionIn(await deps.store.get(ref.chatId), ref)
-        if (!current || current.kind !== 'atendimento-agente-criar') return { ok: false, error: 'missing' }
+        if (!current || !isAtendimentoAction(current)) return { ok: false, error: 'missing' }
         if (!open(current, true)) return { ok: false, error: 'done' }
         if (!deps.atendimento) return { ok: false, error: 'invalid' }
+        // D4: o pedido fora da tabela não grava nada (nem muda o cartão).
+        const checado = checarPedidoAtendimento(current, parsed.data)
+        if (!checado.ok) return { ok: false, error: 'invalid' }
+        if (current.kind === 'atendimento-conversa') return await atendimentoConversa(ref, current, checado.grava, deps.atendimento)
         const atendimento = deps.atendimento
         // O que o cartão mudou passa pelos mesmos limites da proposta.
         const campos = parsed.data.campos ?? {}
         const draft = atendimentoDraft({ nome: campos.nome ?? current.nome, regras: campos.regras ?? current.regras, tom: campos.tom ?? current.tom, nunca: campos.nunca ?? current.nunca, modelo: campos.modelo ?? current.modelo })
         if (!draft) return { ok: false, error: 'invalid' }
         const chat = current.chat
-        const bind = (parsed.data.bind ?? current.bind) && chat !== null
-        // O agente já criado num clique anterior não muda mais pelo cartão: só falta marcar a conversa.
-        const fields: Partial<ChatActionAtendimentoCriar> = current.agentId ? { bind } : { ...draft, bind }
+        const grava = checado.grava
+        const bind = grava !== null
+        // O agente já criado num clique anterior não muda mais pelo cartão: só falta marcar a conversa. Contrato 192: o modo e
+        // o "identificar" do clique ficam no cartão.
+        const fields: Partial<ChatActionAtendimentoCriar> = { ...(current.agentId ? {} : draft), bind, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}) }
         const change = (patch: Partial<ChatActionAtendimentoCriar>): Promise<ChatActionResult> =>
           write(ref, (action) => (action.kind === 'atendimento-agente-criar' ? { ...action, ...fields, ...patch } : null), undefined, true)
         const failed = (error: string, patch: Partial<ChatActionAtendimentoCriar> = {}): Promise<ChatActionResult> => change({ ...patch, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) })
@@ -2630,18 +3006,32 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
             if (!reserved.ok) return reserved
           }
         }
-        if (bind && chat) {
-          // D3, R4: o modo é a constante do main; o resto, os padrões de um atendimento novo (o store completa).
-          const marked = await atendimento.saveBinding({ chatId: chat.id, agentId, enabled: true, mode: ATENDIMENTO_CARD_MODE })
+        let aceiteRiscoEm: string | null = null
+        if (grava && chat) {
+          // Contrato 192 (D6): o automático registra o aceite pelo mesmo serviço do painel e só então grava o atendimento
+          // (o store confere de novo: `risk-required`). A hora do clique fica no cartão.
+          if (grava.modo === 'auto') {
+            const accepted = await atendimento.acceptRisk()
+            if (!accepted.ok) {
+              deps.log?.(`[assistente] atendimento: o aceite do risco não foi gravado (${accepted.error})`)
+              return await failed(ATENDIMENTO_SALVAR_FALHOU_TEXT, { agentId })
+            }
+            atendimento.saved(accepted.state)
+            aceiteRiscoEm = new Date(now()).toISOString()
+          }
+          // D3 do 153, R4: o resto, os padrões de um atendimento novo (o store completa).
+          const marked = await atendimento.saveBinding({ chatId: chat.id, agentId, enabled: true, mode: grava.modo, identify: grava.identificar })
           if (!marked.ok) {
             deps.log?.(`[assistente] atendimento: a conversa não foi marcada (${marked.error})`)
             // O agente sumiu (excluído no painel): o próximo clique cria de novo, com os campos do cartão.
             if (marked.error === 'agent-not-found') return await failed(atendimentoErrorText(marked.error), { agentId: null })
+            if (marked.error === 'risk-required') return await failed(atendimentoErrorText(marked.error), { agentId })
             return await failed(ATENDIMENTO_MARCAR_FALHOU_TEXT, { agentId })
           }
           atendimento.saved(marked.state)
         }
-        return await change({ agentId, bound: bind, status: 'done', result: bind ? ATENDIMENTO_AGENTE_MARCADO_TEXT : ATENDIMENTO_AGENTE_CRIADO_TEXT, error: null })
+        const result = !bind ? ATENDIMENTO_AGENTE_CRIADO_TEXT : grava?.modo === 'auto' ? ATENDIMENTO_AGENTE_MARCADO_AUTO_TEXT : ATENDIMENTO_AGENTE_MARCADO_TEXT
+        return await change({ agentId, bound: bind, aceiteRiscoEm, status: 'done', result, error: null })
       } catch (error) {
         deps.log?.(`[assistente] atendimento: ${error instanceof Error ? error.message : String(error)}`)
         return { ok: false, error: 'invalid' }

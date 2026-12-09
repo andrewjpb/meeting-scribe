@@ -1,6 +1,7 @@
 // Contrato 154: as contas do cartão "Criar agente de atendimento" (CA4 e CA5) e a ação do clique no store do chat (CA9):
 // só os campos que o "Editar" mudou vão em `campos`, `bind` vai conforme a caixa e só com conversa, o nome repetido trava
-// "Criar agente" até mudar de verdade, e o erro do canal volta como recusa. Canal falso.
+// "Criar agente" até mudar de verdade, e o erro do canal volta como recusa. Canal falso. Contrato 192 (CA26): o pedido que
+// marca a conversa leva `modo: 'draft'` e o "identificar" do cartão, e o store do chat os passa adiante.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatActionAtendimentoCriar } from '@shared/assistant'
 import type { Chat } from '@shared/chat'
@@ -26,6 +27,9 @@ const card = (patch: Partial<ChatActionAtendimentoCriar> = {}): ChatActionAtendi
   atendidaPor: null,
   agentId: null,
   bound: false,
+  modo: 'draft',
+  identificar: false,
+  aceiteRiscoEm: null,
   error: null,
   ...patch,
 })
@@ -42,10 +46,21 @@ describe('cartão do agente de atendimento (contrato 154)', () => {
   it('CA4: o pedido leva bind conforme a caixa só com conversa; com o agente já criado, sem campos', () => {
     const action = card()
     const form = { ...atendimentoCardForm(action), nome: 'Outro nome' }
-    expect(atendimentoPedido(action, null, true)).toEqual({ bind: true })
+    // Contrato 192 (CA26): com `bind` verdadeiro, também o modo (Rascunho, até o 193) e o "identificar" do cartão.
+    expect(atendimentoPedido(action, null, true)).toEqual({ bind: true, modo: 'draft', identificar: false })
     expect(atendimentoPedido(action, form, false)).toEqual({ campos: { nome: 'Outro nome' }, bind: false })
     expect(atendimentoPedido(card({ chat: null, bind: false }), form, true)).toEqual({ campos: { nome: 'Outro nome' } })
-    expect(atendimentoPedido(card({ agentId: 'ag1', status: 'failed' }), form, true)).toEqual({ bind: true })
+    expect(atendimentoPedido(card({ agentId: 'ag1', status: 'failed' }), form, true)).toEqual({ bind: true, modo: 'draft', identificar: false })
+  })
+
+  it('CA26: o pedido que marca a conversa leva modo Rascunho e o "identificar" do cartão; sem conversa, nenhum dos dois', () => {
+    const action = card({ identificar: true, modo: 'auto' })
+    const form = { ...atendimentoCardForm(action), regras: 'Outras regras' }
+    expect(atendimentoPedido(action, form, true)).toEqual({ campos: { regras: 'Outras regras' }, bind: true, modo: 'draft', identificar: true })
+    expect(atendimentoPedido(action, null, true)).toEqual({ bind: true, modo: 'draft', identificar: true })
+    const semConversa = atendimentoPedido(card({ chat: null, bind: false, identificar: true }), null, true)
+    expect(semConversa).toEqual({})
+    expect('modo' in semConversa || 'identificar' in semConversa).toBe(false)
   })
 
   it('CA5: nome repetido trava até o nome mudar de verdade (caixa e espaços não contam)', () => {
@@ -90,6 +105,12 @@ describe('store do chat: atendimentoAction (contrato 154, CA9)', () => {
     expect(await useChat.getState().atendimentoAction(ref)).toEqual({ ok: false, error: 'done' })
     expect(invoke).toHaveBeenCalledWith('scribe:chat-action-atendimento', ref)
     expect(useChat.getState().chats['c1']).toBeUndefined()
+  })
+
+  it('contrato 192 (CA26): o modo e o "identificar" do pedido vão ao canal', async () => {
+    invoke.mockResolvedValue({ ok: false, error: 'invalid' })
+    await useChat.getState().atendimentoAction(ref, { bind: true, modo: 'draft', identificar: false })
+    expect(invoke).toHaveBeenCalledWith('scribe:chat-action-atendimento', { ...ref, bind: true, modo: 'draft', identificar: false })
   })
 
   it('o canal recusado (app bloqueado) vira invalid', async () => {

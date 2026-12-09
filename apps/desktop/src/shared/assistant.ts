@@ -24,7 +24,10 @@
 // "Abrir" ganha a tela Boards (com um board como alvo). Os widgets do cartão já vêm validados pelo catálogo, com ids.
 // Contrato 153: o agente de atendimento do WhatsApp (`atendimento-agente-criar`), pelo canal `scribe:chat-action-atendimento`.
 // O clique cria o agente e, com a conversa, a marca em modo Rascunho (o main fixa o modo); nada é criado antes do clique.
-import type { AtendimentoModel } from './atendimento'
+// Contrato 192: o cartão de criar ganha o modo e o "Apresenta-se como assistente", e o cartão novo `atendimento-conversa`
+// liga, troca o agente ou o modo, pausa ou desliga o atendimento de uma conversa, pelo mesmo canal. "Responder sozinho" só
+// com o aceite do risco marcado pela pessoa no cartão, a cada clique (o pedido leva `aceiteRisco: true`).
+import type { AtendimentoMode, AtendimentoModel } from './atendimento'
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
 import type { Consulta, TipoWidget, Widget } from './boards'
 import type { Chat } from './chat'
@@ -161,6 +164,8 @@ export const CHAT_ACTION_KINDS = [
   'board-editar',
   // Contrato 153.
   'atendimento-agente-criar',
+  // Contrato 192.
+  'atendimento-conversa',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -653,7 +658,8 @@ export type AtendimentoCardAviso = (typeof ATENDIMENTO_CARD_AVISOS)[number]
 /**
  * Contrato 153: `atendimento-agente-criar`. Os cinco campos do agente (o que o modelo escreveu, editáveis no cartão) e a
  * conversa individual lida do app (nome e telefone, nunca do texto do modelo). O clique cria o agente (`agentId`) e, com
- * `bind`, marca a conversa em modo Rascunho (`bound`); o modo nunca vem do cartão.
+ * `bind`, marca a conversa (`bound`). Contrato 192: no modo e com o "Apresenta-se como assistente" do clique; o automático
+ * só com o aceite do risco no próprio clique (`aceiteRiscoEm`, a hora dele).
  */
 export interface ChatActionAtendimentoCriar extends ActionBase {
   kind: 'atendimento-agente-criar'
@@ -675,6 +681,49 @@ export interface ChatActionAtendimentoCriar extends ActionBase {
   agentId: string | null
   /** A conversa foi marcada pelo clique. */
   bound: boolean
+  /** Contrato 192: o modo proposto (D1, D3); depois do clique, o gravado. Cartão salvo antes do 192: `'draft'`. */
+  modo: AtendimentoMode
+  /** Contrato 192: "Apresenta-se como assistente" (o `identify` do atendimento). */
+  identificar: boolean
+  /** Contrato 192: a hora do clique com o aceite do risco (só no automático); `null` sem ele. */
+  aceiteRiscoEm: string | null
+  error: string | null
+}
+
+/** Contrato 192 (D8): o que o cartão "Atendimento da conversa" faz. */
+export const ATENDIMENTO_CONVERSA_ACOES = ['ligar', 'trocar-agente', 'trocar-modo', 'pausar', 'desligar'] as const
+export type AtendimentoConversaAcao = (typeof ATENDIMENTO_CONVERSA_ACOES)[number]
+
+/** Contrato 192: o atendimento da conversa como estava ao montar o cartão; `null` = sem atendimento. */
+export interface AtendimentoConversaHoje {
+  agentId: string
+  agentName: string
+  enabled: boolean
+  mode: AtendimentoMode
+  identify: boolean
+  /** Só a pausa que ainda vale. */
+  pausedUntil: string | null
+}
+
+/**
+ * Contrato 192 (D8): `atendimento-conversa`, sobre uma conversa individual e um agente que já existe. A conversa, o "Hoje"
+ * e o agente vêm do app (N4); `opcoes`, as do atendimento de hoje (ou os padrões), que continuam valendo. Com `error`, o
+ * cartão sai com o aviso e o "Confirmar" desabilitado. Depois do clique, `modo`, `identificar` e `aceiteRiscoEm` são os do
+ * clique.
+ */
+export interface ChatActionAtendimentoConversa extends ActionBase {
+  kind: 'atendimento-conversa'
+  acao: AtendimentoConversaAcao
+  chat: { id: string; name: string; phone: string | null }
+  hoje: AtendimentoConversaHoje | null
+  /** O de depois: o citado (ligar, trocar-agente) ou o de hoje. */
+  agente: { id: string; name: string } | null
+  modo: AtendimentoMode
+  identificar: boolean
+  /** Só em `pausar` (ISO). */
+  pausarAte: string | null
+  opcoes: { delayMinMinutes: number; delayMaxMinutes: number; typing: boolean; maxPerHour: number; pauseOnMyReplyMinutes: number }
+  aceiteRiscoEm: string | null
   error: string | null
 }
 
@@ -703,6 +752,7 @@ export type ChatAction =
   | ChatActionBoardCriar
   | ChatActionBoardEditar
   | ChatActionAtendimentoCriar
+  | ChatActionAtendimentoConversa
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar
@@ -719,6 +769,10 @@ export const TRIAGEM_ACTION_KINDS = ['triagem-agente', 'triagem-etiqueta'] as co
 /** Contrato 187 (D16): os cartões dos boards (o canal `scribe:chat-action-board` executa pelo tipo gravado). */
 export type ChatActionBoard = ChatActionBoardCriar | ChatActionBoardEditar
 export const BOARD_ACTION_KINDS = ['board-criar', 'board-editar'] as const satisfies readonly ChatActionBoard['kind'][]
+
+/** Contrato 192 (D7): os cartões do atendimento (o canal `scribe:chat-action-atendimento` executa pelo tipo gravado). */
+export type ChatActionAtendimento = ChatActionAtendimentoCriar | ChatActionAtendimentoConversa
+export const ATENDIMENTO_ACTION_KINDS = ['atendimento-agente-criar', 'atendimento-conversa'] as const satisfies readonly ChatActionAtendimento['kind'][]
 
 /** Qual cartão de qual resposta. */
 export interface ChatActionRef {
@@ -809,12 +863,17 @@ export interface ChatActionAtendimentoCampos {
 }
 
 /**
- * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento. `bind: false` cria só o agente. O
- * pedido não leva modo: o atendimento criado é sempre em Rascunho.
+ * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento. `bind: false` cria só o agente.
+ * Contrato 192 (D4): também o "Confirmar" do cartão da conversa. O clique que grava um atendimento leva `modo` e
+ * `identificar` (o que está na tela) e, no automático, `aceiteRisco: true` (a caixa do aviso marcada); `campos` e `bind`, só
+ * no de criar. Fora disso, o main recusa sem gravar.
  */
 export interface ChatActionAtendimentoRequest extends ChatActionRef {
   campos?: ChatActionAtendimentoCampos | undefined
   bind?: boolean | undefined
+  modo?: AtendimentoMode | undefined
+  identificar?: boolean | undefined
+  aceiteRisco?: true | undefined
 }
 
 /**
@@ -946,8 +1005,30 @@ export const tarefaAdiadaText = (prazo: string): string => `Adiada para ${prazo.
 /** Contrato 153: o cartão do agente de atendimento depois do clique. */
 export const ATENDIMENTO_AGENTE_CRIADO_TEXT = 'Agente criado.'
 export const ATENDIMENTO_AGENTE_MARCADO_TEXT = 'Agente criado e conversa marcada em modo Rascunho.'
+/** Contrato 192: o mesmo, em Responder sozinho. */
+export const ATENDIMENTO_AGENTE_MARCADO_AUTO_TEXT = 'Agente criado e conversa marcada em Responder sozinho.'
 /** Contrato 153 (R6): o agente foi criado e marcar a conversa não deu certo ("Tentar de novo" só marca a conversa). */
 export const ATENDIMENTO_MARCAR_FALHOU_TEXT = 'O agente foi criado, mas não foi possível marcar a conversa.'
+
+/** Contrato 192: os modos como o painel do atendimento os chama. */
+export const ATENDIMENTO_MODO_LABELS: Readonly<Record<AtendimentoMode, string>> = { draft: 'Rascunho', auto: 'Responder sozinho' }
+/** Contrato 192 (D8): o cartão da conversa depois do clique. */
+export const atendimentoLigadoText = (modo: AtendimentoMode): string => `Atendimento ligado em ${ATENDIMENTO_MODO_LABELS[modo]}.`
+export const atendimentoAgenteTrocadoText = (nome: string): string => `Agente trocado para ${nome}.`.slice(0, 200)
+export const atendimentoModoTrocadoText = (modo: AtendimentoMode): string => `Modo trocado para ${ATENDIMENTO_MODO_LABELS[modo]}.`
+export const ATENDIMENTO_PAUSADO_TEXT = 'Atendimento pausado.'
+export const ATENDIMENTO_DESLIGADO_TEXT = 'Atendimento desligado.'
+/** Contrato 192 (D8): o atendimento relido no clique não é o do cartão; nada é gravado. */
+export const ATENDIMENTO_CONVERSA_MUDOU_TEXT = 'O atendimento desta conversa mudou depois da proposta. Peça de novo.'
+/** Contrato 192 (D8): os avisos do cartão da conversa (o cartão sai, o "Confirmar" fica desabilitado). */
+export const ATENDIMENTO_GRUPO_TEXT = 'Atendimento não funciona em grupos.'
+export const ATENDIMENTO_AGENTE_CITADO_TEXT = 'O agente citado não existe. Confira o nome em Automações › Atendimento.'
+export const ATENDIMENTO_SEM_ATENDIMENTO_TEXT = 'Esta conversa não tem atendimento.'
+export const ATENDIMENTO_DESLIGADO_AVISO_TEXT = 'O atendimento desta conversa está desligado.'
+export const ATENDIMENTO_PAUSA_FAIXA_TEXT = 'A pausa vai de agora até 7 dias.'
+export const ATENDIMENTO_NADA_MUDA_TEXT = 'Nada muda: o atendimento já está assim.'
+/** Contrato 192: a pausa pelo cartão vai de agora até estes dias (o painel não tem limite). */
+export const ATENDIMENTO_CARD_PAUSA_MAX_DIAS = 7
 
 /** Contrato 163: os cartões da triagem depois do clique. */
 export const TRIAGEM_AGENTE_RESULT: Readonly<Record<TriagemAgenteAcao, string>> = {
