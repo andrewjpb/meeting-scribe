@@ -1,0 +1,385 @@
+<!doctype html>
+<!-- Mockup estático da feature assistente-anexos (09/12/2026, semana 2026-W50). Oito quadros da tela do Assistente
+     (1120×740; o quadro G em 1120×1000 para caber os três estados do cartão):
+     AnexosAssistente.html?only=A|B|C|D|E|F|G|H mostra um quadro só, sem moldura (usado por gerar-png.sh com o Chrome headless).
+     Molde de formato: docs/specs/assistente-atendimento-auto/mockups/CartoesAtendimento.html. Fidelidade ao app de hoje:
+     ChatConversation.tsx (campo e barra), ChatMessages.tsx (mensagens), ContextPanel.tsx/SourcesSection.tsx (Contexto),
+     email/Composer.tsx (chip de anexo), AssistantFoldersSection.tsx/assistantFoldersFormat.ts (pastas),
+     whatsapp/WhatsAppScreen.tsx ("Solte para anexar"), ActionCards.tsx (CARD, Outcome, Descartar). Dados fictícios.
+     Ícones lucide (traço 1,5). Editar à mão é ok. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Anexos no Assistente</title>
+<script>(function(){var m=location.search.match(/only=([A-H])/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<style>
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1120px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{columns:2;font-size:13px;line-height:1.7;color:#061A3D}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1120px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+/* marcação do que é novo: só na prancha, nunca nos PNGs */
+html:not(.only) .novo{outline:1px dashed var(--accent);outline-offset:2px}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,0.28)}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;width:1120px;height:var(--h,740px);overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app :where(p,h1,h2,h3,ul,ol){margin:0;padding:0}
+.app :where(ul,ol){list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+
+/* barra lateral, nível Assistente (SidebarStack + ChatHistory: cabeçalho-voltar 32, linhas de 28, recuo de 28) */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;overflow:hidden}
+.sback{flex:none;display:flex;align-items:center;gap:8px;height:32px;margin-bottom:4px;padding:0 10px;border-radius:4px;font-size:13px;font-weight:500;color:var(--side-text)}
+.snew{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;font-size:13px;color:var(--side-muted)}
+.sfind{flex:none;display:flex;align-items:center;gap:8px;height:28px;margin:4px 0;padding:0 8px;border-radius:4px;background:var(--side-active);color:var(--side-muted);font-size:13px}
+.sday{padding:8px 10px 4px 28px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.schats{display:flex;flex-direction:column;gap:2px}
+.schat{display:flex;align-items:center;height:28px;padding:0 4px 0 28px;border-radius:4px;font-size:13px;color:var(--side-muted)}
+.schat.on{background:var(--side-active);color:var(--side-text);font-weight:500}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* conversa (ChatConversation) */
+.conv{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--bg)}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h2{font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.2px;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:0 24px 20px;display:flex;flex-direction:column}
+.cscroll.end{justify-content:flex-end}
+.msgs{width:100%;max-width:720px;margin:0 auto;padding-top:16px;display:flex;flex-direction:column;gap:16px}
+.empty{display:flex;flex-direction:column;gap:16px}
+.empty .lead{display:flex;align-items:center;gap:8px;color:var(--text-muted)}
+.sgrp{display:flex;flex-direction:column;gap:6px}
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sug{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised);color:var(--title)}
+.sug .ic{margin-top:2px;color:var(--text-faint)}
+.um{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.um p.bub{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised)}
+.amh{display:flex;align-items:baseline;gap:8px}.amh b{font-size:13px;color:var(--title)}.amh time{font-size:12px;line-height:16px;color:var(--text-faint)}
+.rsn{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.rsn .x{font-weight:400;color:var(--text-faint)}
+.ans{max-width:72ch;font-size:14px;line-height:22px;color:var(--text);display:flex;flex-direction:column;gap:8px}
+.ans ul{list-style:disc;padding-left:20px}
+.ans strong{font-weight:600;color:var(--title)}
+.foot{display:flex;flex-wrap:wrap;column-gap:8px;font-size:12px;line-height:16px;color:var(--text-faint)}
+.acts{display:flex;gap:4px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:4px;font-size:12px;color:var(--text-muted)}
+.sepn{display:flex;flex-direction:column;padding-top:6px;border-top:1px dashed var(--line-strong)}
+.sepn p{font-size:12px;line-height:16px;font-weight:500;color:var(--text-faint)}
+
+/* campo de pergunta */
+.comp{flex:none;padding:12px 24px}
+.cbox{max-width:720px;margin:0 auto;display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cwarn{padding:8px 12px 0;font-size:12px;line-height:16px;color:var(--text-muted)}
+.ta{min-height:44px;padding:10px 12px 4px;font-size:14px;line-height:20px;color:var(--text)}
+.ta.ph{color:var(--text-faint)}
+.cbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 4px;padding:8px 4px 8px;border-top:1px solid var(--line)}
+.clip{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:4px;color:var(--text-muted)}
+.bsel{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:12px;color:var(--text);white-space:nowrap}
+.bsel .ic{color:var(--text-muted)}
+
+/* faixa de anexos: o chip do compositor de email (Composer.tsx 206-223) */
+.strip{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px 0}
+.strip.sent{justify-content:flex-end;padding:0;max-width:100%}
+.ach{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg-sunken);font-size:12px;line-height:16px;color:var(--text)}
+.ach .ic{color:var(--text-muted)}
+.ach .nm{max-width:220px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ach .sz{flex:none;color:var(--text-faint)}
+.ach .why{flex:none;color:var(--rec)}
+.ach .ic.bad{color:var(--rec)}
+.ach .ic.wait{color:var(--text-faint)}
+.ach .xb{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--text-muted)}
+
+/* realce de arrastar (WhatsAppScreen data-wa-drop) */
+.drop{position:absolute;inset:12px;z-index:5;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:6px;background:color-mix(in srgb,var(--bg-sunken) 92%,transparent);font-size:15px;line-height:20px;font-weight:500;color:var(--title)}
+
+/* controles do design (Button 32, ActionButton 28, Switch 36×20, Note) */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.dis{opacity:.5}
+.abtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap;flex:none}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note .ic{margin-top:2px;color:var(--text-muted)}
+
+/* trilho Contexto (ChatScreen: 300 px; ContextPanel/SourcesSection) */
+.rail{flex:0 0 300px;width:300px;height:100%;overflow:hidden;border-left:1px solid var(--line);background:var(--bg)}
+.rin{display:flex;flex-direction:column}
+.rhd{flex:none;display:flex;align-items:center;height:44px;padding:0 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:700;color:var(--title)}
+.rsec{display:flex;flex-direction:column;gap:8px;padding:12px;border-bottom:1px solid var(--line)}
+.radio{display:flex;align-items:center;gap:8px;height:28px;padding:0 4px;font-size:13px;color:var(--text)}
+.radio i{flex:none;width:8px;height:8px;border:1px solid var(--line-strong)}
+.radio.on{font-weight:500;color:var(--title)}.radio.on i{border-color:var(--accent);background:var(--accent)}
+.radios{display:flex;flex-direction:column}
+.radios.wa{gap:4px;padding-left:4px}
+.srcr{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.srcr>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.srcr .n{font-size:13px;color:var(--text)}
+.srcr .d{font-size:12px;line-height:16px;color:var(--text-faint)}
+.faint{font-size:12px;line-height:16px;color:var(--text-faint)}
+.fold{display:flex;flex-direction:column}
+.frw{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 0}
+.fsq{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:4px;background:var(--bg-sunken);color:var(--text-muted)}
+.ftx{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ftx .fn{font-size:13px;line-height:20px;font-weight:500;color:var(--text)}
+.ftx .fp{font-size:12px;line-height:16px;color:var(--text-muted)}
+.fadd{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:4px;padding:6px 0 4px}
+
+/* cartões (ActionCards: CARD, Outcome, DismissButton) */
+.card{display:flex;flex-direction:column;gap:8px;width:100%;max-width:72ch;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cardt{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.cardt .ic{color:var(--text-muted)}
+.cardt .ct{margin-left:auto;font-size:12px;line-height:16px;font-weight:400;color:var(--text-muted)}
+.site{display:flex;flex-direction:column;gap:2px}
+.site .h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--title)}
+.site .h .ic{color:var(--text-muted)}
+.site .u{padding-left:22px;font-size:12px;line-height:16px;color:var(--text-muted);word-break:break-all}
+.cnote{font-size:13px;line-height:20px;color:var(--text-muted)}
+.brow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.out{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.err{font-size:12px;line-height:16px;color:var(--rec)}
+</style></head><body><div class="canvas">
+<div class="doc"><h1>Anexar arquivos e adicionar pastas na conversa do Assistente</h1>
+<p class="sub">Mockup da feature <code>assistente-anexos</code> (spec <code>docs/specs/assistente-anexos/spec.md</code>, R1 a R18 e “Telas de impacto no usuário”), 09/12/2026, semana 2026-W50. A conversa, o campo, as mensagens, o Contexto e os cartões seguem o código de hoje (<code>ChatConversation.tsx</code>, <code>ChatMessages.tsx</code>, <code>ContextPanel.tsx</code>, <code>SourcesSection.tsx</code>, <code>ActionCards.tsx</code>); o chip de anexo é o do compositor de email (<code>Composer.tsx</code>), a linha de pasta é a de Configurações › Claude (<code>AssistantFoldersSection.tsx</code>) e o realce de arrastar é o do WhatsApp. Dados fictícios. Só tokens de <code>tokens.css</code>, raio ≤ 6, sem sombra, Helvetica Neue, ícones lucide. Quadros de 1120×740 (o 07 em 1120×1000, janela mais alta, para caber os três estados do cartão); PNGs em <code>png/</code>. O tracejado azul marca o que é novo (só na prancha). Conversa nova (A a D, H): o Contexto fica fechado, como no app; conversa salva (E, F, G): o trilho de 300 px fica sempre aberto.</p>
+<h2>Quadros</h2><span class="bar"></span>
+<div class="idx"><p>01 · Campo com o clipe</p><p>02 · Arrastando arquivos sobre a conversa</p><p>03 · Faixa de anexos: pronto, conferindo e recusado</p><p>04 · Limites e pasta arrastada</p><p>05 · Mensagem enviada com os anexos</p><p>06 · Contexto › Pastas na própria página</p><p>07 · Cartão “Baixar e ler o PDF”: proposto, anexado e com falha</p><p>08 · Quadro 03 no tema escuro</p></div></div>
+<div id="frames"></div>
+</div>
+<script>
+const IC={
+"sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>",
+"lock":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/><path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>",
+"triangle-alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>",
+"check":"<path d=\"M20 6 9 17l-5-5\"/>",
+"plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>",
+"chevron-down":"<path d=\"m6 9 6 6 6-6\"/>",
+"chevron-left":"<path d=\"m15 18-6-6 6-6\"/>",
+"chevron-right":"<path d=\"m9 18 6-6-6-6\"/>",
+"arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>",
+"brain":"<path d=\"M12 18V5\"/><path d=\"M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4\"/><path d=\"M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294\"/><path d=\"M17.996 5.125a4 4 0 012.526 5.77\"/><path d=\"M18 18a4 4 0 002-7.465\"/><path d=\"M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517\"/><path d=\"M6 18a4 4 0 01-2-7.465\"/><path d=\"M6.004 5.125a4 4 0 00-2.526 5.77\"/>",
+"copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>",
+"rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>",
+"panel-right":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>",
+"x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
+"search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>",
+"paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>",
+"file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>",
+"file-down":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M12 18v-6\"/><path d=\"m9 15 3 3 3-3\"/>",
+"file-spreadsheet":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M8 13h2\"/><path d=\"M14 13h2\"/><path d=\"M8 17h2\"/><path d=\"M14 17h2\"/>",
+"image":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21\"/>",
+"loader-circle":"<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>",
+"folder":"<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\"/>",
+"folder-open":"<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>",
+"download":"<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>",
+"globe":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"/><path d=\"M2 12h20\"/>",
+"calendar-days":"<path d=\"M8 2v3\"/><path d=\"M16 2v3\"/><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M8 13h.01\"/><path d=\"M12 13h.01\"/><path d=\"M16 13h.01\"/><path d=\"M8 17h.01\"/><path d=\"M12 17h.01\"/><path d=\"M16 17h.01\"/>",
+"users":"<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><path d=\"M16 3.128a4 4 0 0 1 0 7.744\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/>",
+"hash":"<line x1=\"4\" x2=\"20\" y1=\"9\" y2=\"9\"/><line x1=\"4\" x2=\"20\" y1=\"15\" y2=\"15\"/><line x1=\"10\" x2=\"8\" y1=\"3\" y2=\"21\"/><line x1=\"16\" x2=\"14\" y1=\"3\" y2=\"21\"/>",
+"message-circle":"<path d=\"M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719\"/>"
+};
+function ic(n,s,c){s=s||16;return '<svg class="ic'+(c?' '+c:'')+'" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+var LOGO='<svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg>';
+
+/* barra lateral no nível Assistente: cabeçalho-voltar, Nova conversa, a busca e as conversas por dia */
+var HOJE=['Resumo da semana','Pendências do funil'];
+var DIAS=[['Ontem',['Proposta para a Exemplo Ltda','Tarefas da reunião de vendas']],['7 de dezembro',['Respostas do email','Board de vendas','Agenda de dezembro']]];
+function side(o){
+  var r='<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+LOGO+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav>';
+  r+='<div class="sback">'+ic('chevron-left')+ic('sparkles')+'<span class="fl">Assistente</span></div>';
+  r+='<div class="snew">'+ic('plus')+'<span class="fl">Nova conversa</span></div>';
+  r+='<div class="sfind">'+ic('search',14)+'<span class="fl">Buscar conversas</span></div>';
+  var hoje=(o.chats||[]).concat(HOJE);
+  r+='<p class="sday">Hoje</p><ul class="schats">'+hoje.map(function(t){return '<li class="schat'+(t===o.active?' on':'')+'"><span class="fl">'+t+'</span></li>';}).join('')+'</ul>';
+  DIAS.forEach(function(d){r+='<p class="sday">'+d[0]+'</p><ul class="schats">'+d[1].map(function(t){return '<li class="schat"><span class="fl">'+t+'</span></li>';}).join('')+'</ul>';});
+  return r+'</nav><div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside>';
+}
+
+/* anexos */
+var TYPE_IC={pdf:'file-text',img:'image',doc:'file-text',xls:'file-spreadsheet',txt:'file-text'};
+function chip(a,sent){
+  var r='<li class="ach">';
+  if(a.why) r+=ic('triangle-alert',14,'bad');
+  else if(a.wait) r+=ic('loader-circle',14,'wait');
+  else r+=ic(TYPE_IC[a.t]||'file-text',14);
+  r+='<span class="nm">'+a.n+'</span>';
+  if(a.why) r+='<span class="why">· '+a.why+'</span>';
+  else if(a.wait) r+='<span class="sz">conferindo…</span>';
+  else r+='<span class="sz tn">'+a.s+'</span>';
+  if(!sent) r+='<span class="xb">'+ic('x',14)+'</span>';
+  return r+'</li>';
+}
+function strip(list,sent){return '<ul class="strip novo'+(sent?' sent':'')+'" aria-label="Anexos">'+list.map(function(a){return chip(a,sent);}).join('')+'</ul>';}
+
+var PDF={t:'pdf',n:'Descritivo do curso.pdf',s:'2,4 MB'};
+var PNG={t:'img',n:'Print da grade.png',s:'380 KB'};
+var DOCX={t:'doc',n:'Contrato de matrícula.docx',wait:true};
+var KEY={n:'Apresentacao.key',why:'O Assistente ainda não lê este tipo de arquivo.'};
+var TYPED='Resuma o descritivo e compare com o que eu preciso';
+
+/* campo de pergunta: caixa com borda, faixa, textarea e a barra (clipe, modelo, escopo, Pensar mais, Enviar) */
+function composer(o){
+  o=o||{};
+  var r='<div class="comp"><div class="cbox">';
+  if(o.warn) r+='<p class="cwarn novo" role="status">'+o.warn+'</p>';
+  if(o.files) r+=strip(o.files);
+  r+=o.text?'<div class="ta">'+o.text+'</div>':'<div class="ta ph">Pergunte ou peça algo…</div>';
+  r+='<div class="cbar"><span class="clip novo" title="Anexar arquivos">'+ic('paperclip')+'</span>'+
+     '<span class="bsel">Opus'+ic('chevron-down',12)+'</span><span class="bsel">Todas as reuniões (8)'+ic('chevron-down',12)+'</span>'+
+     '<span class="bsel">'+ic('brain',14)+'Pensar mais</span><span class="sp"></span>'+
+     '<span class="btn pri'+(o.canSend?'':' dis')+'">'+ic('arrow-up')+'Enviar</span></div>';
+  return r+'</div></div>';
+}
+
+/* estado vazio da conversa nova (sugestões em cartões) */
+function emptyState(){
+  var G=[['calendar-days','Esta semana',['O que ficou decidido esta semana?','Quais tarefas são minhas?']],['users','Pessoas',['Resuma a última reunião','O que me pediram nas reuniões?']],['hash','Tópicos',['Quais assuntos mais apareceram?','Quais pendências estão abertas?']]];
+  var r='<div class="empty"><p class="lead">'+ic('message-circle')+'Pergunte ou peça algo. Nada é criado nem enviado sem o seu clique.</p>';
+  G.forEach(function(g){r+='<section class="sgrp"><h3 class="lbl">'+g[1]+'</h3><div class="sgrid">'+g[2].map(function(s){return '<p class="sug">'+ic(g[0])+'<span>'+s+'</span></p>';}).join('')+'</div></section>';});
+  return r+'</div>';
+}
+
+/* mensagens */
+function um(t,files){return '<li class="um">'+(files?strip(files,true):'')+'<p class="bub">'+t+'</p></li>';}
+function am(o){
+  var r='<li class="am"><p class="amh"><b>Claude</b><time class="tn">'+o.at+'</time></p>';
+  if(o.steps) r+='<p class="rsn">'+ic('chevron-right',14)+'Raciocínio e passos <span class="x">· '+o.steps+'</span></p>';
+  if(o.text) r+='<div class="ans">'+o.text+'</div>';
+  if(o.card) r+=o.card;
+  r+='<div class="foot tn"><span>'+o.foot+'</span><span>· '+o.cost+'</span></div>';
+  r+='<div class="acts"><span class="qb">'+ic('copy',14)+'Copiar</span>'+(o.redo?'<span class="qb">'+ic('rotate-ccw',14)+'Refazer</span>':'')+'</div>';
+  return r+'</li>';
+}
+
+/* trilho Contexto (conversa salva: sempre aberto, sem o X) */
+function sw(on){return '<span class="sw'+(on?' on':'')+'"><i></i></span>';}
+function src(n,d,on,extra){return '<div class="srcr"'+(extra||'')+'><div><span class="n">'+n+'</span><span class="d">'+d+'</span></div>'+sw(on)+'</div>';}
+var SENSIVEL='Pasta pessoal, Library ou do sistema não pode ser escolhida (muito ampla). Escolha uma pasta dentro dela.';
+function folderRow(n,p){return '<div class="frw"><span class="fsq">'+ic('folder')+'</span><div class="ftx"><p class="fn tr">'+n+'</p><p class="fp tr">'+p+'</p></div><span class="abtn">Remover</span></div>';}
+function rail(o){
+  o=o||{};
+  var r='<aside class="rail"><div class="rin"><div class="rhd">Contexto</div>';
+  r+='<section class="rsec"><h3 class="lbl">Escopo</h3><div class="radios"><p class="radio on"><i></i>Todas as reuniões (8)</p><p class="radio"><i></i>Últimos 7 dias</p><p class="radio"><i></i>Últimos 30 dias</p><p class="radio"><i></i>Reuniões escolhidas</p></div></section>';
+  r+='<section class="rsec"><h3 class="lbl">Fontes</h3>'+
+    src('Tarefas','Abertas: vencidas, hoje, próximas e sem prazo (até 200), com os vínculos.',true)+
+    src('Boards','Os boards salvos e os widgets de cada um (só a especificação, sem os dados).',true)+
+    src('Funil','Etapas, oportunidades abertas, ganhas e perdidas dos últimos 90 dias e até 500 contatos.',false)+
+    src('WhatsApp','As conversas com mensagem nos últimos 14 dias (até 40), com o que está pendente de resposta.',true)+
+    '<div class="radios wa"><p class="radio on"><i></i>Conversas recentes</p><p class="radio"><i></i>Só estas conversas</p></div>'+
+    src('Email','Os emails recebidos nos últimos 30 dias, com o que está pendente de resposta, e a busca em todas as pastas do servidor.',true);
+  if(o.folders){
+    r+='<div class="fold" data-pastas>'+src('Pastas','Arquivos das pastas abaixo, as mesmas de Configurações › Claude; só leitura',true)+
+      '<div class="fold novo">'+folderRow('Cursos','~/Documents/Estudos/Cursos')+folderRow('Contratos 2026','~/Documents/Trabalho/Contratos 2026')+
+      '<div class="fadd"><span class="btn sec">'+ic('folder-open')+'Adicionar pasta…</span><span class="faint">Abre a janela do Mac para escolher.</span></div>'+
+      '<div class="note" role="alert">'+ic('triangle-alert')+'<p>'+SENSIVEL+'</p></div></div></div>';
+  } else {
+    r+=src('Pastas','Arquivos das pastas que você escolheu em Configurações; só leitura',false);
+  }
+  r+=src('Automações','Agentes, agendamentos e as últimas 20 execuções.',true)+
+    src('Guia do app','Cada tela, cada aba de Configurações, os atalhos e o que cada recurso faz.',true)+
+    src('Internet','Busca na web quando a pergunta pedir. Os links aparecem na resposta.',true)+
+    '<p class="faint">O estado do app (data, hora, fuso e conexões) vai sempre. Vale a partir da próxima pergunta.</p></section>';
+  r+='<section class="rsec"><h3 class="lbl">Consultadas nesta conversa</h3><p class="faint" style="color:var(--text-muted)">Nenhuma ainda.</p></section>';
+  return r+'</div></aside>';
+}
+
+/* tela */
+function screen(theme,o){
+  var hdr='<header class="chh"><h2 class="fl">'+o.title+'</h2><span class="chip">Todas as reuniões (8)</span><span class="chip">Opus</span><span class="chip">'+ic('panel-right',14)+'Contexto</span></header>';
+  var body=o.empty?'<div class="msgs">'+emptyState()+'</div>':'<ol class="msgs">'+o.msgs+'</ol>';
+  return '<div class="app '+theme+'"'+(o.h?' style="--h:'+o.h+'px"':'')+'>'+side({active:o.title,chats:o.chats})+
+    '<main class="conv">'+hdr+'<div class="cscroll'+(o.empty?'':' end')+'">'+body+'</div>'+composer(o.comp)+
+    (o.drop?'<div class="drop novo" aria-hidden="true">Solte para anexar</div>':'')+'</main>'+
+    (o.rail?rail(o.rail):'')+'</div>';
+}
+
+/* conteúdo */
+var ANS_E='<p>O <strong>Descritivo do curso.pdf</strong> (12 páginas) é da pós em Gestão de Projetos:</p>'+
+ '<ul><li>360 horas em 18 meses, online ao vivo, às terças e quintas, das 19h às 22h30.</li><li>Início em 2 de março de 2027; matrícula até 15 de fevereiro.</li><li>18 parcelas de R$ 690 ou R$ 11.200 à vista.</li></ul>'+
+ '<p><strong>Comparando com o Print da grade.png:</strong> terças e quintas depois das 19h estão livres, então o horário bate. O que não bate é o TCC, presencial em São Paulo no último mês, quando a grade mostra viagens.</p>';
+var CONV_E=um(TYPED,[PDF,PNG])+am({at:'10:42',steps:'2 passos',text:ANS_E,foot:'Opus · 14 s · 18,4 mil entrada · 640 saída',cost:'US$ 0,31',redo:true});
+
+var URL='https://cursos.exemplo.com.br/pos/gestao-de-projetos/2027/descritivo-do-curso.pdf?turma=noturna';
+function cardPdf(state){
+  var r='<div class="card novo" data-chat-action="baixar-pdf"><p class="cardt">'+ic('file-down',14)+'<span>Baixar e ler o PDF</span><span class="ct">WhatsApp · Instituto Exemplo</span></p>'+
+    '<div class="site"><p class="h">'+ic('globe',14)+'<span>cursos.exemplo.com.br</span></p><p class="u">'+URL+'</p></div>';
+  if(state==='proposed') r+='<p class="cnote">O arquivo é baixado para este Mac e vira anexo desta conversa.</p><div class="brow"><span class="btn pri">'+ic('download')+'Baixar</span><span class="qb">Descartar</span></div>';
+  if(state==='done') r+='<p class="out">'+ic('check',14)+'<span>Anexado: Descritivo do curso.pdf · 2,4 MB</span></p>';
+  if(state==='failed') r+='<p class="err" role="alert">Não é um PDF.</p><div class="brow"><span class="btn pri">'+ic('rotate-ccw')+'Tentar de novo</span><span class="qb">Descartar</span></div>';
+  return r+'</div>';
+}
+var CONV_G=um('Abra o link do descritivo que o Instituto Exemplo mandou no WhatsApp e me diga o valor.')+
+  am({at:'11:05',steps:'2 passos',text:'<p>A mensagem do Instituto Exemplo de hoje, às 09:14, traz o link de um PDF. Como o endereço veio de uma mensagem e não de você, só baixo com o seu clique.</p>',card:cardPdf('proposed'),foot:'Opus · 6 s · 9,8 mil entrada · 210 saída',cost:'US$ 0,12',redo:true})+
+  '<li class="sepn"><p>Mockup · o mesmo cartão depois do clique em Baixar</p></li><li>'+cardPdf('done')+'</li>'+
+  '<li class="sepn"><p>Mockup · o download falhou (o endereço não devolveu um PDF)</p></li><li>'+cardPdf('failed')+'</li>';
+
+var F=[
+ ['A','01-campo-com-clipe','01 · Campo com o clipe','Conversa nova com o campo vazio. O clipe (quadrado de 32 com Paperclip, sem borda, como o X do Contexto) entra na barra do campo antes do seletor de modelo e abre o seletor de arquivos do Mac, vários de uma vez (R1). Em 1120 px a dica “↵ envia · ⇧↵ quebra linha” fica escondida, como no app (aparece a partir de 1280).','t-light',
+   {title:'Nova conversa',empty:true}],
+ ['B','02-arrastando','02 · Arrastando arquivos sobre a conversa','A pessoa arrasta arquivos do Finder: a área inteira da conversa ganha o fio tracejado de 2 px em --accent e o fundo --bg-sunken, com “Solte para anexar” em 15/500 no centro, o mesmo realce do WhatsApp (R2). Sem sombra; nada muda na barra lateral.','t-light',
+   {title:'Nova conversa',empty:true,drop:true}],
+ ['C','03-faixa-de-anexos','03 · Faixa de anexos: pronto, conferindo e recusado','Os anexos ficam numa faixa acima do texto, dentro da caixa do campo, um chip por arquivo no padrão do anexo do Composer de email (ícone do tipo, nome, tamanho e ×; R4). O docx ainda está “conferindo…” (tipo conferido pelos bytes, R5) e, até terminar, “Enviar” espera. O .key é recusado no próprio chip com o motivo em --rec numa linha; o × dispensa (R6).','t-light',
+   {title:'Nova conversa',empty:true,comp:{files:[PDF,PNG,DOCX,KEY],text:TYPED,canSend:false}}],
+ ['D','04-limites','04 · Limites e pasta arrastada','Oito anexos já na faixa: o arquivo de 25 MB e o nono são recusados no chip, com o limite (R7); nada é cortado em silêncio. A pasta que veio junto no arrasto não é anexada: a linha acima do campo diz o caminho (R2, N6). Os chips recusados não impedem o envio do resto.','t-light',
+   {title:'Nova conversa',empty:true,comp:{warn:'Para pastas, use Adicionar pasta… no Contexto.',files:[PDF,PNG,{t:'doc',n:'Contrato de matrícula.docx',s:'86 KB'},{t:'xls',n:'Grade horária.xlsx',s:'42 KB'},{t:'txt',n:'Notas da conversa.txt',s:'3 KB'},{t:'pdf',n:'Edital 2027.pdf',s:'1,1 MB'},{t:'img',n:'Foto do campus.jpg',s:'2,9 MB'},{t:'pdf',n:'Depoimentos.pdf',s:'640 KB'},{n:'Video-aula.pdf',why:'Passa de 20 MB.'},{n:'Folheto extra.pdf',why:'No máximo 8 anexos por pergunta.'}],text:TYPED,canSend:true}}],
+ ['E','05-mensagem-enviada','05 · Mensagem enviada com os anexos','A pergunta enviada leva os chips (sem o ×) acima do texto (R9) e a resposta cita os dois arquivos; o rodapé é o de sempre (modelo, tempo, tokens e custo), com Copiar e Refazer, que reusa os mesmos anexos. A conversa agora está salva, então o trilho Contexto fica aberto, como no app.','t-light',
+   {title:'Descritivo do curso de pós',chats:['Descritivo do curso de pós'],msgs:CONV_E,rail:{}}],
+ ['F','06-contexto-pastas','06 · Contexto › Pastas na própria página','No trilho Contexto (rolado até as fontes), a linha Pastas ligada e, logo abaixo, as pastas no padrão de Configurações › Claude: quadrado de 32 com Folder, nome 13/500, caminho 12 com ~ e “Remover” como ActionButton de 28; depois “Adicionar pasta…” (32) com a dica (R13). Escolher a pasta pessoal inteira mostra a Note de recusa com o texto de hoje. A lista é a mesma de Configurações (R14).','t-light',
+   {title:'Descritivo do curso de pós',chats:['Descritivo do curso de pós'],msgs:CONV_E,rail:{folders:true}}],
+ ['G','07-cartao-baixar-pdf','07 · Cartão “Baixar e ler o PDF”','O endereço veio de uma mensagem do WhatsApp, então o Assistente propõe o cartão (R17): o site em destaque, o endereço inteiro em 12 quebrando linha, a nota e “Baixar” / “Descartar”. Abaixo, separados por nota de mockup, o mesmo cartão depois do clique (Outcome “Anexado: …”) e com falha (R18) com “Tentar de novo”. Janela de 1120×1000 para caber os três estados.','t-light',
+   {title:'Link do descritivo no WhatsApp',chats:['Link do descritivo no WhatsApp','Descritivo do curso de pós'],msgs:CONV_G,rail:{},h:1000}],
+ ['H','08-faixa-de-anexos-escuro','08 · Quadro 03 no tema escuro','Mesmos tokens no tema escuro: chips em --bg-sunken com fio --line, o motivo da recusa em --rec escuro, a caixa do campo em --bg-raised.','t-dark',
+   {title:'Nova conversa',empty:true,comp:{files:[PDF,PNG,DOCX,KEY],text:TYPED,canSend:false}}]
+];
+var out='';
+F.forEach(function(f){out+='<section class="bd" id="'+f[0]+'" data-png="'+f[1]+'"><h2>'+f[2]+'</h2><p class="cap">'+f[3]+'</p><span class="tag">'+f[1].toUpperCase()+'</span><div class="fr0">'+screen(f[4],f[5])+'</div></section>';});
+document.getElementById('frames').outerHTML='<div style="display:flex;flex-direction:column;gap:56px">'+out+'</div>';
+if(window.__only){document.getElementById(window.__only).classList.add('sel');}
+/* rolagem da conversa: com mais conteúdo que a área, mostra a última resposta do topo; trilho do quadro F rolado até as Pastas */
+function ancora(){[].forEach.call(document.querySelectorAll('.bd'),function(bd){
+  if(window.__only&&!bd.classList.contains('sel'))return;
+  var cs=bd.querySelector('.cscroll'),ms=bd.querySelector('.msgs');
+  if(ms&&ms.tagName==='OL'&&ms.offsetHeight>cs.clientHeight-20){
+    cs.classList.remove('end');var ams=ms.querySelectorAll('.am'),a=ams[ams.length-1];
+    ms.style.transform='translateY('+(-(a.getBoundingClientRect().top-ms.getBoundingClientRect().top))+'px)';}
+  var p=bd.querySelector('[data-pastas]');
+  if(p){var rin=bd.querySelector('.rin');rin.style.transform='translateY('+(-(p.getBoundingClientRect().top-rin.getBoundingClientRect().top-230))+'px)';}
+});}
+ancora();
+</script></body></html>
