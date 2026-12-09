@@ -41,6 +41,27 @@ export const WHATSAPP_ONLY_PEOPLE_DESCRIPTION = 'Mensagens de grupo não geram n
 /** Descrição de "Mostrar quando estou digitando" (contrato 34), a mesma na tela e na busca. */
 export const WHATSAPP_TYPING_SIGNAL_DESCRIPTION = 'Quem está na conversa aberta vê "digitando…" enquanto você escreve. Desligado, ninguém vê.'
 
+/** Contrato 205 (D15): a seção "Ritmo das respostas automáticas" da aba Contas, os mesmos textos na tela e na busca. */
+export const WHATSAPP_RITMO_SECTION = 'Ritmo das respostas automáticas'
+export const WHATSAPP_RITMO_SECTION_DESCRIPTION = 'Vale para toda conversa em Responder sozinho que usa o ritmo padrão.'
+export const WHATSAPP_RITMO_NAME = 'Ritmo'
+export const WHATSAPP_RITMO_DESCRIPTION = 'Quanto o agente espera depois da mensagem antes de responder. O tempo é sorteado a cada resposta.'
+export const WHATSAPP_RITMO_MIN_NAME = 'Mínimo'
+export const WHATSAPP_RITMO_MIN_DESCRIPTION = 'De 5 segundos a 120 minutos.'
+export const WHATSAPP_RITMO_MAX_NAME = 'Máximo'
+export const WHATSAPP_RITMO_MAX_DESCRIPTION = 'Igual ou maior que o mínimo.'
+export const WHATSAPP_RITMO_LIDA_NAME = 'Marcar como lida antes de responder'
+export const WHATSAPP_RITMO_LIDA_DESCRIPTION = 'A mensagem aparece como lida, o agente “lê” por alguns segundos e só então mostra “digitando…”.'
+export const WHATSAPP_RITMO_DIVIDIR_NAME = 'Dividir respostas longas em mensagens curtas'
+export const WHATSAPP_RITMO_DIVIDIR_DESCRIPTION = 'Resposta com mais de um parágrafo ou de 280 caracteres sai em até 3 mensagens, cada uma com o seu “digitando…”.'
+export const WHATSAPP_RITMO_HORA_NAME = 'Respostas por hora, somando todas as conversas'
+export const WHATSAPP_RITMO_HORA_DESCRIPTION = 'De 1 a 60. Passou disso, a conversa fica para você, com uma notificação.'
+export const WHATSAPP_RITMO_DIA_NAME = 'Respostas por dia'
+export const WHATSAPP_RITMO_DIA_DESCRIPTION = 'De 1 a 300. Uma resposta dividida conta como uma.'
+export const WHATSAPP_RITMO_SILENCIO_NAME = 'Não responder sozinho entre'
+export const WHATSAPP_RITMO_SILENCIO_DESCRIPTION = 'Nesse horário as mensagens ficam para você, com uma notificação. Não são respondidas depois.'
+const WHATSAPP_RITMO_KEYWORDS = 'whatsapp ritmo atraso lida digitando mensagens curtas limite hora dia silêncio bloqueio'
+
 /** Descrição de "Buscar emails novos a cada" (contrato 42, `emailPollMinutes`), a mesma na tela e na busca. */
 export const EMAIL_POLL_DESCRIPTION = 'Só nas contas POP3: de quantos em quantos minutos o app procura email novo. As contas IMAP recebem na hora.'
 
@@ -219,6 +240,15 @@ export function settingsIndex(agent: string): SettingsEntry[] {
     row('contas', 'WhatsApp', 'Notificações do WhatsApp', WHATSAPP_NOTIFICATIONS_DESCRIPTION),
     row('contas', 'WhatsApp', 'Só pessoas (sem grupos)', WHATSAPP_ONLY_PEOPLE_DESCRIPTION, '"Notificações do WhatsApp" está ligado'),
     row('contas', 'WhatsApp', 'Mostrar quando estou digitando', WHATSAPP_TYPING_SIGNAL_DESCRIPTION),
+    // Contrato 205: o ritmo das respostas automáticas, logo depois do WhatsApp.
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_NAME, WHATSAPP_RITMO_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_MIN_NAME, WHATSAPP_RITMO_MIN_DESCRIPTION, '"Ritmo" está em Personalizado', WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_MAX_NAME, WHATSAPP_RITMO_MAX_DESCRIPTION, '"Ritmo" está em Personalizado', WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_LIDA_NAME, WHATSAPP_RITMO_LIDA_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_DIVIDIR_NAME, WHATSAPP_RITMO_DIVIDIR_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_HORA_NAME, WHATSAPP_RITMO_HORA_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_DIA_NAME, WHATSAPP_RITMO_DIA_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
+    row('contas', WHATSAPP_RITMO_SECTION, WHATSAPP_RITMO_SILENCIO_NAME, WHATSAPP_RITMO_SILENCIO_DESCRIPTION, undefined, WHATSAPP_RITMO_KEYWORDS),
     // Contrato 69: o Instagram por token e o armazenamento de mídia, depois do WhatsApp.
     row('contas', 'Instagram', 'Token de acesso', INSTAGRAM_TOKEN_DESCRIPTION, undefined, 'instagram meta conta conectar token redes'),
     // 73: comentários

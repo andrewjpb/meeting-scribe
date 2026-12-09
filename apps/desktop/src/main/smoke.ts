@@ -5116,8 +5116,11 @@ async function settingsTabsChecks(contents: WebContents, ctx: SmokeContext, shot
     // Contrato 12: o bloco "Microsoft" sem cadastro e o bloco "Agenda" (dois interruptores e "Avisar antes").
     // Contrato 40: os dois interruptores das notificações do WhatsApp, depois do "Instalar". Contrato 34: e o de
     // "Mostrar quando estou digitando". Contrato 55: o bloco do email saiu de Contas (foi para a aba Email).
+    // Contrato 205: depois do WhatsApp, o ritmo das respostas automáticas (os quatro ritmos do Segmented, Natural marcado e
+    // sem os campos do Personalizado, e os interruptores de lida, dividir e silêncio).
     // Contrato 69: o "Conectar" do Instagram e, no armazenamento de mídia, o path-style, "Salvar", "Testar" e "Remover".
-    JSON.stringify(contasButtons) === JSON.stringify(['Configurar…', 'Configurar…', '', '1 min', '5 min', '10 min', '', 'Instalar', '', '', '', 'Conectar', '', 'Salvar', 'Testar', 'Remover']) &&
+    JSON.stringify(contasButtons) ===
+      JSON.stringify(['Configurar…', 'Configurar…', '', '1 min', '5 min', '10 min', '', 'Instalar', '', '', '', 'Rápido', 'Natural', 'Calmo', 'Personalizado', '', '', '', 'Conectar', '', 'Salvar', 'Testar', 'Remover']) &&
     contas.includes('Conta Microsoft') &&
     contas.includes('Entre com a conta Google ou Microsoft acima para escolher as agendas.') &&
     contas.includes(WHATSAPP_FIXED_WARNING) &&
