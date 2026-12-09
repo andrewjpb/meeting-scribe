@@ -160,12 +160,16 @@ export function podeConfirmar(action: ConversaEstado & Pick<ChatActionAtendiment
 
 const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`
 
+/** Contrato 202: o atraso gravado em segundos, nos minutos que o cartão mostra até o contrato 207 trocar o texto. */
+export const minutosDoAtraso = (seconds: number): number => Math.round(seconds / 60)
+
 /**
  * Contrato 193 (CA1, D11): a linha só leitura das opções que vão valer: "Responde depois de 2 a 5 minutos · até 6
  * respostas por hora · pausa 60 minutos quando você responde" (atraso 0: "Responde sem espera").
  */
-export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'delayMinMinutes' | 'delayMaxMinutes' | 'maxPerHour' | 'pauseOnMyReplyMinutes'>): string {
-  const { delayMinMinutes: min, delayMaxMinutes: max } = opcoes
+export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'delayMinSeconds' | 'delayMaxSeconds' | 'maxPerHour' | 'pauseOnMyReplyMinutes'>): string {
+  const min = minutosDoAtraso(opcoes.delayMinSeconds)
+  const max = minutosDoAtraso(opcoes.delayMaxSeconds)
   const atraso = min === 0 && max === 0 ? 'Responde sem espera' : min === max ? `Responde depois de ${plural(min, 'minuto', 'minutos')}` : `Responde depois de ${min} a ${max} minutos`
   const pausa = opcoes.pauseOnMyReplyMinutes === 0 ? 'sem pausa quando você responde' : `pausa ${plural(opcoes.pauseOnMyReplyMinutes, 'minuto', 'minutos')} quando você responde`
   return [atraso, `até ${plural(opcoes.maxPerHour, 'resposta', 'respostas')} por hora`, pausa].join(' · ')
@@ -173,8 +177,9 @@ export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes']
 
 /** Contrato 193 (D11): as opções de um atendimento novo, de `ATENDIMENTO_BINDING_DEFAULTS` (nunca escritas à mão). */
 export const ATENDIMENTO_OPCOES_PADRAO: ChatActionAtendimentoConversa['opcoes'] = {
-  delayMinMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes,
-  delayMaxMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes,
+  ritmo: ATENDIMENTO_BINDING_DEFAULTS.ritmo,
+  delayMinSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds,
+  delayMaxSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds,
   typing: ATENDIMENTO_BINDING_DEFAULTS.typing,
   maxPerHour: ATENDIMENTO_BINDING_DEFAULTS.maxPerHour,
   pauseOnMyReplyMinutes: ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes,

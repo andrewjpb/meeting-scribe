@@ -87,7 +87,8 @@ import { TAREFA_TITULO_MAX } from '../../shared/tarefas'
 import { AVISO_MAX, BOARD_NOME_MAX, BOARD_WIDGETS_MAX, PROPOSTA_WIDGETS_MAX, TIPOS_WIDGET, type Widget } from '../../shared/boards'
 import type { ChatActionBoardWidgetResumo } from '../../shared/assistant'
 import {
-  ATENDIMENTO_DELAY_MAX_MINUTES,
+  ATENDIMENTO_DELAY_MAX_SECONDS,
+  ATENDIMENTO_DELAY_MIN_SECONDS,
   ATENDIMENTO_INSTRUCTIONS_MAX,
   ATENDIMENTO_MAX_PER_HOUR_MAX,
   ATENDIMENTO_MAX_PER_HOUR_MIN,
@@ -96,8 +97,10 @@ import {
   ATENDIMENTO_NAME_MAX,
   ATENDIMENTO_NEVER_MAX,
   ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
+  ATENDIMENTO_RITMOS,
   ATENDIMENTO_TONE_MAX,
 } from '../../shared/atendimento'
+import { ritmoDeMinutosLegados } from '../../shared/whatsapp-ritmo'
 import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_RECIPIENTS_MAX, EMAIL_SUBJECT_MAX, EMAIL_TEXT_MAX } from '../../shared/email'
 import { AGENT_INSTRUCTIONS_MAX, AGENT_MODELS } from '../../shared/automations'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
@@ -181,6 +184,13 @@ const actionBase = {
 const chatIdOfWhatsApp = z.string().regex(WHATSAPP_CHAT_ID_PATTERN)
 /** Contrato 192: o id de um agente de atendimento num cartão. */
 const atendimentoCardAgentId = z.string().regex(/^[\w-]{1,100}$/)
+/** Contrato 202: as `opcoes` gravadas com `delayMinMinutes`/`delayMaxMinutes` inteiros trocam os minutos pelo formato novo. */
+function opcoesDeMinutos(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+  const { delayMinMinutes, delayMaxMinutes, ...rest } = raw as Record<string, unknown>
+  if (!Number.isInteger(delayMinMinutes) || !Number.isInteger(delayMaxMinutes)) return raw
+  return { ...rest, ...ritmoDeMinutosLegados(delayMinMinutes as number, delayMaxMinutes as number) }
+}
 /** Contrato 78: o id de uma agenda do EventKit, como o helper aceita. */
 export const calendarIdSchema = z.string().min(1).max(1024)
 /** Contrato 78: agendas graváveis guardadas num cartão de evento (as a mais ficam de fora). */
@@ -647,15 +657,20 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       modo: z.enum(ATENDIMENTO_MODES),
       identificar: z.boolean(),
       pausarAte: isoDate.nullable(),
-      opcoes: z
-        .object({
-          delayMinMinutes: z.number().int().min(0).max(ATENDIMENTO_DELAY_MAX_MINUTES),
-          delayMaxMinutes: z.number().int().min(0).max(ATENDIMENTO_DELAY_MAX_MINUTES),
-          typing: z.boolean(),
-          maxPerHour: z.number().int().min(ATENDIMENTO_MAX_PER_HOUR_MIN).max(ATENDIMENTO_MAX_PER_HOUR_MAX),
-          pauseOnMyReplyMinutes: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX),
-        })
-        .strict(),
+      // Contrato 202 (D2): o cartão gravado antes, com o atraso em minutos, abre no formato novo (`ritmoDeMinutosLegados`).
+      opcoes: z.preprocess(
+        opcoesDeMinutos,
+        z
+          .object({
+            ritmo: z.enum(ATENDIMENTO_RITMOS),
+            delayMinSeconds: z.number().int().min(ATENDIMENTO_DELAY_MIN_SECONDS).max(ATENDIMENTO_DELAY_MAX_SECONDS),
+            delayMaxSeconds: z.number().int().min(ATENDIMENTO_DELAY_MIN_SECONDS).max(ATENDIMENTO_DELAY_MAX_SECONDS),
+            typing: z.boolean(),
+            maxPerHour: z.number().int().min(ATENDIMENTO_MAX_PER_HOUR_MIN).max(ATENDIMENTO_MAX_PER_HOUR_MAX),
+            pauseOnMyReplyMinutes: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX),
+          })
+          .strict(),
+      ),
       aceiteRiscoEm: isoDate.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })

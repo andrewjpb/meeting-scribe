@@ -16,6 +16,7 @@ import {
   type AtendimentoMode,
   type AtendimentoRuntime,
 } from '@shared/atendimento'
+import { ritmoDeMinutosLegados } from '@shared/whatsapp-ritmo'
 
 export type BadgeKind = 'off' | 'all-paused' | 'handed-off' | 'proposed' | 'scheduled' | 'paused' | 'out-of-hours' | 'attending'
 
@@ -100,6 +101,9 @@ export interface BindingDraft {
 /** Horário sugerido ao trocar "Sempre" por "Escolher" numa conversa sem horário: segunda a sexta, das 8 às 18. */
 export const DEFAULT_PICKED_HOURS = { days: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' } as const
 
+/** Contrato 202: o atraso gravado em segundos, no formulário em minutos inteiros (para baixo, no mínimo 1). */
+const minutosDoFormulario = (seconds: number): string => String(Math.max(1, Math.floor(seconds / 60)))
+
 /** O formulário de um atendimento salvo, ou o de um novo (`ATENDIMENTO_BINDING_DEFAULTS`, com o agente pedido). */
 export function bindingDraft(binding: AtendimentoBinding | undefined, defaultAgentId = ''): BindingDraft {
   const source = binding ?? ATENDIMENTO_BINDING_DEFAULTS
@@ -107,8 +111,8 @@ export function bindingDraft(binding: AtendimentoBinding | undefined, defaultAge
     agentId: binding?.agentId ?? defaultAgentId,
     enabled: source.enabled,
     mode: source.mode,
-    delayMin: String(source.delayMinMinutes),
-    delayMax: String(source.delayMaxMinutes),
+    delayMin: minutosDoFormulario(source.delayMinSeconds),
+    delayMax: minutosDoFormulario(source.delayMaxSeconds),
     typing: source.typing,
     identify: source.identify,
     media: source.media,
@@ -142,9 +146,10 @@ export interface BindingProblems {
 export function bindingProblems(draft: BindingDraft): BindingProblems {
   const problems: BindingProblems = {}
   if (!draft.agentId) problems.agent = 'Escolha um agente.'
-  const min = wholeIn(draft.delayMin, 0, ATENDIMENTO_DELAY_MAX_MINUTES)
-  const max = wholeIn(draft.delayMax, 0, ATENDIMENTO_DELAY_MAX_MINUTES)
-  if (min === null || max === null) problems.delay = `Use minutos inteiros de 0 a ${ATENDIMENTO_DELAY_MAX_MINUTES}.`
+  // Contrato 202: de 1 minuto em diante (o atraso gravado tem o piso de 5 s).
+  const min = wholeIn(draft.delayMin, 1, ATENDIMENTO_DELAY_MAX_MINUTES)
+  const max = wholeIn(draft.delayMax, 1, ATENDIMENTO_DELAY_MAX_MINUTES)
+  if (min === null || max === null) problems.delay = `Use minutos inteiros de 1 a ${ATENDIMENTO_DELAY_MAX_MINUTES}.`
   else if (max < min) problems.delay = 'O segundo número não pode ser menor que o primeiro.'
   if (draft.hoursMode === 'pick') {
     if (draft.days.length === 0) problems.hours = 'Escolha pelo menos um dia.'
@@ -158,13 +163,17 @@ export function bindingProblems(draft: BindingDraft): BindingProblems {
 
 /** O pedido de `saveBinding` com os campos do painel (já sem problemas). */
 export function bindingInput(chatId: string, draft: BindingDraft): AtendimentoBindingInput {
+  const min = Number(draft.delayMin.trim())
+  const max = Number(draft.delayMax.trim())
   return {
     chatId,
     agentId: draft.agentId,
     enabled: draft.enabled,
     mode: draft.mode,
-    delayMinMinutes: Number(draft.delayMin.trim()),
-    delayMaxMinutes: Number(draft.delayMax.trim()),
+    // Contrato 202: 2 a 5 minutos segue o ritmo padrão; o resto é o atraso desta conversa.
+    ritmo: ritmoDeMinutosLegados(min, max).ritmo,
+    delayMinSeconds: min * 60,
+    delayMaxSeconds: max * 60,
     typing: draft.typing,
     identify: draft.identify,
     media: draft.media,

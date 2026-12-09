@@ -6,6 +6,7 @@
 // `audioFolder` também fica de fora: só o diálogo nativo do main a escolhe (`setAudioFolder`).
 // `brandLogo` idem: só o main grava, depois de conferir e copiar a imagem (`setBrandLogo`).
 // `assistant.folders` (contrato 165) idem: só os canais das pastas do Assistente (`updateAssistantFolders`).
+// `whatsappRitmo` (contrato 202) idem: só o canal `scribe:whatsapp-ritmo-save` (`setWhatsAppRitmo`).
 // As contas de email (contrato 42) ficam no mesmo arquivo, ao lado de `settings`, com a senha cifrada: só o main grava
 // (`setEmailAccounts`) e o renderer não as recebe junto com as configurações. As assinaturas (contrato 54) também, em
 // `emailSignatures`, por id de conta, e as regras (contrato 53), em `emailRules`.
@@ -21,6 +22,7 @@ import { AGENT_PROFILES, CALENDAR_IDS_MAX, CALENDAR_LEAD_MINUTES, CHAT_MODELS, C
 // 73: comentários
 import { REDES_POLL_MINUTES } from '../../shared/settings-defaults'
 // fim 73
+import { whatsappRitmoFileSchema } from '../../shared/whatsapp-ritmo-schema'
 
 export const SETTINGS_VERSION = 1
 
@@ -251,6 +253,8 @@ const lenientSchema = z.object({
   // 182: boards
   boardsUltimoAberto: z.string().min(1).max(64).nullable().catch(null),
   // fim 182
+  // Contrato 202: o arquivo de antes não tem o campo e vale o padrão (Natural, o atraso de hoje).
+  whatsappRitmo: whatsappRitmoFileSchema,
 })
 
 const patchSchema = z
@@ -315,6 +319,7 @@ const patchSchema = z
     // 182: boards
     boardsUltimoAberto: z.string().min(1).max(64).nullable(),
     // fim 182
+    // Contrato 202: `whatsappRitmo` fica de fora de propósito; o `.strict()` recusa o pedido que o trouxer.
   })
   .partial()
   .strict()

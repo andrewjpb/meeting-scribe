@@ -6,15 +6,19 @@
 /** Arquivos em `userData/whatsapp/`. */
 export const ATENDIMENTO_FILE = 'atendimento.json'
 export const ATENDIMENTO_LOG_FILE = 'atendimento-log.jsonl'
-export const ATENDIMENTO_VERSION = 1
+/** Contrato 202: a versão 2 guarda o atraso em segundos e o `ritmo` da conversa; a 1 (minutos) é convertida ao ler. */
+export const ATENDIMENTO_VERSION = 2
 
 export const ATENDIMENTO_NAME_MAX = 60
 export const ATENDIMENTO_INSTRUCTIONS_MAX = 8000
 export const ATENDIMENTO_TONE_MAX = 500
 export const ATENDIMENTO_NEVER_MAX = 2000
 export const ATENDIMENTO_ABOUT_MAX = 1000
-/** Atraso antes de responder, em minutos (mínimo e máximo, com `delayMax >= delayMin`). */
+/** Atraso antes de responder, em minutos, no formulário do painel (até o contrato 206 trocar o desenho). */
 export const ATENDIMENTO_DELAY_MAX_MINUTES = 120
+/** Contrato 202: atraso gravado na conversa, em segundos (mínimo e máximo, com `delayMax >= delayMin`); iguais aos de `whatsapp-ritmo.ts`. */
+export const ATENDIMENTO_DELAY_MIN_SECONDS = 5
+export const ATENDIMENTO_DELAY_MAX_SECONDS = 7200
 export const ATENDIMENTO_MAX_PER_HOUR_MIN = 1
 export const ATENDIMENTO_MAX_PER_HOUR_MAX = 30
 /** Pausa depois de uma resposta minha na conversa, em minutos (até um dia). */
@@ -34,6 +38,10 @@ export type AtendimentoModel = (typeof ATENDIMENTO_MODELS)[number]
 
 export const ATENDIMENTO_MODES = ['draft', 'auto'] as const
 export type AtendimentoMode = (typeof ATENDIMENTO_MODES)[number]
+
+/** Contrato 202: a conversa segue o ritmo padrão das Configurações (`padrao`) ou o atraso dela (`proprio`). */
+export const ATENDIMENTO_RITMOS = ['padrao', 'proprio'] as const
+export type AtendimentoRitmo = (typeof ATENDIMENTO_RITMOS)[number]
 
 export interface AtendimentoAgent {
   id: string
@@ -71,8 +79,10 @@ export interface AtendimentoBinding {
   agentId: string
   enabled: boolean
   mode: AtendimentoMode
-  delayMinMinutes: number
-  delayMaxMinutes: number
+  /** Contrato 202: com `padrao`, os segundos ficam guardados (o último atraso próprio) e não valem. */
+  ritmo: AtendimentoRitmo
+  delayMinSeconds: number
+  delayMaxSeconds: number
   /** Mostra "digitando…" antes de responder. */
   typing: boolean
   /** Avisa na primeira resposta do dia que é um assistente. */
@@ -100,8 +110,9 @@ export type AtendimentoBindingInput = Pick<AtendimentoBinding, 'chatId' | 'agent
 export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'chatId' | 'agentId' | 'updatedAt'>> = Object.freeze({
   enabled: true,
   mode: 'draft',
-  delayMinMinutes: 2,
-  delayMaxMinutes: 5,
+  ritmo: 'padrao',
+  delayMinSeconds: 120,
+  delayMaxSeconds: 300,
   typing: true,
   identify: false,
   about: '',
@@ -122,8 +133,9 @@ export function atendimentoBindingInputDe(binding: AtendimentoBinding): Atendime
     agentId: binding.agentId,
     enabled: binding.enabled,
     mode: binding.mode,
-    delayMinMinutes: binding.delayMinMinutes,
-    delayMaxMinutes: binding.delayMaxMinutes,
+    ritmo: binding.ritmo,
+    delayMinSeconds: binding.delayMinSeconds,
+    delayMaxSeconds: binding.delayMaxSeconds,
     typing: binding.typing,
     identify: binding.identify,
     about: binding.about,

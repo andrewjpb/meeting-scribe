@@ -570,8 +570,8 @@ describe('nenhum caminho fora do clique alcança o envio (CA4)', () => {
   it('o envio também passa pelo bloqueio: todo canal do WhatsApp é recusado com o app bloqueado', () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:whatsapp-'))
     // Contrato 37: a mídia e a transcrição; contrato 39: o envio do anexo e o clipe; contrato 34: a reação e o
-    // "digitando…"; contrato 174: os arquivos das mensagens (28 no total).
-    expect(channels).toHaveLength(28)
+    // "digitando…"; contrato 174: os arquivos das mensagens; contrato 202: gravar o ritmo (29 no total).
+    expect(channels).toHaveLength(29)
     for (const channel of channels) expect(WHEN_LOCKED[channel]).toBe('refused')
     expect(RENDERER_EVENTS_WHEN_LOCKED['scribe:whatsapp-click']).toBe('ignored')
     expect(PRELOAD_ONLY_EVENTS).toEqual(['scribe:whatsapp-click'])

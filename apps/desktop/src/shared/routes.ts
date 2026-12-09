@@ -248,6 +248,8 @@ export const TRANSCRIPTION_ANCHOR = 'transcricao'
 export const INSTAGRAM_ANCHOR = 'instagram'
 /** Contrato 72: âncora da seção "Armazenamento de mídia (S3)", na aba "Contas" (a nota do editor de publicação). */
 export const MEDIA_HOST_ANCHOR = 'armazenamento-de-midia'
+/** Contrato 202: âncora da seção "Ritmo das respostas automáticas", na aba "Contas" (a seção vem no 205). */
+export const WHATSAPP_RITMO_ANCHOR = 'ritmo-whatsapp'
 
 /** `state` da navegação para Configurações que pede foco num campo depois de rolar (ex.: a chave). */
 export interface SettingsNavigationState {

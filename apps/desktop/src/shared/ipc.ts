@@ -125,6 +125,7 @@ import type {
   WhatsAppTranscribeResult,
 } from './whatsapp'
 import type { WhatsAppAttachPickResult, WhatsAppSendMediaRequest, WhatsAppSendMediaResult } from './whatsapp-attach'
+import type { WhatsAppRitmoSettings } from './whatsapp-ritmo'
 
 export interface AppInfo {
   name: string
@@ -171,6 +172,11 @@ export interface InvokeChannels {
   'scribe:meetings-move': { request: { id: string; folderId: string | null }; response: Meeting | null }
   'scribe:settings-get': { request: undefined; response: AppSettings }
   'scribe:settings-update': { request: SettingsPatch; response: AppSettings }
+  /**
+   * Contrato 202 (D3): grava o ritmo padrão das respostas automáticas no WhatsApp. O main valida os limites; fora deles,
+   * `invalid` e nada é gravado. Num ritmo pronto, o atraso gravado é o da tabela. Avisa as janelas como o update.
+   */
+  'scribe:whatsapp-ritmo-save': { request: WhatsAppRitmoSettings; response: { ok: true; settings: AppSettings } | { ok: false; error: 'invalid' } }
   /** Só o estado da chave; nenhum canal devolve a chave. */
   'scribe:key-status': { request: undefined; response: KeyStatus }
   'scribe:key-save': { request: { key: string }; response: KeySaveResult }
@@ -1054,6 +1060,7 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:meetings-move': true,
   'scribe:settings-get': true,
   'scribe:settings-update': true,
+  'scribe:whatsapp-ritmo-save': true,
   'scribe:key-status': true,
   'scribe:key-save': true,
   'scribe:key-verify': true,
@@ -1543,6 +1550,7 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:folders-delete': 'refused',
   'scribe:meetings-move': 'refused',
   'scribe:settings-update': 'refused',
+  'scribe:whatsapp-ritmo-save': 'refused',
   'scribe:key-status': 'refused',
   'scribe:key-save': 'refused',
   'scribe:key-verify': 'refused',

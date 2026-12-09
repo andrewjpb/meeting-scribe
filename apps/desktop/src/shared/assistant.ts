@@ -27,7 +27,7 @@
 // Contrato 192: o cartão de criar ganha o modo e o "Apresenta-se como assistente", e o cartão novo `atendimento-conversa`
 // liga, troca o agente ou o modo, pausa ou desliga o atendimento de uma conversa, pelo mesmo canal. "Responder sozinho" só
 // com o aceite do risco marcado pela pessoa no cartão, a cada clique (o pedido leva `aceiteRisco: true`).
-import type { AtendimentoMode, AtendimentoModel } from './atendimento'
+import type { AtendimentoMode, AtendimentoModel, AtendimentoRitmo } from './atendimento'
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
 import type { Consulta, TipoWidget, Widget } from './boards'
 import type { Chat } from './chat'
@@ -725,7 +725,8 @@ export interface ChatActionAtendimentoConversa extends ActionBase {
   identificar: boolean
   /** Só em `pausar` (ISO). */
   pausarAte: string | null
-  opcoes: { delayMinMinutes: number; delayMaxMinutes: number; typing: boolean; maxPerHour: number; pauseOnMyReplyMinutes: number }
+  /** Contrato 202: o atraso em segundos com o `ritmo` da conversa (cartão gravado antes, em minutos, é convertido ao ler). */
+  opcoes: { ritmo: AtendimentoRitmo; delayMinSeconds: number; delayMaxSeconds: number; typing: boolean; maxPerHour: number; pauseOnMyReplyMinutes: number }
   aceiteRiscoEm: string | null
   error: string | null
 }

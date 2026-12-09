@@ -218,13 +218,13 @@ describe('contrato 193 (CA11): o cartão "Atendimento da conversa"', () => {
   })
 
   it('opcoesTexto dos padrões (de ATENDIMENTO_BINDING_DEFAULTS) e de um atendimento com atraso 0', () => {
-    expect(ATENDIMENTO_OPCOES_PADRAO.delayMinMinutes).toBe(ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes)
+    expect(ATENDIMENTO_OPCOES_PADRAO.delayMinSeconds).toBe(ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds)
     expect(opcoesTexto(ATENDIMENTO_OPCOES_PADRAO)).toBe(
-      `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`,
+      `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds / 60} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds / 60} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`,
     )
-    expect(opcoesTexto({ delayMinMinutes: 2, delayMaxMinutes: 5, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde depois de 2 a 5 minutos · até 6 respostas por hora · pausa 60 minutos quando você responde')
-    expect(opcoesTexto({ delayMinMinutes: 0, delayMaxMinutes: 0, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde sem espera · até 6 respostas por hora · pausa 60 minutos quando você responde')
-    expect(opcoesTexto({ delayMinMinutes: 1, delayMaxMinutes: 1, maxPerHour: 1, pauseOnMyReplyMinutes: 0 })).toBe('Responde depois de 1 minuto · até 1 resposta por hora · sem pausa quando você responde')
+    expect(opcoesTexto({ delayMinSeconds: 120, delayMaxSeconds: 300, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde depois de 2 a 5 minutos · até 6 respostas por hora · pausa 60 minutos quando você responde')
+    expect(opcoesTexto({ delayMinSeconds: 0, delayMaxSeconds: 0, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde sem espera · até 6 respostas por hora · pausa 60 minutos quando você responde')
+    expect(opcoesTexto({ delayMinSeconds: 60, delayMaxSeconds: 60, maxPerHour: 1, pauseOnMyReplyMinutes: 0 })).toBe('Responde depois de 1 minuto · até 1 resposta por hora · sem pausa quando você responde')
   })
 })
 

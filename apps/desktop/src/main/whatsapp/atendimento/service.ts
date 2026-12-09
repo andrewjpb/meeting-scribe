@@ -111,6 +111,8 @@ export interface AtendimentoServiceDeps {
   clearTimer?: (handle: unknown) => void
   random?: () => number
   createScheduler?: (deps: SchedulerDeps) => AtendimentoScheduler
+  /** Contrato 202 (D13): repassado ao agendador; `ATENDIMENTO_SMOKE_TIME_SCALE` só no smoke. */
+  timeScale?: number
   /** Contrato 150: a função de mídia das Configurações (`assistant.media`), lida na hora. Sem ela, desligada. */
   mediaEnabled?: () => Promise<boolean>
   log?: (message: string) => void
@@ -259,6 +261,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     clearTimer,
     random: deps.random ?? Math.random,
     onDue: (chatId, pendingIds) => void respond(chatId, pendingIds),
+    ...(deps.timeScale === undefined ? {} : { timeScale: deps.timeScale }),
   })
 
   /** Cancela a pendência e a resposta em preparo da conversa; `cancelled` no histórico se havia alguma. */
