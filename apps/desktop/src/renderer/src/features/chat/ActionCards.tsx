@@ -24,6 +24,7 @@
 // Contrato 187: os cartões dos boards (`BoardCards.tsx`, que usa as peças daqui) e o "Abrir" da tela Boards.
 // Contrato 154: o cartão do agente de atendimento do WhatsApp (criar o agente e marcar a conversa em modo Rascunho), pelo
 // `scribe:chat-action-atendimento` só no clique; numa resposta que abriu mídia, ele também vem com o aviso de conferir.
+// Contrato 193: o cartão de criar ganha o bloco do Modo (`AtendimentoCards.tsx`), e o "Atendimento da conversa" mora lá.
 import {
   ArrowRight,
   Bell,
@@ -72,6 +73,7 @@ import {
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import {
+  ATENDIMENTO_MODO_LABELS,
   emailReplyHasAttachments,
   emailSentText,
   EVENT_LOCATION_MAX,
@@ -151,7 +153,18 @@ import { useRedes } from '../redes/redesStore'
 import { macTimeZone } from '../schedules/TaskForm'
 import { BoardCriarCard, BoardEditarCard } from './BoardCards'
 import { QUIET_BUTTON } from './ChatMessages'
-import { atendimentoCardForm, atendimentoFormValido, atendimentoNomeBloqueado, atendimentoPedido, type AtendimentoCardForm } from './atendimentoCard'
+import {
+  aceiteAposMudanca,
+  ATENDIMENTO_OPCOES_PADRAO,
+  atendimentoCardForm,
+  atendimentoFormValido,
+  atendimentoNomeBloqueado,
+  atendimentoPedido,
+  type AtendimentoAceiteMarco,
+  type AtendimentoCardForm,
+  type AtendimentoEscolha,
+} from './atendimentoCard'
+import { AtendimentoConversaCard, AtendimentoModoCampos } from './AtendimentoCards'
 import { useChat } from './chatStore'
 import { EmailBatchCard } from './EmailBatchCard'
 import { composeDraftOf, composePathOf, emailReplyTotalText } from './emailReplyDraft'
@@ -2514,8 +2527,9 @@ function AtendimentoCampo({ id, rotulo, contador, children }: { id: string; rotu
  * campos que o Assistente preencheu, inteiros (as regras e o "nunca" sem "ver mais"); a conversa individual do app com a
  * caixa "Atender a conversa com …" marcada; os avisos de antes do clique (nome repetido trava "Criar agente" até o nome
  * mudar; grupo e conversa já atendida só avisam). "Editar" troca os valores por campos no próprio cartão; "Criar agente"
- * manda só o que mudou e a caixa, e o main cria o agente e marca a conversa sempre em modo Rascunho. Com o agente já
- * criado e a marcação falhando, "Tentar de novo" só marca a conversa.
+ * manda só o que mudou e a caixa, e o main cria o agente e marca a conversa. Com o agente já criado e a marcação
+ * falhando, "Tentar de novo" só marca a conversa. Contrato 193: com a conversa marcada, o bloco do Modo (o modo, o
+ * "Apresenta-se", as opções e, em "Responder sozinho", o aviso e a caixa, que trava o "Criar agente" desmarcada).
  */
 function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendimentoCriar; actionRef: ChatActionRef }) {
   const ids = useId()
@@ -2523,6 +2537,17 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
   const [editing, setEditing] = useState(false)
   const [form, setForm] = useState<AtendimentoCardForm>(() => atendimentoCardForm(action))
   const [bind, setBind] = useState(action.bind)
+  // Contrato 193: o Modo e o "Apresenta-se" começam nos do cartão; a caixa do risco, sempre desmarcada.
+  const [escolha, setEscolha] = useState<AtendimentoEscolha>({ modo: action.modo, identificar: action.identificar, aceite: false })
+  // Devolução do 193: o estado do cartão mudou (a falha do clique) ou a conversa foi desmarcada: a caixa do risco volta a
+  // desmarcada (ajustado durante a renderização, sem efeito).
+  const [marco, setMarco] = useState<AtendimentoAceiteMarco>({ status: action.status, bind })
+  if (marco.status !== action.status || marco.bind !== bind) {
+    const atual = { status: action.status, bind }
+    setMarco(atual)
+    const aceite = aceiteAposMudanca(marco, atual, escolha.aceite)
+    if (aceite !== escolha.aceite) setEscolha({ ...escolha, aceite })
+  }
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const change = (patch: Partial<AtendimentoCardForm>): void => setForm((current) => ({ ...current, ...patch }))
@@ -2534,12 +2559,14 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
   const nomeBloqueado = open && atendimentoNomeBloqueado(action, editing ? form.nome : action.nome)
   const invalido = editing && !atendimentoFormValido(form)
   const modelo = ATENDIMENTO_MODEL_LABELS[action.modelo]
+  // Contrato 193: sem pedido (Responder sozinho sem a caixa), "Criar agente" fica desabilitado.
+  const pedido = atendimentoPedido(action, open && editing ? form : null, bind, escolha)
 
   const create = async (): Promise<void> => {
-    if (busy || nomeBloqueado || invalido) return
+    if (busy || nomeBloqueado || invalido || !pedido) return
     setBusy(true)
     setFailure(null)
-    const result = await useChat.getState().atendimentoAction(actionRef, atendimentoPedido(action, editing ? form : null, bind))
+    const result = await useChat.getState().atendimentoAction(actionRef, pedido)
     setBusy(false)
     if (!result.ok) setFailure(ATENDIMENTO_CARD_ERRORS[result.error] ?? ATENDIMENTO_CARD_ERRORS['invalid'] ?? '')
   }
@@ -2645,13 +2672,24 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
                   <span>Esta conversa já é atendida por {action.atendidaPor ?? 'outro agente'}; criar vai trocar o agente e voltar as opções ao padrão.</span>
                 </p>
               )}
-              {bind && <p className="text-12 text-text-muted">Em modo Rascunho: o agente propõe e você envia. Responder sozinho se liga no painel da conversa.</p>}
+              {bind && (
+                <div className="pl-6">
+                  <AtendimentoModoCampos chatId={action.chat.id} escolha={escolha} opcoes={ATENDIMENTO_OPCOES_PADRAO} disabled={busy} onChange={setEscolha} />
+                </div>
+              )}
             </>
           ) : action.chat ? (
-            <p data-atendimento-card-conversa className="text-13 text-text-muted">
-              Conversa com {action.chat.name}
-              {action.chat.phone ? ` (${action.chat.phone})` : ''} · {action.bound ? 'Rascunho' : 'não marcada'}
-            </p>
+            <>
+              <p data-atendimento-card-conversa className="text-13 text-text-muted">
+                Conversa com {action.chat.name}
+                {action.chat.phone ? ` (${action.chat.phone})` : ''} · {action.bound ? ATENDIMENTO_MODO_LABELS[action.modo] : 'não marcada'}
+                {action.bound && action.identificar ? ' · apresenta-se como assistente' : ''}
+              </p>
+              {/* Contrato 193: o agente já existe e a marcação falhou; "Tentar de novo" marca no modo escolhido aqui (com o aceite, de novo). */}
+              {retry && action.bind && (
+                <AtendimentoModoCampos chatId={action.chat.id} escolha={escolha} opcoes={ATENDIMENTO_OPCOES_PADRAO} disabled={busy} onChange={setEscolha} />
+              )}
+            </>
           ) : null}
         </div>
       )}
@@ -2659,7 +2697,7 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
         <div className="flex flex-col gap-2 pl-[22px]">
           {action.status === 'failed' && action.error && <CardError text={action.error} />}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button action="chat-action-atendimento-create" icon={Plus} onClick={() => void create()} disabled={busy || nomeBloqueado || invalido}>
+            <Button action="chat-action-atendimento-create" icon={Plus} onClick={() => void create()} disabled={busy || nomeBloqueado || invalido || !pedido}>
               {busy ? 'Criando…' : 'Criar agente'}
             </Button>
             {editing ? (
@@ -2687,7 +2725,7 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
         <div className="flex flex-col gap-2 pl-[22px]">
           {action.error && <CardError text={action.error} />}
           <div className="flex flex-wrap items-center gap-3">
-            <Button action="chat-action-atendimento-create" icon={RotateCcw} onClick={() => void create()} disabled={busy}>
+            <Button action="chat-action-atendimento-create" icon={RotateCcw} onClick={() => void create()} disabled={busy || !pedido}>
               {busy ? 'Criando…' : 'Tentar de novo'}
             </Button>
             <button type="button" data-action="chat-action-atendimento-open-automacoes" onClick={openAutomacoes} className={linkClass}>
@@ -2755,8 +2793,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'board-editar') return <BoardEditarCard action={action} actionRef={actionRef} />
   // Contrato 154.
   if (action.kind === 'atendimento-agente-criar') return <AtendimentoCriarCard action={action} actionRef={actionRef} />
-  // Contrato 192: o cartão da conversa ganha a tela no 193.
-  if (action.kind === 'atendimento-conversa') return null
+  // Contrato 193.
+  if (action.kind === 'atendimento-conversa') return <AtendimentoConversaCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />
 }
 

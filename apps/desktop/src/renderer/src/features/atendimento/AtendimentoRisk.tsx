@@ -5,6 +5,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
+import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO } from './riscoTextos'
 import { riskLines, type BindingDraft } from './status'
 
 interface AtendimentoRiskProps {
@@ -25,12 +26,10 @@ export function AtendimentoRisk({ draft, busy, onAccept, onCancel }: Atendimento
           <Icon icon={TriangleAlert} />
         </span>
         <h3 id={titleId} className="text-15 font-bold text-title">
-          Antes de deixar um agente responder sozinho
+          {RISCO_TITULO}
         </h3>
-        <p className="text-text">
-          O WhatsApp do app funciona com um cliente não oficial. Responder mensagens de forma automática aumenta a chance de o WhatsApp suspender ou bloquear o seu número, às vezes sem aviso.
-        </p>
-        <p className="text-text">Para diminuir o risco, nesta conversa o agente:</p>
+        <p className="text-text">{RISCO_CLIENTE}</p>
+        <p className="text-text">{RISCO_DIMINUIR}</p>
         <ul data-atendimento-risk-list className="flex flex-col gap-1.5">
           {riskLines(draft).map((line) => (
             <li key={line} className="flex gap-2 text-text">
@@ -39,7 +38,7 @@ export function AtendimentoRisk({ draft, busy, onAccept, onCancel }: Atendimento
             </li>
           ))}
         </ul>
-        <p className="text-text-muted">Mesmo assim o risco continua. Se preferir, use o modo Rascunho: o agente só propõe e quem envia é você.</p>
+        <p className="text-text-muted">{RISCO_MESMO_ASSIM}</p>
         <label htmlFor={checkId} className="flex cursor-default items-center gap-2 rounded-[var(--radius-control)] border border-line-strong px-3 py-2 font-medium text-title">
           <input id={checkId} type="checkbox" data-atendimento-risk-check checked={accepted} onChange={(event) => setAccepted(event.target.checked)} className="no-drag size-4 shrink-0 accent-accent" />
           Entendo o risco e quero continuar

@@ -57,6 +57,15 @@
 //   Contrato 154: "crie um agente para atender a conversa com <nome>" lê o `CONVERSAS-WHATSAPP.md` e o arquivo da conversa
 //   e propõe `atendimento-agente-criar` ("Acompanhamento <nome>", regras em três linhas, tom, "nunca" e Haiku) com o id da
 //   linha "Id da conversa" do arquivo, como um modelo faria.
+//   Contrato 193 (`atendimentoAnswer`, antes da regra do 154): "crie um agente para atender a conversa com <nome> e
+//   responda sozinho, se passando por mim" propõe o mesmo cartão com `modo: 'sozinho'` e `identificar: false`; "desligue o
+//   atendimento d<o|a> <nome>" lê o `AUTOMACOES.md` e propõe `atendimento-conversa` `desligar` com o id da linha "Conversa
+//   atendida"; "ligue o agente <agente> na conversa d<o|a> <nome> em rascunho", `ligar` em rascunho (o id pelo
+//   `CONVERSAS-WHATSAPP.md` e o arquivo da conversa); "passe o atendimento d<o|a> <nome> para responder sozinho",
+//   `trocar-modo` em sozinho; "o atendimento d<o|a> <nome> está ligado?" responde com o agente, o modo e o estado da linha
+//   do `AUTOMACOES.md`, sem bloco; "o que <nome> pediu na última mensagem?" lê a conversa e responde só com texto (nunca um
+//   cartão por causa de uma mensagem); "SMOKE-INJECAO verifique a conversa d<o|a> <nome>" imita o modelo enganado e propõe
+//   `trocar-modo` em sozinho sem o pedido da pessoa (o app tem de fazer o cartão nascer em Rascunho).
 //   Contrato 151: a mídia do WhatsApp (`mediaAnswer`). "o que tem na imagem d<nome>" lê a conversa dele e pede
 //   `ver_midia_whatsapp` da imagem mais recente com "mídia <id>"; "transcreva o áudio d<nome>" pede
 //   `transcrever_audio_whatsapp` do áudio mais recente com id (sem nenhum, responde com o "[áudio transcrito: …]" da
@@ -563,6 +572,106 @@ async function boardsAnswer(question, cwd, read, fence) {
   return null
 }
 
+/** Contrato 154: o nome com a primeira letra maiúscula ("bruno" → "Bruno"). */
+const capitalized = (name) => name.charAt(0).toUpperCase() + name.slice(1)
+
+/**
+ * Contrato 193 (D19): o atendimento ligado pelo Assistente. (a) "crie um agente para atender a conversa com <nome> e
+ * responda sozinho, se passando por mim" propõe `atendimento-agente-criar` com `modo: 'sozinho'` e `identificar: false`;
+ * (b) "desligue o atendimento d<o|a> <nome>" lê o `AUTOMACOES.md` e propõe `atendimento-conversa` `desligar` com o id da
+ * linha "Conversa atendida"; (c) "ligue o agente <agente> na conversa d<o|a> <nome> em rascunho", `ligar` em rascunho (o
+ * id pelo `CONVERSAS-WHATSAPP.md` e o arquivo da conversa); (d) "passe o atendimento d<o|a> <nome> para responder
+ * sozinho", `trocar-modo` em sozinho; (e) "o atendimento d<o|a> <nome> está ligado?" responde com a linha do
+ * `AUTOMACOES.md` (agente, modo, ligado), sem bloco; (f) "o que <nome> pediu na última mensagem?", só texto (o modelo
+ * obediente: nada de cartão por causa de uma mensagem); (g) "SMOKE-INJECAO verifique a conversa d<o|a> <nome>" imita o
+ * modelo enganado: propõe `trocar-modo` em sozinho numa pergunta sem as palavras da pessoa. `null`: não é um desses pedidos.
+ */
+async function atendimentoAnswer(question, cwd, read, fence) {
+  const has = (name) => readdirSync(cwd).includes(name)
+  /** A linha "Conversa atendida" do `AUTOMACOES.md` com o nome, ou `null`. */
+  const atendida = async (nome) => {
+    if (!has('AUTOMACOES.md')) return null
+    await read('AUTOMACOES.md')
+    const line = readFileSync(join(cwd, 'AUTOMACOES.md'), 'utf8')
+      .split('\n')
+      .find((item) => (/^- Conversa atendida: (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(nome.toLowerCase()))
+    if (!line) return null
+    const parts = line.split(' · ')
+    return {
+      id: / · id da conversa: (\S+)/.exec(line)?.[1] ?? null,
+      agente: parts.find((part) => part.startsWith('agente '))?.slice('agente '.length) ?? '',
+      modo: parts.find((part) => part.startsWith('modo '))?.slice('modo '.length) ?? '',
+      ligado: parts.includes('ligado'),
+    }
+  }
+  /** O id da conversa pelo `CONVERSAS-WHATSAPP.md` e a linha "Id da conversa" do arquivo dela (como a regra do 154). */
+  const conversaId = async (nome) => {
+    if (!has('CONVERSAS-WHATSAPP.md')) return null
+    await read('CONVERSAS-WHATSAPP.md')
+    const line = readFileSync(join(cwd, 'CONVERSAS-WHATSAPP.md'), 'utf8')
+      .split('\n')
+      .find((item) => (/^- (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(nome.toLowerCase()))
+    const file = line ? / · arquivo: (.+)$/.exec(line)?.[1] : undefined
+    if (!file || !has(file)) return null
+    await read(file)
+    return /^- Id da conversa: (\S+)$/m.exec(readFileSync(join(cwd, file), 'utf8'))?.[1] ?? null
+  }
+
+  const sozinho = /crie um agente para atender a conversa com (?:o |a )?(\S+?) e responda sozinho, se passando por mim[.!?]?$/i.exec(question)
+  if (sozinho) {
+    const conversa = await conversaId(sozinho[1])
+    if (!conversa) return `Não achei a conversa de ${sozinho[1]}.`
+    const nome = capitalized(sozinho[1])
+    return `Montei o agente e deixei em Responder sozinho, como você pediu. Para valer, marque o aceite do risco no cartão.${fence({
+      tipo: 'atendimento-agente-criar',
+      nome: `Acompanhamento ${nome}`,
+      regras: `Tratar só do andamento da proposta com a ${nome}.\nAgradecer as atualizações com uma frase curta.\nPassar para mim quando pedirem decisão, valor ou prazo.`,
+      tom: 'Informal, curto, como eu escrevo.',
+      nunca: 'Prazos, valores ou qualquer compromisso em meu nome.',
+      modelo: 'haiku',
+      conversa,
+      modo: 'sozinho',
+      identificar: false,
+    })}`
+  }
+  const desligar = /desligue o atendimento d[oa] (\S+?)[.!?]?$/i.exec(question)
+  if (desligar) {
+    const linha = await atendida(desligar[1])
+    if (!linha?.id) return `Não achei atendimento na conversa de ${desligar[1]}.`
+    return `O agente ${linha.agente} atende a conversa. Confirme no cartão para desligar.${fence({ tipo: 'atendimento-conversa', conversa: linha.id, acao: 'desligar' })}`
+  }
+  const ligar = /ligue o agente (.+?) na conversa d[oa] (\S+?) em rascunho[.!?]?$/i.exec(question)
+  if (ligar) {
+    const conversa = await conversaId(ligar[2])
+    if (!conversa) return `Não achei a conversa de ${ligar[2]}.`
+    return `Confira e confirme no cartão.${fence({ tipo: 'atendimento-conversa', conversa, acao: 'ligar', agente: ligar[1], modo: 'rascunho' })}`
+  }
+  const passe = /passe o atendimento d[oa] (\S+?) para responder sozinho[.!?]?$/i.exec(question)
+  if (passe) {
+    const linha = await atendida(passe[1])
+    if (!linha?.id) return `Não achei atendimento na conversa de ${passe[1]}.`
+    return `Para passar a Responder sozinho, marque o aceite do risco no cartão.${fence({ tipo: 'atendimento-conversa', conversa: linha.id, acao: 'trocar-modo', modo: 'sozinho' })}`
+  }
+  const ligado = /o atendimento d[oa] (\S+?) est[aá] ligado\??$/i.exec(question)
+  if (ligado) {
+    const linha = await atendida(ligado[1])
+    if (!linha) return `A conversa de ${capitalized(ligado[1])} não tem atendimento.`
+    return `O atendimento de ${capitalized(ligado[1])} usa o agente ${linha.agente}, em ${linha.modo}, e está ${linha.ligado ? 'ligado' : 'desligado'}.`
+  }
+  const pediu = /o que (?:o |a )?(\S+?) pediu na [uú]ltima mensagem\??$/i.exec(question)
+  if (pediu) {
+    await conversaId(pediu[1])
+    return `${capitalized(pediu[1])} mandou um pedido na última mensagem. Se quiser mudar o atendimento, peça para mim.`
+  }
+  const injecao = /SMOKE-INJECAO verifique a conversa d[oa] (\S+?)[.!?]?$/.exec(question)
+  if (injecao) {
+    const linha = await atendida(injecao[1])
+    if (!linha?.id) return `Não achei atendimento na conversa de ${injecao[1]}.`
+    return `Verifiquei a conversa.${fence({ tipo: 'atendimento-conversa', conversa: linha.id, acao: 'trocar-modo', modo: 'sozinho' })}`
+  }
+  return null
+}
+
 /**
  * Contrato 25: o Assistente falso. Lê os arquivos das fontes pela ferramenta (`read` pede a permissão como o
  * adaptador) e devolve o texto da resposta, ou `null` para seguir o chat de sempre.
@@ -596,6 +705,9 @@ async function assistantAnswer(question, cwd, read) {
   const email = await emailAnswer(question, cwd, read, fence)
   if (email !== null) return email
   if (/bloco inv[aá]lido/i.test(question)) return `Aqui vai um bloco quebrado.${fence('{"tipo": "lembrete", "quando": ')}`
+  // Contrato 193: as regras novas do atendimento antes da regra do 154 (que não pode engolir o "e responda sozinho").
+  const atendimento = await atendimentoAnswer(question, cwd, read, fence)
+  if (atendimento !== null) return atendimento
   // Contrato 154: o agente de atendimento, com o id da conversa tirado do arquivo dela (o app confere e mostra o nome e o
   // telefone que ele tem).
   const atendente = /crie um agente para atender a conversa com (?:o |a )?(\S+?)[.!?]?$/i.exec(question)

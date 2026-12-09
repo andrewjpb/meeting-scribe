@@ -23,8 +23,7 @@
 //
 // Contrato 154: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento, pelo main.
 import { create } from 'zustand'
-import type { ChatActionAtendimentoCampos, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
-import type { AtendimentoMode } from '@shared/atendimento'
+import type { ChatActionAtendimentoRequest, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
 import {
   DEFAULT_CHAT_SCOPE,
   type Chat,
@@ -136,8 +135,12 @@ interface ChatState {
   openNewWithText: (meetingId: string | null, text: string) => void
   /** Contrato 187: o texto inicial da conversa nova da lista, uma vez só (lido, sai do store). */
   takeInitialText: (meetingId: string | null) => string | null
-  /** Contrato 154: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`: o que o "Editar" mudou). */
-  atendimentoAction: (ref: ChatActionRef, request?: { campos?: ChatActionAtendimentoCampos; bind?: boolean; modo?: AtendimentoMode; identificar?: boolean }) => Promise<ChatActionResult>
+  /**
+   * Contrato 154: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`: o que o "Editar" mudou).
+   * Contrato 193: também o "Confirmar" do cartão "Atendimento da conversa"; o pedido inteiro do D4 (modo, "Apresenta-se" e
+   * o aceite da caixa marcada).
+   */
+  atendimentoAction: (ref: ChatActionRef, request?: Omit<ChatActionAtendimentoRequest, keyof ChatActionRef>) => Promise<ChatActionResult>
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" num cartão de aprovação. */
   answerApproval: (chatId: string, id: string, decision: McpApprovalDecision) => Promise<boolean>
 }
@@ -508,6 +511,8 @@ export const useChat = create<ChatState>()((set, get) => {
           // Contrato 192: o modo e o "identificar" do clique que marca a conversa (o main exige os dois).
           ...(request.modo !== undefined ? { modo: request.modo } : {}),
           ...(request.identificar !== undefined ? { identificar: request.identificar } : {}),
+          // Contrato 193: o aceite só vai marcado (a caixa do cartão); nunca `false`.
+          ...(request.aceiteRisco === true ? { aceiteRisco: true as const } : {}),
         })
         if (result.ok) keepChat(result.chat)
         return result
