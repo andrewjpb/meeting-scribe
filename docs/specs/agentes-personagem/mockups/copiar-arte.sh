@@ -9,7 +9,7 @@ IDS=(atendente triagem pesquisa agenda redacao analise vendas financeiro suporte
 typeset -A USADAS
 USADAS=(
   trabalhando "atendente reunioes"
-  pausado "atendente agenda suporte"
+  pausado "atendente agenda suporte reunioes pesquisa"
   chamando "atendente triagem"
 )
 copia() { # origem destino
