@@ -27,6 +27,7 @@ import { CalendarSection } from './CalendarSection'
 import { ConnectionsSection } from './ConnectionsSection'
 import { MicrosoftSection } from './MicrosoftSection'
 import { WhatsAppSection } from './WhatsAppSection'
+import { WhatsAppRitmoSection } from './WhatsAppRitmoSection'
 import { InstagramSection } from './InstagramSection'
 import { MediaHostSection } from './MediaHostSection'
 import { EmailSettingsTab } from './EmailSettingsTab'
@@ -474,7 +475,7 @@ function SettingsPanels({ tab }: { tab: SettingsTab }) {
 
           {panel('arquivos', <MeetingFilesSection />)}
 
-          {/* Contrato 11: a conta Google e o Drive. Contrato 12: a Microsoft e as agendas. Contrato 24: o WhatsApp. Contrato 69: o Instagram e o armazenamento de mídia. */}
+          {/* Contrato 11: a conta Google e o Drive. Contrato 12: a Microsoft e as agendas. Contrato 24: o WhatsApp. Contrato 205: o ritmo das respostas automáticas. Contrato 69: o Instagram e o armazenamento de mídia. */}
           {panel(
             'contas',
             <>
@@ -482,6 +483,7 @@ function SettingsPanels({ tab }: { tab: SettingsTab }) {
               <MicrosoftSection />
               <CalendarSection />
               <WhatsAppSection />
+              <WhatsAppRitmoSection />
               <InstagramSection />
               <MediaHostSection />
             </>,
