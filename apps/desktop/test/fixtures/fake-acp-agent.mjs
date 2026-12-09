@@ -94,6 +94,8 @@
 //   pedido, "Recebi a imagem, <nome>! Já anotei aqui." e registra `{ event: 'atendimento-imagens', … }` com o tipo e o
 //   tamanho de cada imagem e quantos rótulos "[imagem anexada N]" vieram antes delas (nunca os bytes). O `initialize`
 //   anuncia `promptCapabilities.image` (só esse caminho manda imagem).
+//   Contrato 208: com "SMOKE-RITMO-LONGA" numa linha "(pendente)" da conversa, a resposta de dois parágrafos do smoke do
+//   ritmo (a mesma do `fake-claude.mjs`), antes da confirmação de sempre.
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -136,6 +138,11 @@ import { fakeWhatsAppInsights } from './fake-whatsapp-insights.mjs'
 
 export const FAKE_ACP_VERSION = '0.107.0-falso'
 const MODEL_IDS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', default: 'claude-sonnet-5-5' }
+/** Contrato 208: uma linha "(pendente) …" do bloco da conversa com o marcador do smoke do ritmo (as respondidas não contam). */
+const RITMO_LONGA_PENDENTE = /^\(pendente\) .*SMOKE-RITMO-LONGA/m
+/** Contrato 208: a resposta de dois parágrafos do smoke do ritmo (a mesma do `fake-claude.mjs`). */
+const ritmoLonga = (contact) =>
+  `Oi, ${contact}! Temos sim, a mesa de 6 lugares está disponível.\n\nPara Campinas a entrega leva de 5 a 7 dias úteis, com frete grátis acima de R$ 1.500.`
 
 function configOptions(state) {
   return [
@@ -1218,7 +1225,8 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
         const labels = blocks.filter((block, index) => block.type === 'text' && /^\[imagem anexada \d+\]$/.test(block.text) && blocks[index + 1]?.type === 'image').length
         if (images.length > 0) log({ event: 'atendimento-imagens', sessionId, images, labels })
         const contact = /<contato>([^<]*)<\/contato>/.exec(content)?.[1]?.trim().split(' ')[0] || 'tudo bem'
-        const texto = images.length > 0 ? `Recebi a imagem, ${contact}! Já anotei aqui.` : `Recebido, ${contact}! Já anotei aqui.`
+        // Contrato 208: "SMOKE-RITMO-LONGA" numa mensagem pendente recebe a resposta de dois parágrafos do smoke do ritmo.
+        const texto = RITMO_LONGA_PENDENTE.test(content) ? ritmoLonga(contact) : images.length > 0 ? `Recebi a imagem, ${contact}! Já anotei aqui.` : `Recebido, ${contact}! Já anotei aqui.`
         await say(JSON.stringify({ acao: 'responder', texto }))
         await update({ sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: 0.0003, currency: 'USD' }, _meta: { '_claude/model': modelId } })
         return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 20, inputTokens: Math.ceil(content.length / 4), outputTokens: 20 } }
