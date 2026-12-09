@@ -17,17 +17,22 @@ import { ASSISTANT_MEDIA_PER_QUESTION_MAX } from '../../shared/assistant'
 import type { AssistantTool } from './tools'
 
 export const MEDIA_FILE_PREFIX = 'Midia - '
-/** Contrato 165: `Pasta`, as cópias dos arquivos das pastas permitidas que o Assistente lê. */
-export const MEDIA_SOURCES = ['WhatsApp', 'Email', 'Pasta'] as const
+/**
+ * Contrato 165: `Pasta`, as cópias dos arquivos das pastas permitidas que o Assistente lê. Contrato 196: `Anexo`, as cópias
+ * dos anexos que a pessoa mandou na conversa.
+ */
+export const MEDIA_SOURCES = ['WhatsApp', 'Email', 'Pasta', 'Anexo'] as const
 export type MediaSource = (typeof MEDIA_SOURCES)[number]
 /** O que os bytes podem ser para virar arquivo de mídia. */
 export type MediaFileKind = 'png' | 'jpg' | 'gif' | 'webp' | 'pdf'
 /** Os textos que as ferramentas escrevem (transcrição, anexo de texto) também ficam como mídia. */
 export type MediaFileExtension = MediaFileKind | 'md'
 
-const MEDIA_FILE_PATTERN = /^Midia - (WhatsApp|Email|Pasta) - [0-9a-f]{16}\.(png|jpg|gif|webp|pdf|md)$/
+/** As fontes e as extensões montam os padrões: fonte nova entra só em `MEDIA_SOURCES`. */
+const MEDIA_NAME_PATTERN = `^Midia - (${MEDIA_SOURCES.join('|')}) - [0-9a-f]{16}\\.(png|jpg|gif|webp|pdf|md)`
+const MEDIA_FILE_PATTERN = new RegExp(`${MEDIA_NAME_PATTERN}$`)
 /** O temporário de uma gravação interrompida (`<nome>.tmp-<pid>-<uuid>`): sai na limpeza junto com os arquivos. */
-const MEDIA_TEMP_PATTERN = /^Midia - (WhatsApp|Email|Pasta) - [0-9a-f]{16}\.(png|jpg|gif|webp|pdf|md)\.tmp-[\w-]{1,100}$/
+const MEDIA_TEMP_PATTERN = new RegExp(`${MEDIA_NAME_PATTERN}\\.tmp-[\\w-]{1,100}$`)
 
 const startsWith = (bytes: Uint8Array, signature: readonly number[], at = 0): boolean => bytes.length >= at + signature.length && signature.every((value, index) => bytes[at + index] === value)
 const ascii = (text: string): number[] => [...text].map((char) => char.charCodeAt(0))

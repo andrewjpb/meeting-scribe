@@ -4,6 +4,7 @@
 // resposta. Contrato 25: a pasta da conversa do Assistente leva também o WhatsApp, as automações, o guia do app e o
 // estado atual, e a resposta pode trazer ações propostas (`ChatAction`), que só rodam com o clique da pessoa.
 import type { ChatAction } from './assistant'
+import type { ChatAttachmentInfo } from './chat-attachments'
 import type { McpApproval, McpApprovalDecision } from './mcp'
 import { NAVEGADOR_FERRAMENTAS } from './navegador-ferramentas'
 import type { ChatModel } from './settings-defaults'
@@ -196,6 +197,11 @@ export interface ChatMessage {
    * cada cartão. Só as respostas do Assistente têm; as conversas criadas por uma automação nunca têm.
    */
   actions?: ChatAction[] | undefined
+  /**
+   * Contrato 196 (R9, R10): só na pergunta (`user`) da conversa do Assistente, os anexos que ela levou (nome, tipo e tamanho,
+   * nunca o caminho). Continuam valendo nas perguntas seguintes da conversa; o "Refazer" os mantém.
+   */
+  attachments?: ChatAttachmentInfo[] | undefined
 }
 
 export interface Chat {
@@ -224,7 +230,8 @@ export interface ChatListItem {
   updatedAt: string
 }
 
-export type ChatSendResult = { ok: true; chat: Chat } | { ok: false; error: 'not-found' | 'busy' | 'missing' }
+/** Contrato 196: `anexo`, um dos anexos não estava mais em preparo nesta conversa (ou a guarda não pôde levá-lo). */
+export type ChatSendResult = { ok: true; chat: Chat } | { ok: false; error: 'not-found' | 'busy' | 'missing' | 'anexo' }
 
 /** Pergunta: nova conversa (`chatId: null`) leva o escopo e o modelo escolhidos na barra do campo. */
 export interface ChatSendRequest {
@@ -234,6 +241,8 @@ export interface ChatSendRequest {
   scope?: ChatScope | undefined
   model?: ChatModel | undefined
   thinkMore?: boolean | undefined
+  /** Contrato 196 (R7, R8): os ids dos anexos em preparo, 1 a 8, só na conversa do Assistente; com eles, `text` pode ser vazio. */
+  attachments?: string[] | undefined
 }
 
 /** Renomear, trocar o escopo, o modelo ou "Pensar mais" (vale para a próxima pergunta). */
@@ -311,6 +320,12 @@ export function chatTitle(question: string): string {
   const line = question.replace(/\s+/g, ' ').trim()
   if (line.length <= CHAT_TITLE_MAX) return line
   return `${line.slice(0, CHAT_TITLE_MAX - 1).trimEnd()}…`
+}
+
+/** Contrato 196 (R8): o título da conversa nova; sem texto, "Anexos: <nomes>". */
+export function chatTitleOf(question: string, attachments: readonly Pick<ChatAttachmentInfo, 'name'>[] | undefined): string {
+  if (question.trim() || !attachments?.length) return chatTitle(question)
+  return chatTitle(`Anexos: ${attachments.map((attachment) => attachment.name).join(', ')}`)
 }
 
 /** Rótulo do passo de uma página da internet que a política do app recusou (contrato 26, CA3). */

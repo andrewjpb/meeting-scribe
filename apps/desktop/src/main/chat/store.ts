@@ -16,6 +16,8 @@
 // Contrato 153: o cartão do agente de atendimento do WhatsApp (os limites são os do atendimento).
 // Contrato 192: o modo, o "identificar" e o aceite no cartão de criar (conversa antiga abre com os padrões) e o cartão da
 // conversa (`atendimento-conversa`).
+// Contrato 196: a pergunta guarda os anexos que levou (id, nome, tipo e tamanho); conversa antiga, sem o campo, abre igual, e
+// a lista inválida some sem derrubar a conversa.
 import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -43,6 +45,7 @@ import {
   type ChatListItem,
   type ChatScope,
 } from '../../shared/chat'
+import { CHAT_ATTACHMENT_BYTES_MAX, CHAT_ATTACHMENT_ID_PATTERN, CHAT_ATTACHMENT_KINDS, CHAT_ATTACHMENT_NAME_MAX, CHAT_ATTACHMENTS_PER_QUESTION_MAX } from '../../shared/chat-attachments'
 import {
   ACTIONS_PER_MESSAGE_MAX,
   ATENDIMENTO_CARD_AVISOS,
@@ -639,6 +642,17 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
     .strict(),
 ])
 
+/** Contrato 196 (D7): um anexo da pergunta, estrito. */
+const attachmentInfoSchema = z
+  .object({
+    id: z.string().regex(CHAT_ATTACHMENT_ID_PATTERN),
+    // 200 caracteres pelo `attachmentDisplayName`, que conta por caractere; o zod conta em UTF-16 (como a guarda, o dobro).
+    name: z.string().min(1).max(CHAT_ATTACHMENT_NAME_MAX * 2),
+    kind: z.enum(CHAT_ATTACHMENT_KINDS),
+    size: z.number().int().min(0).max(CHAT_ATTACHMENT_BYTES_MAX),
+  })
+  .strict()
+
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string().max(CHAT_TEXT_MAX),
@@ -651,6 +665,7 @@ const messageSchema = z.object({
   meta: chatMetaSchema.optional(),
   model: z.enum(CHAT_MODELS).optional(),
   actions: z.array(chatActionSchema).max(ACTIONS_PER_MESSAGE_MAX).optional(),
+  attachments: z.array(attachmentInfoSchema).max(CHAT_ATTACHMENTS_PER_QUESTION_MAX).optional().catch(undefined),
 })
 
 export const chatSchema = z.object({

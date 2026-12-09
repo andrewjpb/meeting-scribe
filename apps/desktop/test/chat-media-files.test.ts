@@ -287,3 +287,22 @@ describe('cópias dos arquivos das pastas (contrato 165, CA8)', () => {
     expect(readdirSync(folder)).not.toContain(copy)
   })
 })
+
+describe('cópias dos anexos da conversa (contrato 196, CA8)', () => {
+  it('Anexo é fonte própria: o nome casa só com ela, a limpeza da Pasta não a toca e o temporário sai com ela', async () => {
+    const name = mediaFileName('Anexo', 'c1\nab', 'pdf')
+    expect(name).toMatch(/^Midia - Anexo - [0-9a-f]{16}\.pdf$/)
+    expect(isMediaFile(name, 'Anexo')).toBe(true)
+    expect(isMediaFile(name, 'Pasta')).toBe(false)
+    expect(isMediaFile(name)).toBe(true)
+    expect(isMediaFile('Midia - Outra - 0123456789abcdef.pdf')).toBe(false)
+    expect(isMediaFile('Midia - Outra - 0123456789abcdef.pdf', 'Anexo')).toBe(false)
+    writeFileSync(join(dir, name), 'x')
+    const temp = `${mediaFileName('Anexo', 'c1\ncd', 'pdf')}.tmp-1-x`
+    writeFileSync(join(dir, temp), 'x')
+    expect(await clearMediaFiles(dir, 'Pasta')).toBe(0)
+    expect(readdirSync(dir).sort()).toEqual([name, temp].sort())
+    expect(await clearMediaFiles(dir, 'Anexo')).toBe(2)
+    expect(readdirSync(dir)).toEqual([])
+  })
+})

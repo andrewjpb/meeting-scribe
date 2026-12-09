@@ -1933,6 +1933,16 @@ function createAppServices(userData: string): AppServices {
       ],
       endTurn: (turn, outcome) => emailTools.organizer?.endTurn(turn, outcome) ?? Promise.resolve(),
     },
+    // Contrato 196: os anexos enviados vão à pasta da conversa a cada pergunta; o áudio só é transcrito no envio (N5).
+    attachments: {
+      claim: (fromKey, toChatId, ids) => chatAttachments.claim(fromKey, toChatId, ids),
+      sent: (chatId) => chatAttachments.sent(chatId),
+      bytes: (chatId, id) => chatAttachments.bytes(chatId, id),
+      text: (chatId, id) => chatAttachments.text(chatId, id),
+      saveText: (chatId, id, text, estado) => chatAttachments.saveText(chatId, id, text, estado),
+      dropChat: (chatId) => chatAttachments.dropChat(chatId),
+      transcribe: (bytes) => fileTranscriber.transcribe(bytes),
+    },
     settings,
     meetings,
     locate: () => claude.locate(),

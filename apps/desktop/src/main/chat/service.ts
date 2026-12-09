@@ -36,6 +36,12 @@
 // Contrato 149 (CA13): no turno em que uma ferramenta de mídia devolveu resultado, ou em que a IA leu um arquivo de mídia
 // da pasta, as ferramentas que mudam (`changes`) ou criam (`creates`) algo não rodam: o modelo recebe a recusa e pede à
 // pessoa que confirme numa nova pergunta. As de leitura continuam.
+//
+// Contrato 196: a pergunta da conversa do Assistente pode levar anexos (os ids do que está em preparo na guarda, com o texto
+// vazio quando há ao menos um). Antes de gravar, a guarda os passa a enviados (`claim`, tudo ou nada); a pergunta guarda o
+// nome, o tipo e o tamanho. A cada pergunta, os enviados da conversa vão à pasta dela (`attachment-turn.ts`) e a linha dos
+// anexos vai no fim do texto que o modelo recebe; o texto gravado, o pedido da ferramenta e a pergunta do `extract`
+// continuam só o da pessoa. A pergunta com anexo começa como a que já viu mídia (D8). Excluir a conversa leva os anexos.
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ACTIONS_PER_MESSAGE_MAX, withoutActionBlocks, type ChatAction } from '../../shared/assistant'
@@ -45,6 +51,7 @@ import {
   CHAT_TITLE_MAX,
   chatSourcesOf,
   chatTitle,
+  chatTitleOf,
   chatWhatsAppModeOf,
   type Chat,
   type ChatDetail,
@@ -58,6 +65,7 @@ import {
   type ChatSendResult,
   type ChatStep,
 } from '../../shared/chat'
+import { CHAT_ATTACHMENT_ID_PATTERN, CHAT_ATTACHMENTS_PER_QUESTION_MAX, type ChatAttachmentInfo } from '../../shared/chat-attachments'
 import type { ClaudeLocateResult } from '../../shared/claude-cli'
 import { CHAT_MODELS, type ChatModel, type ClaudeTransport } from '../../shared/settings-defaults'
 import { MCP_APPROVAL_DECISIONS } from '../../shared/mcp'
@@ -70,6 +78,8 @@ import type { SpawnClaude, Timers } from '../claude-cli/translator'
 import type { MeetingsStore } from '../meetings/store'
 import type { SettingsStore } from '../settings/store'
 import { actionsHistory } from './actions'
+import { historyAttachmentsLine, prepareAttachmentsTurn, questionForModel } from './attachment-turn'
+import type { ChatAttachmentsForService } from './attachments'
 import { toolCallOf, toolFollowUp, TOOL_ROUNDS_MAX, toolsInstructions, withoutToolCalls, type AssistantTool, type ToolResult } from './tools'
 import { scopeMeetingIds, type ChatCorpus } from './corpus'
 import { chatIdSchema, chatScopeSchema, type ChatStore } from './store'
@@ -123,6 +133,11 @@ export interface ChatServiceDeps {
     /** Contrato 56: o turno terminou (`stopped`: "Parar", conversa excluída ou erro no meio); antes de gravar a resposta. */
     endTurn?: (turn: { chatId: string; turnId: string }, outcome: 'done' | 'stopped') => Promise<void>
   }
+  /**
+   * Contrato 196: a guarda dos anexos da pergunta (contrato 195) e o transcritor do áudio anexado, que só roda quando a
+   * pergunta é enviada. Sem ela, a pergunta com anexo é recusada.
+   */
+  attachments?: ChatAttachmentsForService & { transcribe(bytes: Uint8Array): Promise<string> }
   settings: Pick<SettingsStore, 'get'>
   meetings: Pick<MeetingsStore, 'get' | 'list'>
   /** "Copiar" de uma resposta (a área de transferência do main). */
@@ -193,16 +208,30 @@ const questionSchema = z
   .string()
   .max(CHAT_TEXT_MAX)
   .refine((value) => value.trim() !== '')
-const sendSchema = z
-  .object({
-    chatId: chatIdSchema.nullable(),
-    meetingId: z.string().min(1).max(200).nullable(),
-    text: questionSchema,
-    scope: chatScopeSchema.optional(),
-    model: z.enum(CHAT_MODELS).optional(),
-    thinkMore: z.boolean().optional(),
-  })
-  .strict()
+/**
+ * Contrato 196 (R7, R8): com anexos (1 a 8 ids, só na conversa do Assistente e só com a guarda), o texto pode ser vazio; sem
+ * eles, vale o `questionSchema` de sempre.
+ */
+function sendSchemaOf(attachmentsOn: boolean) {
+  return z
+    .object({
+      chatId: chatIdSchema.nullable(),
+      meetingId: z.string().min(1).max(200).nullable(),
+      text: z.string().max(CHAT_TEXT_MAX),
+      scope: chatScopeSchema.optional(),
+      model: z.enum(CHAT_MODELS).optional(),
+      thinkMore: z.boolean().optional(),
+      attachments: z.array(z.string().regex(CHAT_ATTACHMENT_ID_PATTERN)).min(1).max(CHAT_ATTACHMENTS_PER_QUESTION_MAX).optional(),
+    })
+    .strict()
+    .superRefine((value, context) => {
+      if (!value.attachments && !questionSchema.safeParse(value.text).success) context.addIssue({ code: 'custom', path: ['text'], message: 'pergunta vazia' })
+      if (!value.attachments) return
+      if (value.meetingId !== null) context.addIssue({ code: 'custom', path: ['attachments'], message: 'anexo só na conversa do Assistente' })
+      if (new Set(value.attachments).size !== value.attachments.length) context.addIssue({ code: 'custom', path: ['attachments'], message: 'anexo repetido' })
+      if (!attachmentsOn) context.addIssue({ code: 'custom', path: ['attachments'], message: 'sem a guarda dos anexos' })
+    })
+}
 const updateSchema = z
   .object({
     id: chatIdSchema,
@@ -219,6 +248,9 @@ const updateSchema = z
 const redoSchema = z.object({ id: chatIdSchema, text: questionSchema.optional() }).strict()
 const copySchema = z.object({ id: chatIdSchema, index: z.number().int().min(0).max(10_000) }).strict()
 const approvalSchema = z.object({ chatId: chatIdSchema, id: z.string().regex(/^mcp-\d{1,9}$/), decision: z.enum(MCP_APPROVAL_DECISIONS) }).strict()
+
+/** Contrato 196: a pergunta com a linha dos anexos, para o histórico reenviado (só a linha, quando não há texto). */
+const withAttachmentsLine = (text: string, attachments: readonly ChatAttachmentInfo[]): string => (text ? `${text}\n\n${historyAttachmentsLine(attachments)}` : historyAttachmentsLine(attachments))
 
 const sameScope = (a: ChatScope, b: ChatScope): boolean =>
   a.kind === b.kind &&
@@ -276,6 +308,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
   const timers = deps.timers ?? defaultTimers
   const leaveMs = deps.leaveMs ?? CHAT_LEAVE_MS
   const sessions = new Map<string, Session>()
+  const sendSchema = sendSchemaOf(deps.attachments !== undefined)
   /** Conversas com pergunta em andamento antes de o processo existir (procura do `claude`, acervo). */
   const starting = new Set<string>()
 
@@ -447,7 +480,13 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
 
   async function answer(chat: Chat, question: string, session: Session): Promise<void> {
     // Contrato 25: os cartões propostos vão no histórico (o Claude sabe o que já foi criado ou enviado).
-    const history = chat.messages.slice(0, -1).map(({ role, text, actions }) => ({ role, text: actions?.length ? `${text}\n\n${actionsHistory(actions)}`.trim() : text }))
+    // Contrato 196: e a pergunta com anexos leva a linha deles (o processo novo sabe o que foi anexado onde).
+    const history = chat.messages.slice(0, -1).map(({ role, text, actions, attachments }) => {
+      const said = role === 'user' && attachments?.length ? withAttachmentsLine(text, attachments) : text
+      return { role, text: actions?.length ? `${said}\n\n${actionsHistory(actions)}`.trim() : said }
+    })
+    // Contrato 196: os anexos desta pergunta (a última da pessoa na conversa).
+    const attached = chat.messages.findLast((message) => message.role === 'user')?.attachments ?? []
     // Contrato 25: as fontes do app de agora na pasta da conversa, antes de a pergunta sair. Fonte que falha fica de fora.
     if (session.assistant && session.scope && deps.assistant) {
       await deps.assistant.prepare(session.scope, chat.scope).catch((error: unknown) => deps.log?.(`[assistente] fontes: ${error instanceof Error ? error.message : String(error)}`))
@@ -477,7 +516,8 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     let earlier = ''
     // Contrato 149 (CA13): a pergunta viu mídia (a ferramenta de mídia devolveu algo, ou a IA leu um arquivo de mídia da
     // pasta): daí em diante, nenhuma ferramenta que muda ou cria algo roda neste turno.
-    let mediaSeen = false
+    // Contrato 196 (D8): a pergunta com anexo começa como a que já viu mídia (o anexo também é material).
+    let mediaSeen = attached.length > 0
     const onDetail = (detail: ChatDetail): void => {
       if (detail.type === 'step' && isMediaReadStep(detail.step)) mediaSeen = true
       if (detail.type === 'step') {
@@ -517,7 +557,22 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     }
 
     async function respond(): Promise<void> {
-      let result: ChatAnswer = await session.claude.ask(question, history, onProgress, onDetail)
+      // Contrato 196 (D6): os anexos enviados da conversa na pasta dela e a linha deles no fim da pergunta. Fora do limite de
+      // mídias das ferramentas: eles já são limitados a 8 por pergunta e foram escolhidos pela pessoa.
+      let asked = question
+      if (session.assistant && session.scope && deps.attachments) {
+        const turnAttachments = await prepareAttachmentsTurn({
+          folder: session.scope,
+          chatId: chat.id,
+          current: attached,
+          deps: deps.attachments,
+          onStep: (step) => onDetail({ type: 'step', step }),
+        })
+        if (turnAttachments.failed) deps.log?.(`[assistente] anexos: ${turnAttachments.failed} não chegaram inteiros ao modelo`)
+        asked = questionForModel(question, turnAttachments.block)
+        if (session.cancelled) return
+      }
+      let result: ChatAnswer = await session.claude.ask(asked, history, onProgress, onDetail)
       // Contrato 45 (CA7): o pedido de uma ferramenta do app no fim da resposta roda aqui (só leitura) e a resposta
       // continua na mesma sessão, com o arquivo do resultado na pasta. Até `TOOL_ROUNDS_MAX` rodadas; contrato 56: o turno
       // que chama uma ferramenta com `rounds` (organizar o email) passa a ter até essas.
@@ -555,7 +610,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
           result = { ok: false, error: 'stopped', text: '' }
           break
         }
-        result = await session.claude.ask(toolFollowUp(call.tool.name, done), [...history, { role: 'user', text: question }], onProgress, onDetail)
+        result = await session.claude.ask(toolFollowUp(call.tool.name, done), [...history, { role: 'user', text: attached.length ? withAttachmentsLine(question, attached) : question }], onProgress, onDetail)
       }
       if (session.cancelled) return
       if (earlier) result = { ...result, text: joined(result.text) }
@@ -629,7 +684,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     },
 
     async send(request) {
-      const { chatId, meetingId, text, scope, model, thinkMore } = sendSchema.parse(request)
+      const { chatId, meetingId, text, scope, model, thinkMore, attachments } = sendSchema.parse(request)
       const question = text.trim()
       // Marcada antes do primeiro `await`: duas perguntas seguidas na mesma conversa nunca correm juntas.
       const id = chatId ?? newId()
@@ -661,7 +716,16 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         if (chat.meetingId && !(await deps.meetings.get(chat.meetingId))) return { ok: false, error: 'missing' }
         const session = await openSession(chat, found.path)
         if (!session) return { ok: false, error: 'missing' }
-        const asked: ChatMessage = { role: 'user', text: question, at: stamp() }
+        // Contrato 196 (D7): os anexos passam a enviados antes de a pergunta ser gravada, todos ou nenhum. A guarda que não
+        // levou (um id fora do preparo, índice ilegível, disco) recusa a pergunta inteira: nada é gravado.
+        const claimed = attachments && deps.attachments ? await deps.attachments.claim(chatId ?? null, id, attachments).catch(() => null) : undefined
+        if (claimed === null) {
+          if (!chatId) end(id, session)
+          return { ok: false, error: 'anexo' }
+        }
+        const asked: ChatMessage = { role: 'user', text: question, at: stamp(), ...(claimed?.length ? { attachments: claimed } : {}) }
+        // A conversa nova só com anexos ganha o título "Anexos: <nomes>".
+        if (!chatId) chat = { ...chat, title: chatTitleOf(question, claimed) }
         const prepared = chat
         // Relida na fila: um título trocado entre a leitura de cima e aqui não se perde.
         const saved = await deps.store.mutate(id, (current) => {
@@ -670,6 +734,8 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         })
         if (!saved) {
           end(id, session)
+          // A conversa não existe (apagada no meio, ou a nova que não foi gravada): os anexos levados vão junto.
+          if (claimed?.length) await deps.attachments?.dropChat(id).catch(() => deps.log?.('[assistente] anexos: a guarda da conversa não foi apagada'))
           return { ok: false, error: 'missing' }
         }
         start(saved, question, session)
@@ -724,11 +790,13 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         const session = await openSession(chat, found.path)
         if (!session) return { ok: false, error: 'missing' }
         const asking: ChatMessage = { role: 'user', text: question, at: stamp() }
-        // Relida na fila: corta a partir da última pergunta da conversa como está agora.
+        // Relida na fila: corta a partir da última pergunta da conversa como está agora. Contrato 196 (D7): a pergunta
+        // refeita leva os anexos dela, com ou sem o texto novo.
         const saved = await deps.store.mutate(id, (current) => {
           if (!current) return null
           const at = current.messages.findLastIndex((message) => message.role === 'user')
-          return at === -1 ? null : { ...current, messages: [...current.messages.slice(0, at), asking] }
+          const attached = current.messages[at]?.attachments
+          return at === -1 ? null : { ...current, messages: [...current.messages.slice(0, at), attached?.length ? { ...asking, attachments: attached } : asking] }
         })
         if (!saved) {
           end(id, session)
@@ -788,7 +856,10 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         end(id, session)
         await session.answering
       }
-      return deps.store.remove(id)
+      const removed = await deps.store.remove(id)
+      // Contrato 196 (R10): a conversa apagada leva os anexos dela.
+      if (removed) await deps.attachments?.dropChat(id).catch(() => deps.log?.('[assistente] anexos: a guarda da conversa não foi apagada'))
+      return removed
     },
 
     async removeMeeting(meetingId) {
