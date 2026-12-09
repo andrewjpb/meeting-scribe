@@ -22,6 +22,10 @@
 // (`openNewWithText`), para outra tela abrir o Assistente com o pedido começado ("No board "Minha semana", ").
 //
 // Contrato 154: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento, pelo main.
+//
+// Contrato 197: os anexos em preparo de cada conversa (os chips da faixa do campo), por `viewKey`: ficam aqui, e não na
+// tela, para voltarem ao reabrir a conversa. Os bytes vão ao main pelo `scribe:chat-attach-add`; o clipe abre o seletor no
+// main (`scribe:chat-attach-pick`). A pergunta leva só os ids.
 import { create } from 'zustand'
 import type { ChatActionAtendimentoRequest, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
 import {
@@ -35,9 +39,12 @@ import {
   type ChatSendResult,
   type ChatStep,
 } from '@shared/chat'
+import type { ChatAttachAddResult } from '@shared/chat-attachments'
+import { isLockedError } from '@shared/lock'
 import type { McpApproval, McpApprovalDecision } from '@shared/mcp'
 import type { ChatModel } from '@shared/settings-defaults'
 import { rereadWhenUnlocked } from '../../app/lockStore'
+import { countedAttachments, preCheck, type PendingAttachment } from './attachmentsInput'
 
 /** Chave da lista: `all` na tela "Assistente", o id da reunião na aba do detalhe. */
 export const listKey = (meetingId: string | null): string => meetingId ?? 'all'
@@ -93,12 +100,25 @@ interface ChatState {
   failures: Record<string, string>
   /** Contrato 187: o texto que o campo da conversa nova recebe uma vez (por lista); o `ChatConversation` consome. */
   initialText: Record<string, string>
+  /** Contrato 197: os chips da faixa de anexos do campo, por `viewKey`. */
+  pendingAttachments: Record<string, PendingAttachment[]>
   checkClaude: () => Promise<void>
   loadList: (meetingId: string | null) => Promise<void>
   open: (id: string) => Promise<void>
   select: (meetingId: string | null, id: string | null) => void
-  /** Manda a pergunta; devolve o id da conversa (nova ou a mesma) ou `null` se nada foi enviado. */
-  send: (chatId: string | null, meetingId: string | null, text: string) => Promise<string | null>
+  /**
+   * Manda a pergunta; devolve o id da conversa (nova ou a mesma) ou `null` se nada foi enviado. Contrato 197: com
+   * `attachmentIds`, os anexos prontos vão junto (só os ids) e, enviada, os chips deles saem da faixa.
+   */
+  send: (chatId: string | null, meetingId: string | null, text: string, attachmentIds?: readonly string[]) => Promise<string | null>
+  /** Contrato 197: arquivos soltos ou colados; cada um vira chip "conferindo…" na hora e o resultado do main depois. */
+  attachFiles: (chatId: string | null, meetingId: string | null, files: readonly File[]) => Promise<void>
+  /** Contrato 197: o clipe; o seletor do Mac abre no main (um por vez por conversa). */
+  pickFiles: (chatId: string | null, meetingId: string | null) => Promise<void>
+  /** Contrato 197: o `X` de um chip; o pronto sai também do main. */
+  removeAttachment: (chatId: string | null, meetingId: string | null, localId: string) => Promise<void>
+  /** Contrato 197: tira os chips recusados da faixa (no envio). */
+  clearRefused: (key: string) => void
   stop: (id: string) => Promise<void>
   remove: (id: string, meetingId: string | null) => Promise<void>
   /** Escopo ou modelo da conversa nova (antes da primeira pergunta). */
@@ -146,6 +166,12 @@ interface ChatState {
 }
 
 let listening = false
+
+/** Contrato 197: o id de cada chip na tela (nunca vai ao main). */
+let nextAttachment = 0
+const attachmentLocalId = (): string => `anexo-${++nextAttachment}`
+/** Contrato 197: as conversas com o seletor do clipe aberto (o clique duplo não abre outro). */
+const picking = new Set<string>()
 
 const without = <T>(record: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([name]) => name !== key))
 
@@ -196,7 +222,15 @@ export const useChat = create<ChatState>()((set, get) => {
   const accept = (result: ChatSendResult, key: string, meetingId: string | null, selectedBefore: string | null | undefined): string | null => {
     if (!result.ok) {
       if (result.error === 'not-found') set({ claude: 'not-found' })
-      const reason = result.error === 'busy' ? 'Espere a resposta terminar.' : result.error === 'missing' ? 'Esta conversa não existe mais.' : 'Configure o Claude CLI em Configurações.'
+      const reason =
+        result.error === 'busy'
+          ? 'Espere a resposta terminar.'
+          : result.error === 'missing'
+            ? 'Esta conversa não existe mais.'
+            : // Contrato 197: um anexo não está mais em preparo no main; os chips ficam na faixa.
+              result.error === 'anexo'
+              ? 'Um anexo não está mais disponível. Anexe de novo.'
+              : 'Configure o Claude CLI em Configurações.'
       set((state) => ({ failures: { ...state.failures, [key]: reason } }))
       return null
     }
@@ -225,6 +259,26 @@ export const useChat = create<ChatState>()((set, get) => {
   /** A conversa que o main gravou com o estado novo de um cartão. */
   const keepChat = (chat: Chat): void => set((state) => ({ chats: { ...state.chats, [chat.id]: chat } }))
 
+  /** Contrato 197: troca a faixa de uma conversa; vazia, a chave sai. */
+  const setPending = (key: string, change: (list: PendingAttachment[]) => PendingAttachment[]): void =>
+    set((state) => {
+      const next = change(state.pendingAttachments[key] ?? [])
+      return { pendingAttachments: next.length ? { ...state.pendingAttachments, [key]: next } : without(state.pendingAttachments, key) }
+    })
+  /** Contrato 197: o chip que conferia vira o resultado do main (`null`: some). Tirado enquanto conferia, o anexo sai do main. */
+  const settle = (key: string, chatId: string | null, localId: string, next: PendingAttachment | null): void => {
+    if (!(get().pendingAttachments[key] ?? []).some((item) => item.localId === localId)) {
+      if (next?.state === 'pronto') void window.__scribeApi.invoke('scribe:chat-attach-remove', { chatId, id: next.id }).catch(() => undefined)
+      return
+    }
+    setPending(key, (list) => list.flatMap((item) => (item.localId !== localId ? [item] : next ? [next] : [])))
+  }
+  /** Contrato 197: o resultado do main como chip. */
+  const chipOf = (localId: string, name: string, size: number | null, result: ChatAttachAddResult): PendingAttachment =>
+    result.ok
+      ? { localId, id: result.attachment.id, name: result.attachment.name, size: result.attachment.size, kind: result.attachment.kind, state: 'pronto' }
+      : { localId, name, size, state: 'recusado', error: result.error }
+
   return {
     claude: 'checking',
     defaultModel: 'sonnet',
@@ -233,6 +287,7 @@ export const useChat = create<ChatState>()((set, get) => {
     answers: {},
     drafts: {},
     initialText: {},
+    pendingAttachments: {},
     sending: {},
     redoing: {},
     selected: {},
@@ -281,7 +336,7 @@ export const useChat = create<ChatState>()((set, get) => {
 
     select: (meetingId, id) => set((state) => ({ selected: { ...state.selected, [listKey(meetingId)]: id } })),
 
-    send: async (chatId, meetingId, text) => {
+    send: async (chatId, meetingId, text, attachmentIds = []) => {
       listen()
       const key = viewKey(chatId, meetingId)
       if (get().sending[key] !== undefined) return null
@@ -296,8 +351,12 @@ export const useChat = create<ChatState>()((set, get) => {
         const extra = chatId
           ? {}
           : { ...(meetingId ? meetingScope : { scope: draft.scope }), ...(draft.model ? { model: draft.model } : {}), ...(draft.thinkMore ? { thinkMore: true } : {}) }
-        const result = await window.__scribeApi.invoke('scribe:chat-send', { chatId, meetingId, text, ...extra })
-        return accept(result, key, meetingId, chatId ? chatId : selectedBefore)
+        const attachments = attachmentIds.length ? { attachments: [...attachmentIds] } : {}
+        const result = await window.__scribeApi.invoke('scribe:chat-send', { chatId, meetingId, text, ...extra, ...attachments })
+        const id = accept(result, key, meetingId, chatId ? chatId : selectedBefore)
+        // Enviada: os chips que foram saem da faixa (vazia, a chave sai; os que chegaram enquanto ela ia ficam).
+        if (id && attachmentIds.length) setPending(key, (list) => list.filter((item) => item.state !== 'pronto' || !attachmentIds.includes(item.id)))
+        return id
       } catch {
         set((state) => ({ failures: { ...state.failures, [key]: 'Não foi possível enviar a pergunta.' } }))
         return null
@@ -305,6 +364,68 @@ export const useChat = create<ChatState>()((set, get) => {
         set((state) => ({ sending: without(state.sending, key) }))
       }
     },
+
+    attachFiles: async (chatId, meetingId, files) => {
+      const key = viewKey(chatId, meetingId)
+      const checks = preCheck(files, countedAttachments(get().pendingAttachments[key] ?? []))
+      const chips = files.map((file, index): PendingAttachment => {
+        const check = checks[index] ?? 'ok'
+        const localId = attachmentLocalId()
+        return check === 'ok' ? { localId, name: file.name, size: file.size, kind: null, state: 'conferindo' } : { localId, name: file.name, size: file.size, state: 'recusado', error: check }
+      })
+      setPending(key, (list) => [...list, ...chips])
+      // Um por vez: o main confere o limite de 8 na ordem em que chegam.
+      for (const [index, file] of files.entries()) {
+        const chip = chips[index]
+        if (chip?.state !== 'conferindo') continue
+        let bytes: Uint8Array
+        try {
+          bytes = new Uint8Array(await file.arrayBuffer())
+        } catch {
+          settle(key, chatId, chip.localId, { localId: chip.localId, name: file.name, size: file.size, state: 'recusado', error: 'ilegivel' })
+          continue
+        }
+        try {
+          const result = await window.__scribeApi.invoke('scribe:chat-attach-add', { chatId, name: file.name, bytes })
+          settle(key, chatId, chip.localId, chipOf(chip.localId, file.name, file.size, result))
+        } catch (error) {
+          // Bloqueado (N4): a recusa do canal não deixa chip.
+          settle(key, chatId, chip.localId, isLockedError(error) ? null : { localId: chip.localId, name: file.name, size: file.size, state: 'recusado', error: 'falhou' })
+        }
+      }
+    },
+
+    pickFiles: async (chatId, meetingId) => {
+      const key = viewKey(chatId, meetingId)
+      if (picking.has(key)) return
+      picking.add(key)
+      try {
+        const picked = await window.__scribeApi.invoke('scribe:chat-attach-pick', { chatId })
+        // `null`: a pessoa cancelou.
+        if (!picked) return
+        const chips = picked.items.map((item) => chipOf(attachmentLocalId(), item.name, item.size, item.result))
+        setPending(key, (list) => [...list, ...chips])
+      } catch {
+        // Bloqueado ou o seletor não abriu: a faixa fica como estava.
+      } finally {
+        picking.delete(key)
+      }
+    },
+
+    removeAttachment: async (chatId, meetingId, localId) => {
+      const key = viewKey(chatId, meetingId)
+      const chip = (get().pendingAttachments[key] ?? []).find((item) => item.localId === localId)
+      if (!chip) return
+      setPending(key, (list) => list.filter((item) => item.localId !== localId))
+      if (chip.state !== 'pronto') return
+      try {
+        await window.__scribeApi.invoke('scribe:chat-attach-remove', { chatId, id: chip.id })
+      } catch {
+        // O preparo que sobrar sai na próxima abertura do app.
+      }
+    },
+
+    clearRefused: (key) => setPending(key, (list) => list.filter((item) => item.state !== 'recusado')),
 
     stop: async (id) => {
       try {
@@ -326,6 +447,7 @@ export const useChat = create<ChatState>()((set, get) => {
         return {
           chats: without(state.chats, id),
           answers: without(state.answers, id),
+          pendingAttachments: without(state.pendingAttachments, id),
           lists: { ...state.lists, [key]: (state.lists[key] ?? []).filter((item) => item.id !== id) },
           selected: state.selected[key] === id ? { ...state.selected, [key]: null } : state.selected,
         }
