@@ -3,6 +3,7 @@
 import type { AssistantFolder } from './assistant-folders'
 import type { EmailPollMinutes } from './email'
 import type { ClaudeConnectorPrefs } from './mcp'
+import { WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from './whatsapp-ritmo'
 
 export const LANGUAGE_CODES = ['pt', 'en', 'es', 'ja', 'ko', 'zh'] as const
 export const THEME_SETTINGS = ['system', 'light', 'dark'] as const
@@ -285,6 +286,11 @@ export interface AppSettings {
   /** Contrato 182 (D8): o id do último board aberto; ⌘⇧B e o item Boards sem id abrem esse. Sem tela. */
   boardsUltimoAberto: string | null
   // fim 182
+  /**
+   * Contrato 202 (D1): o ritmo padrão das respostas automáticas no WhatsApp (Configurações › Contas). Só muda pelo canal
+   * `scribe:whatsapp-ritmo-save`, que valida os limites no main.
+   */
+  whatsappRitmo: WhatsAppRitmoSettings
 }
 
 /**
@@ -292,8 +298,18 @@ export interface AppSettings {
  * confirmar. `claudePath` também: só o main grava, depois de `claude --version` responder naquele caminho.
  * `audioFolder` só muda pelo diálogo nativo do main: o renderer não escolhe onde o app escreve.
  * `brandLogo` também: só o main grava, depois de conferir e copiar a imagem escolhida no diálogo.
+ * `whatsappRitmo` (contrato 202) também: só pelo canal próprio, `scribe:whatsapp-ritmo-save`.
+ * A lista é uma só (`SETTINGS_MAIN_ONLY_KEYS`): o tipo e quem monta um patch a partir das configurações inteiras (o
+ * smoke volta aos padrões assim) tiram os mesmos campos.
  */
-export type SettingsPatch = Partial<Omit<AppSettings, 'translationModel' | 'claudePath' | 'audioFolder' | 'brandLogo'>>
+export const SETTINGS_MAIN_ONLY_KEYS = ['translationModel', 'claudePath', 'audioFolder', 'brandLogo', 'whatsappRitmo'] as const satisfies readonly (keyof AppSettings)[]
+export type SettingsPatch = Partial<Omit<AppSettings, (typeof SETTINGS_MAIN_ONLY_KEYS)[number]>>
+
+/** As configurações inteiras sem os campos que só o main grava: o que cabe num `scribe:settings-update`. */
+export function settingsSemCamposDoMain(settings: AppSettings): SettingsPatch {
+  const fora: readonly string[] = SETTINGS_MAIN_ONLY_KEYS
+  return Object.fromEntries(Object.entries(settings).filter(([key]) => !fora.includes(key))) as SettingsPatch
+}
 
 export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   translationEnabled: true,
@@ -363,6 +379,7 @@ export const DEFAULT_SETTINGS: Readonly<AppSettings> = Object.freeze({
   // 182: boards
   boardsUltimoAberto: null,
   // fim 182
+  whatsappRitmo: WHATSAPP_RITMO_DEFAULTS as WhatsAppRitmoSettings,
 })
 
 /** Prefixo do modelo gravado na reunião quando a tradução veio do Claude CLI (`claude-cli:haiku`). */

@@ -1,5 +1,5 @@
 // Agendador do atendimento no WhatsApp (contrato 140): só a lógica de tempo. Decide se uma mensagem que chega vira
-// resposta agendada (atraso sorteado entre `delayMinMinutes` e `delayMaxMinutes`), reagenda quando chega outra da mesma
+// resposta agendada (atraso sorteado entre `delayMinSeconds` e `delayMaxSeconds`, contrato 202), reagenda quando chega outra da mesma
 // conversa (com teto de 2 × `delayMax` desde a primeira) e conta as respostas na última hora, por conversa e no total.
 // Módulo puro: relógio, temporizador e sorteio chegam injetados. Não lê o store, não chama modelo e não envia (contrato
 // 141). Pendências ficam só na memória e se perdem ao fechar o app, como pede a spec.
@@ -11,8 +11,14 @@ export { isWithinHours }
 /** Teto de respostas automáticas somando todas as conversas, na última hora. */
 export const GLOBAL_MAX_PER_HOUR = 30
 
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
+/**
+ * Contrato 202 (D13): no smoke, o atraso sorteado passa em 1/60 do tempo (2 a 5 min viram 2 a 5 s). Nunca as janelas
+ * de contagem; não entra em configuração, canal nem tela.
+ */
+export const ATENDIMENTO_SMOKE_TIME_SCALE = 1 / 60
+
+const SECOND = 1000
+const HOUR = 60 * 60 * SECOND
 
 export type SchedulerDeps = {
   /** Agora, em ms. */
@@ -23,6 +29,8 @@ export type SchedulerDeps = {
   random: () => number
   /** Hora de responder: os ids pendentes da conversa, na ordem de chegada. */
   onDue: (chatId: string, pendingIds: string[]) => void
+  /** Contrato 202 (D13): multiplica só o atraso sorteado (e o teto dele); padrão 1. */
+  timeScale?: number
 }
 
 export type IncomingSkipReason = 'disabled' | 'paused' | 'paused-all' | 'out-of-hours' | 'rate-limited' | 'group'
@@ -105,8 +113,9 @@ export function createAtendimentoScheduler(deps: SchedulerDeps): AtendimentoSche
       if (!isWithinHours(binding.hours, new Date(now))) return skipped('out-of-hours')
       if (!canSend(chatId, binding.maxPerHour)) return skipped('rate-limited')
 
-      const min = binding.delayMinMinutes * MINUTE
-      const max = binding.delayMaxMinutes * MINUTE
+      const scale = deps.timeScale ?? 1
+      const min = Math.round(binding.delayMinSeconds * SECOND * scale)
+      const max = Math.round(binding.delayMaxSeconds * SECOND * scale)
       const previous = pendings.get(chatId)
       if (previous) deps.clearTimer(previous.handle)
       const firstAt = previous?.firstAt ?? now

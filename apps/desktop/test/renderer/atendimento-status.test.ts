@@ -110,7 +110,7 @@ describe('formulário do painel', () => {
     const draft = bindingDraft(undefined, 'a1')
     expect(draft).toMatchObject({ agentId: 'a1', enabled: true, mode: 'draft', delayMin: '2', delayMax: '5', typing: true, identify: false, hoursMode: 'always', maxPerHour: '6', pause: '60' })
     expect(bindingProblems(draft)).toEqual({})
-    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 5, typing: true, identify: false, media: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
+    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', ritmo: 'padrao', delayMinSeconds: 120, delayMaxSeconds: 300, typing: true, identify: false, media: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
     expect(draft.media).toBe(false)
   })
 

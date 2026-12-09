@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createAtendimentoScheduler, GLOBAL_MAX_PER_HOUR, isWithinHours, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
+import { ATENDIMENTO_SMOKE_TIME_SCALE, createAtendimentoScheduler, GLOBAL_MAX_PER_HOUR, isWithinHours, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
 import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoBinding } from '../src/shared/atendimento'
 
 const MINUTE = 60_000
@@ -75,13 +75,25 @@ describe('agendador do atendimento (contrato 140)', () => {
     expect(result.dueAt).toBeGreaterThan(START + 4 * MINUTE)
 
     const fixed = fakeDeps(0.7)
-    expect(createAtendimentoScheduler(fixed.deps).onIncoming(incoming('m1', { delayMinMinutes: 3, delayMaxMinutes: 3 }))).toEqual({ status: 'scheduled', dueAt: START + 3 * MINUTE })
+    expect(createAtendimentoScheduler(fixed.deps).onIncoming(incoming('m1', { delayMinSeconds: 180, delayMaxSeconds: 180 }))).toEqual({ status: 'scheduled', dueAt: START + 3 * MINUTE })
+  })
+
+  it('contrato 202, CA11: o atraso em segundos; a escala do smoke multiplica só o atraso sorteado', () => {
+    const plain = fakeDeps(0)
+    const normal = createAtendimentoScheduler(plain.deps).onIncoming(incoming('m1', { delayMinSeconds: 60, delayMaxSeconds: 180 }))
+    expect(normal.status === 'scheduled' ? normal.dueAt - START : null).toBe(60_000)
+
+    const scaled = fakeDeps(0)
+    const smoke = createAtendimentoScheduler({ ...scaled.deps, timeScale: ATENDIMENTO_SMOKE_TIME_SCALE }).onIncoming(incoming('m1', { delayMinSeconds: 60, delayMaxSeconds: 180 }))
+    expect(smoke.status === 'scheduled' ? smoke.dueAt - START : null).toBe(1000)
+    expect(scaled.created).toEqual([1000])
+    expect(ATENDIMENTO_SMOKE_TIME_SCALE).toBe(1 / 60)
   })
 
   it('CA2: atraso zero passa pelo temporizador com 0 ms, nunca de forma síncrona', () => {
     const fake = fakeDeps(0.5)
     const scheduler = createAtendimentoScheduler(fake.deps)
-    expect(scheduler.onIncoming(incoming('m1', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(scheduler.onIncoming(incoming('m1', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
     expect(fake.due).toEqual([])
     expect(fake.created).toEqual([0])
     fake.advance(0)
@@ -131,8 +143,8 @@ describe('agendador do atendimento (contrato 140)', () => {
 
     const zero = fakeDeps(0.5)
     const immediate = createAtendimentoScheduler(zero.deps)
-    expect(immediate.onIncoming(incoming('z1', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
-    expect(immediate.onIncoming(incoming('z2', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(immediate.onIncoming(incoming('z1', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(immediate.onIncoming(incoming('z2', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
     zero.advance(0)
     expect(zero.due).toEqual([{ chatId: '5511999990000@c.us', ids: ['z1', 'z2'], at: START }])
   })
@@ -142,7 +154,7 @@ describe('agendador do atendimento (contrato 140)', () => {
     const scheduler = createAtendimentoScheduler(fake.deps)
     scheduler.onIncoming(incoming('a1', {}, false, 'a@c.us'))
     fake.advance(MINUTE)
-    scheduler.onIncoming(incoming('b1', { delayMinMinutes: 5, delayMaxMinutes: 5 }, false, 'b@c.us'))
+    scheduler.onIncoming(incoming('b1', { delayMinSeconds: 300, delayMaxSeconds: 300 }, false, 'b@c.us'))
     expect(fake.cleared).toEqual([])
     expect(fake.timers.size).toBe(2)
     fake.advance(MINUTE)

@@ -63,8 +63,8 @@ const atendimentoDe = (chatId: string, extra: Partial<AtendimentoBinding> = {}):
   chatId,
   agentId: 'ag-1',
   mode: 'auto',
-  delayMinMinutes: 0,
-  delayMaxMinutes: 0,
+  delayMinSeconds: 0,
+  delayMaxSeconds: 0,
   typing: false,
   updatedAt: new Date(START).toISOString(),
   ...extra,
@@ -400,7 +400,7 @@ describe('serviço do atendimento (contrato 141)', () => {
   })
 
   it('CA9: resposta minha cancela a pendência, descarta a proposta, pausa pelo tempo configurado e zera a passagem', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinMinutes: 2, delayMaxMinutes: 2 }), atendimentoDe(BETO, { mode: 'draft', pauseOnMyReplyMinutes: 0 })], outcome: { acao: 'passar', motivo: 'outro assunto' } })
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 }), atendimentoDe(BETO, { mode: 'draft', pauseOnMyReplyMinutes: 0 })], outcome: { acao: 'passar', motivo: 'outro assunto' } })
     await h.receive(h.mensagem('m1'))
     await h.advance(2 * MINUTE)
     expect((await h.service.runtime())[ANA]?.handedOffAt).not.toBeNull()
@@ -550,7 +550,7 @@ describe('serviço do atendimento (contrato 141)', () => {
   })
 
   it('CA12: "Pausar todos" cancela toda pendência (uma linha por conversa) e nada novo é agendado; retomar não responde o que chegou', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinMinutes: 2, delayMaxMinutes: 2 }), atendimentoDe(BETO, { delayMinMinutes: 2, delayMaxMinutes: 2 })] })
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 }), atendimentoDe(BETO, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
     await h.receive(h.mensagem('m1'))
     await h.receive(h.mensagem('m2', { chatId: BETO }), 'Beto')
     h.state.pausedAll = true
@@ -581,7 +581,7 @@ describe('serviço do atendimento (contrato 141)', () => {
       },
     ]
     for (const muda of mudancas) {
-      const h = harness({ bindings: [atendimentoDe(ANA, { mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 2 })] })
+      const h = harness({ bindings: [atendimentoDe(ANA, { mode: 'draft', delayMinSeconds: 120, delayMaxSeconds: 120 })] })
       await h.receive(h.mensagem('m1'))
       await h.advance(2 * MINUTE)
       await h.receive(h.mensagem('m2'))
@@ -777,7 +777,7 @@ describe('serviço do atendimento (contrato 141)', () => {
   })
 
   it('CA21: dispose limpa temporizadores e propostas, e nada é enviado depois', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { typing: true }), atendimentoDe(BETO, { delayMinMinutes: 3, delayMaxMinutes: 3 }), atendimentoDe('5511933330000@s.whatsapp.net', { mode: 'draft' })] })
+    const h = harness({ bindings: [atendimentoDe(ANA, { typing: true }), atendimentoDe(BETO, { delayMinSeconds: 180, delayMaxSeconds: 180 }), atendimentoDe('5511933330000@s.whatsapp.net', { mode: 'draft' })] })
     await h.receive(h.mensagem('m1'))
     await h.receive(h.mensagem('m2', { chatId: BETO }), 'Beto')
     await h.receive(h.mensagem('m3', { chatId: '5511933330000@s.whatsapp.net' }), 'Caio')
@@ -1103,7 +1103,7 @@ describe('"Retomar agora" do atendimento pausado (contrato 219)', () => {
   })
 
   it('CA3: retomar não envia nem agenda nada; a mensagem que chega depois é respondida no "Responder sozinho"', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinMinutes: 2, delayMaxMinutes: 2 })] })
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
     // A pausa nasce como hoje: resposta minha na conversa; a mensagem que chega durante ela não agenda nada.
     await h.receive(h.mensagem('eu-1', { fromMe: true }))
     await h.receive(h.mensagem('m1'))

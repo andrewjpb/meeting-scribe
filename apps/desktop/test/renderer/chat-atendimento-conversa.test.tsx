@@ -12,7 +12,7 @@ import { ATENDIMENTO_OPCOES_PADRAO } from '../../src/renderer/src/features/chat/
 
 const BRUNO = { id: '5511922220000@s.whatsapp.net', name: 'Bruno Lima', phone: '+55 11 92222-0000' }
 const HOJE = { agentId: 'ag1', agentName: 'Acompanhamento Bruno', enabled: true, mode: 'draft' as const, identify: false, pausedUntil: null }
-const OPCOES = `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`
+const OPCOES = `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds / 60} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds / 60} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`
 
 const conversa = (patch: Partial<ChatActionAtendimentoConversa> = {}): ChatActionAtendimentoConversa => ({
   id: 'a1',

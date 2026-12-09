@@ -27,8 +27,9 @@ const GRUPO = '120363000000000001@g.us'
 const DESCONHECIDA = '5511999999999@s.whatsapp.net'
 const SOZINHO = 'passe o atendimento do Bruno para responder sozinho'
 const PADROES = {
-  delayMinMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes,
-  delayMaxMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes,
+  ritmo: ATENDIMENTO_BINDING_DEFAULTS.ritmo,
+  delayMinSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds,
+  delayMaxSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds,
   typing: ATENDIMENTO_BINDING_DEFAULTS.typing,
   maxPerHour: ATENDIMENTO_BINDING_DEFAULTS.maxPerHour,
   pauseOnMyReplyMinutes: ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes,
@@ -75,9 +76,9 @@ async function comAgentes(store: AtendimentoStore): Promise<{ a: string; b: stri
   return { a: a.agent.id, b: b.agent.id }
 }
 
-/** O atendimento do CA13: agente A, Rascunho, apresenta-se, sem atraso, 10 por hora, com "quem é", horário e mídia. */
+/** O atendimento do CA13: agente A, Rascunho, apresenta-se, atraso no piso (5 s, contrato 202), 10 por hora, com "quem é", horário e mídia. */
 async function atendimentoDeHoje(store: AtendimentoStore, agentId: string): Promise<void> {
-  const saved = await store.saveBinding({ chatId: BRUNO, agentId, mode: 'draft', identify: true, delayMinMinutes: 0, maxPerHour: 10, about: 'Aluno do curso', hours: { days: [1, 2, 3], start: '09:00', end: '18:00' }, media: true })
+  const saved = await store.saveBinding({ chatId: BRUNO, agentId, mode: 'draft', identify: true, ritmo: 'proprio', delayMinSeconds: 5, maxPerHour: 10, about: 'Aluno do curso', hours: { days: [1, 2, 3], start: '09:00', end: '18:00' }, media: true })
   if (!saved.ok) throw new Error('atendimento')
 }
 
@@ -223,7 +224,7 @@ describe('contrato 192: a proposta do cartão da conversa', () => {
     expect(actions[0]).toMatchObject({
       hoje: { agentId: a, agentName: 'Acompanhamento Bruno', enabled: true, mode: 'draft', identify: true, pausedUntil: null },
       agente: { id: a, name: 'Acompanhamento Bruno' },
-      opcoes: { ...PADROES, delayMinMinutes: 0, maxPerHour: 10 },
+      opcoes: { ...PADROES, ritmo: 'proprio', delayMinSeconds: 5, maxPerHour: 10 },
       identificar: true,
       modo: 'auto',
       error: null,
@@ -255,7 +256,7 @@ describe('contrato 192: o clique no cartão da conversa', () => {
     expect(await store.setPausedUntil(BRUNO, new Date(NOW - 60_000).toISOString())).toBe(true)
     const antes = (await store.state()).bindings[0]
     if (!antes) throw new Error('atendimento')
-    const resto = { delayMinMinutes: 0, maxPerHour: 10, about: 'Aluno do curso', hours: antes.hours, media: true, pausedUntil: antes.pausedUntil, typing: antes.typing, delayMaxMinutes: antes.delayMaxMinutes, pauseOnMyReplyMinutes: antes.pauseOnMyReplyMinutes }
+    const resto = { ritmo: 'proprio', delayMinSeconds: 5, maxPerHour: 10, about: 'Aluno do curso', hours: antes.hours, media: true, pausedUntil: antes.pausedUntil, typing: antes.typing, delayMaxSeconds: antes.delayMaxSeconds, pauseOnMyReplyMinutes: antes.pauseOnMyReplyMinutes }
 
     const modo = setup(store)
     await modo.card(conversa({ acao: 'trocar-modo', modo: 'sozinho' }), SOZINHO)

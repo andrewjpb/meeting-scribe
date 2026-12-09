@@ -15,7 +15,7 @@ import { Segmented } from '../../design/Segmented'
 import { Switch } from '../../design/Switch'
 import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO } from '../atendimento/riscoTextos'
 import { riskLines } from '../atendimento/status'
-import { aceiteAposMudanca, ATENDIMENTO_CONVERSA_COM_MODO, atendimentoConversaPedido, hojeDepoisTexto, opcoesTexto, podeConfirmar, type AtendimentoEscolha } from './atendimentoCard'
+import { aceiteAposMudanca, ATENDIMENTO_CONVERSA_COM_MODO, atendimentoConversaPedido, hojeDepoisTexto, minutosDoAtraso, opcoesTexto, podeConfirmar, type AtendimentoEscolha } from './atendimentoCard'
 import { CARD, CardError, DismissButton, Outcome } from './ActionCards'
 import { useChat } from './chatStore'
 
@@ -57,7 +57,7 @@ export function AtendimentoModoCampos({ chatId, escolha, opcoes, disabled, onCha
   const ids = useId()
   const abrir = useAbrirConversa(chatId)
   const auto = escolha.modo === 'auto'
-  const linhas = riskLines({ delayMin: String(opcoes.delayMinMinutes), delayMax: String(opcoes.delayMaxMinutes), typing: opcoes.typing, maxPerHour: String(opcoes.maxPerHour) })
+  const linhas = riskLines({ delayMin: String(minutosDoAtraso(opcoes.delayMinSeconds)), delayMax: String(minutosDoAtraso(opcoes.delayMaxSeconds)), typing: opcoes.typing, maxPerHour: String(opcoes.maxPerHour) })
   return (
     <div data-atendimento-card-modo-campos className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
