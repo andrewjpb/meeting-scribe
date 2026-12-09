@@ -41,6 +41,7 @@ import { cachedCalendarReads, calendarOverview, createChatActions, extractAction
 import { createChatEventsStore } from './chat/events-store'
 import { createChatService, type ChatService } from './chat/service'
 import { atendimentoOverview, AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
+import { attachAddRequest, attachPickRequest, attachRemoveRequest, createChatAttachments, type ChatAttachments } from './chat/attachments'
 import { createFolderTools, revealFolderFile } from './chat/folder-tools'
 import { addAssistantFolders, createFolderIndex, removeAssistantFolder } from './chat/folders'
 import { folderLabel, type FolderAddResult } from '../shared/assistant-folders'
@@ -1073,6 +1074,8 @@ interface AppServices {
   atendimentoService: AtendimentoService
   /** Contrato 161: o motor da triagem do WhatsApp (etiquetas por conversa; só etiqueta, nunca envia). */
   triagem: TriagemService
+  /** Contrato 195: a guarda dos anexos da pergunta do Assistente (os canais `scribe:chat-attach-*`; o envio é do 196). */
+  chatAttachments: ChatAttachments
   /** Contrato 165: os canais que mudam a lista de pastas do Assistente (só o main grava `assistant.folders`). */
   /** Contrato 166: e o "Abrir" da citação de um arquivo das pastas (revela no Finder). */
   assistantFolders: { add(): Promise<FolderAddResult>; remove(request: unknown): Promise<{ ok: boolean }>; reveal(request: unknown): Promise<{ ok: boolean; error?: 'nao-encontrado' }> }
@@ -1663,6 +1666,18 @@ function createAppServices(userData: string): AppServices {
   // Chat do "Assistente": o mesmo `claude` e o mesmo caminho configurado, um processo por conversa, só leitura.
   // Conversas do chat: a mesma fila para o "Assistente" e para a saída `chat` das automações (contrato 23).
   const chatStore = createFileChatStore({ dir: userData })
+  // Contrato 195: os anexos da pergunta, por conversa do Assistente (a de uma reunião não recebe anexo).
+  const chatAttachments = createChatAttachments({
+    dir: userData,
+    // Só "não existe" com certeza (o arquivo ausente) deixa apagar; conversa ilegível é dúvida, e a de reunião não recebe anexo.
+    chatExists: async (id) => {
+      const state = await chatStore.presence(id)
+      if (state !== 'existe') return state
+      const chat = await chatStore.get(id)
+      return chat === null ? 'nao-sei' : chat.meetingId === null ? 'existe' : 'nao-existe'
+    },
+    hasTranscriptionKey: () => secrets.getApiKey() !== null,
+  })
   const timeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
   // Contrato 25: as fontes do Assistente, relidas a cada pergunta. Do WhatsApp, só a exportação e a lista das
   // conversas (para o nome no cartão); o envio não chega aqui. As automações chegam pela função, depois de criadas.
@@ -2670,6 +2685,7 @@ function createAppServices(userData: string): AppServices {
     atendimentoLog,
     atendimentoService,
     triagem,
+    chatAttachments,
     assistantFolders: {
       add: () =>
         addAssistantFolders({
@@ -2829,6 +2845,14 @@ async function chooseWhatsAppFileSavePath(defaultPath: string): Promise<string |
 async function chooseEmailAttachments(): Promise<string[]> {
   if (smokeFixtures) return smokeFixtures.chosenEmailAttachments
   const options: OpenDialogOptions = { title: 'Anexar arquivos', buttonLabel: 'Anexar', properties: ['openFile', 'multiSelections'] }
+  const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
+  return result.canceled ? [] : result.filePaths
+}
+
+/** Contrato 195: o clipe do campo do Assistente, vários arquivos. No smoke, os da fixture. */
+async function chooseChatAttachments(): Promise<string[]> {
+  if (smokeFixtures) return smokeFixtures.chosenChatAttachments
+  const options: OpenDialogOptions = { title: 'Anexar à pergunta', buttonLabel: 'Anexar', properties: ['openFile', 'multiSelections'] }
   const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options)
   return result.canceled ? [] : result.filePaths
 }
@@ -3073,6 +3097,10 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-update', appOrigin, (_event, request) => chat.update(request))
   handle('scribe:chat-redo', appOrigin, (_event, request) => chat.redo(request))
   handle('scribe:chat-copy', appOrigin, (_event, request) => chat.copy(request))
+  // Contrato 195: anexos da pergunta. Bytes do gesto da pessoa ou o seletor aberto aqui; o caminho nunca volta.
+  handle('scribe:chat-attach-add', appOrigin, (_event, request) => attachAddRequest(services.chatAttachments, request))
+  handle('scribe:chat-attach-pick', appOrigin, (_event, request) => attachPickRequest(services.chatAttachments, chooseChatAttachments, request))
+  handle('scribe:chat-attach-remove', appOrigin, (_event, request) => attachRemoveRequest(services.chatAttachments, request))
   // Assistente (contrato 25): o cartão só grava o clique; o envio segue só por `scribe:whatsapp-send`.
   handle('scribe:chat-action-reminder', appOrigin, (_event, request) => chatActions.reminder(request))
   handle('scribe:chat-action-state', appOrigin, (_event, request) => chatActions.setState(request))
@@ -3521,6 +3549,13 @@ void app.whenReady().then(async () => {
     .clearScopes()
     .then(() => services.corpus.ensure())
     .catch(() => undefined)
+  // Contrato 195 (D4): o anexo em preparo não sobrevive ao app fechado, e a guarda de conversa apagada sai. Só o passo no log.
+  void services.chatAttachments
+    .clearPreparo()
+    .then(() => services.chatAttachments.sweep())
+    .catch(() => {
+      if (!app.isPackaged) console.log('[anexos] a limpeza da abertura falhou')
+    })
   // Sair do app mata os processos do `claude` (tradução, resumo, análise e chat) que estiverem vivos: nenhum fica órfão.
   // ⌘Q no meio de uma gravação: mesma confirmação de fechar a janela.
   app.on('before-quit', (event) => {

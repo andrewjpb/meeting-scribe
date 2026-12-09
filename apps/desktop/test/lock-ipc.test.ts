@@ -408,6 +408,20 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
   })
   // fim 185
 
+  it('contrato 195 (CA9): anexar, escolher e tirar anexo são recusados bloqueado, antes do handler (o seletor não abre)', async () => {
+    const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:chat-attach-'))
+    expect(channels.sort()).toEqual(['scribe:chat-attach-add', 'scribe:chat-attach-pick', 'scribe:chat-attach-remove'])
+    locked = true
+    const requests = { 'scribe:chat-attach-add': { chatId: null, name: 'a.pdf', bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]) }, 'scribe:chat-attach-pick': { chatId: null }, 'scribe:chat-attach-remove': { chatId: null, id: '0123456789abcdef' } }
+    for (const channel of channels) {
+      expect(WHEN_LOCKED[channel], channel).toBe('refused')
+      await expect(Promise.resolve().then(() => invokeHandlers.get(channel)?.(trusted, requests[channel as keyof typeof requests]))).rejects.toThrow(/^locked$/)
+    }
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:chat-attach-pick')).resolves.toBe('resposta')
+  })
+
   it('contrato 69: todos os canais das redes são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:redes-'))
     expect(channels.sort()).toEqual([

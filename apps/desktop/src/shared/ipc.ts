@@ -15,6 +15,7 @@ import type { InviteSuggestAddRequest, InviteSuggestAddResult, InviteSuggestRequ
 import type { EmailRule, EmailRulePreviewResult, EmailRuleRunResult, EmailRulesGetResult, EmailRulesSetResult } from './email-rules'
 import type { EmailBatchGetResult, EmailBatchUndoResult, EmailOrganizeEvent, EmailOrganizeStateResult } from './email-organize'
 import type { KeySaveResult, KeyStatus, MicAccess, ModelCheck, ModelsResult } from './assemblyai'
+import type { ChatAttachAddResult, ChatAttachPickResult } from './chat-attachments'
 import type { Chat, ChatApprovalAnswer, ChatEvent, ChatListItem, ChatRedoRequest, ChatSendRequest, ChatSendResult, ChatUpdateRequest } from './chat'
 import type { ClaudeLocateResult, ClaudeRunState, ClaudeStartResult, ClaudeTranslateRequest, ClaudeTranslateResult } from './claude-cli'
 import type { AudioBeginResult, AudioExtension, AudioFinishResult, AudioFolderInfo, MeetingDownloadKind, MeetingDownloadResult, MeetingFileKind, MeetingFilesInfo } from './meeting-files'
@@ -298,6 +299,13 @@ export interface InvokeChannels {
   'scribe:chat-redo': { request: ChatRedoRequest; response: ChatSendResult }
   /** "Copiar" uma resposta: o main escreve o texto dela na área de transferência. */
   'scribe:chat-copy': { request: { id: string; index: number }; response: boolean }
+  /**
+   * Contrato 195 (assistente-anexos D3): anexos da pergunta do Assistente. `add` recebe os bytes do arquivo solto ou
+   * colado; `pick` abre o seletor no main (o caminho nunca volta); `remove` tira um anexo ainda em preparo.
+   */
+  'scribe:chat-attach-add': { request: { chatId: string | null; name: string; bytes: Uint8Array }; response: ChatAttachAddResult }
+  'scribe:chat-attach-pick': { request: { chatId: string | null }; response: ChatAttachPickResult }
+  'scribe:chat-attach-remove': { request: { chatId: string | null; id: string }; response: { ok: boolean } }
   /**
    * Assistente (contrato 25, CA3): "Criar lembrete" num cartão, com a data e o texto do "Editar". Cria a tarefa "uma
    * vez" das Automações e grava o cartão como feito; cartão já usado devolve `done` (nada se repete).
@@ -1098,6 +1106,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:chat-update': true,
   'scribe:chat-redo': true,
   'scribe:chat-copy': true,
+  'scribe:chat-attach-add': true,
+  'scribe:chat-attach-pick': true,
+  'scribe:chat-attach-remove': true,
   'scribe:chat-action-reminder': true,
   'scribe:chat-action-state': true,
   'scribe:chat-action-event': true,
@@ -1573,6 +1584,10 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:chat-update': 'refused',
   'scribe:chat-redo': 'refused',
   'scribe:chat-copy': 'refused',
+  // Contrato 195: anexar, escolher e tirar anexo, recusados com o app bloqueado (N4).
+  'scribe:chat-attach-add': 'refused',
+  'scribe:chat-attach-pick': 'refused',
+  'scribe:chat-attach-remove': 'refused',
   // Assistente (contrato 25, CA5): os cartões de ação, recusados com o app bloqueado.
   'scribe:chat-action-reminder': 'refused',
   'scribe:chat-action-state': 'refused',
