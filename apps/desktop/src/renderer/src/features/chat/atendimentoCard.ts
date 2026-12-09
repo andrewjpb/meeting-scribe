@@ -1,9 +1,19 @@
 // Contrato 154: as contas do cartão "Criar agente de atendimento" (`ActionCards.tsx`), puras para o teste: o que o
 // "Editar" mudou (só isso vai em `campos`), o "Criar agente" travado pelo nome repetido e o pedido do clique. O main
-// confere tudo de novo no canal `scribe:chat-action-atendimento`. Contrato 192 (compatibilidade): o pedido que marca a
-// conversa leva `modo: 'draft'` e o "identificar" do cartão (o main exige os dois); a escolha do modo na tela é do 193.
-import type { ChatActionAtendimentoCampos, ChatActionAtendimentoCriar } from '@shared/assistant'
-import type { AtendimentoMode, AtendimentoModel } from '@shared/atendimento'
+// confere tudo de novo no canal `scribe:chat-action-atendimento`. Contrato 193: o pedido leva o modo, o "Apresenta-se" e
+// o aceite da tela; as contas do cartão "Atendimento da conversa" (`AtendimentoCards.tsx`): o pedido, as linhas "Hoje" e
+// "Depois", o "Confirmar" travado e a linha das opções.
+import {
+  ATENDIMENTO_MODO_LABELS,
+  type AtendimentoConversaAcao,
+  type ChatActionAtendimentoCampos,
+  type ChatActionAtendimentoConversa,
+  type ChatActionAtendimentoCriar,
+  type ChatActionAtendimentoRequest,
+  type ChatActionRef,
+} from '@shared/assistant'
+import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoMode, type AtendimentoModel } from '@shared/atendimento'
+import { untilLabel } from '../atendimento/status'
 
 /** O formulário do "Editar" (os valores começam iguais aos da proposta). */
 export interface AtendimentoCardForm {
@@ -47,17 +57,125 @@ export function atendimentoNomeBloqueado(action: Pick<ChatActionAtendimentoCriar
 /** O que o "Editar" deixa criar: nome e regras com texto. */
 export const atendimentoFormValido = (form: AtendimentoCardForm): boolean => form.nome.trim().length > 0 && form.regras.trim().length > 0
 
+/** Contrato 193: o pedido do clique sem o `ChatActionRef` (o mesmo canal para os dois cartões). */
+export type AtendimentoPedido = Omit<ChatActionAtendimentoRequest, keyof ChatActionRef>
+
+/** Contrato 193: o que está na tela no bloco do Modo (D15): o modo, o "Apresenta-se como assistente" e a caixa do risco. */
+export interface AtendimentoEscolha {
+  modo: AtendimentoMode
+  identificar: boolean
+  /** A caixa "Entendo o risco e quero que ele envie sozinho" marcada neste cartão (nunca vem do main). */
+  aceite: boolean
+}
+
+/** Contrato 193 (devolução): o que, no cartão, faz a caixa do risco voltar a desmarcada. */
+export interface AtendimentoAceiteMarco {
+  status: string
+  /** A caixa "Atender a conversa com …" (no cartão da conversa, sempre `true`). */
+  bind: boolean
+}
+
+/**
+ * Contrato 193 (devolução): o aceite não sobrevive a nada. Mudou o estado do cartão (`proposed` → `failed`, por exemplo)
+ * ou a caixa da conversa foi desmarcada: a caixa do risco volta a desmarcada, e "Tentar de novo" em "Responder sozinho"
+ * só habilita depois de marcar de novo.
+ */
+export function aceiteAposMudanca(anterior: AtendimentoAceiteMarco, atual: AtendimentoAceiteMarco, aceite: boolean): boolean {
+  if (anterior.status !== atual.status) return false
+  if (!atual.bind) return false
+  return aceite
+}
+
+/** O modo e o "identificar" do clique; com "Responder sozinho", só com a caixa (`null` sem ela). Nunca `aceiteRisco: false`. */
+function modoDoPedido(escolha: AtendimentoEscolha): Pick<AtendimentoPedido, 'modo' | 'identificar' | 'aceiteRisco'> | null {
+  if (escolha.modo === 'auto' && !escolha.aceite) return null
+  return { modo: escolha.modo, identificar: escolha.identificar, ...(escolha.modo === 'auto' ? { aceiteRisco: true as const } : {}) }
+}
+
 /**
  * O resto do pedido do clique: `campos` só com o que mudou; `bind` só quando o cartão tem conversa (conforme a caixa).
- * Contrato 192: com `bind` verdadeiro, também `modo: 'draft'` e o "identificar" do cartão.
+ * Contrato 193 (D4): marcando a conversa, também o modo e o "Apresenta-se" da tela e, em "Responder sozinho", o
+ * `aceiteRisco: true` da caixa marcada; sem a caixa, `null` (não há pedido para mandar). Sem marcar, nada de modo.
  */
 export function atendimentoPedido(
-  action: Pick<ChatActionAtendimentoCriar, 'nome' | 'regras' | 'tom' | 'nunca' | 'modelo' | 'chat' | 'agentId' | 'identificar'>,
+  action: Pick<ChatActionAtendimentoCriar, 'nome' | 'regras' | 'tom' | 'nunca' | 'modelo' | 'chat' | 'agentId'>,
   form: AtendimentoCardForm | null,
   bind: boolean,
-): { campos?: ChatActionAtendimentoCampos; bind?: boolean; modo?: AtendimentoMode; identificar?: boolean } {
+  escolha: AtendimentoEscolha,
+): AtendimentoPedido | null {
   // Com o agente já criado, o clique só marca a conversa: os campos não vão (o main os ignoraria).
   const campos = form && !action.agentId ? atendimentoCamposAlterados(action, form) : undefined
-  const marca = action.chat !== null && bind
-  return { ...(campos ? { campos } : {}), ...(action.chat ? { bind } : {}), ...(marca ? { modo: 'draft' as const, identificar: action.identificar } : {}) }
+  const base = { ...(campos ? { campos } : {}), ...(action.chat ? { bind } : {}) }
+  if (action.chat === null || !bind) return base
+  const modo = modoDoPedido(escolha)
+  return modo ? { ...base, ...modo } : null
+}
+
+/** Contrato 193 (D16): as ações do cartão da conversa que mostram o Modo, o aviso, a caixa e o "Apresenta-se". */
+export const ATENDIMENTO_CONVERSA_COM_MODO: ReadonlySet<AtendimentoConversaAcao> = new Set(['ligar', 'trocar-agente', 'trocar-modo'])
+
+/** Contrato 193 (CA9): `ligar` e `trocar-*` levam o modo da tela; `pausar` e `desligar`, só o `ChatActionRef`. */
+export function atendimentoConversaPedido(action: Pick<ChatActionAtendimentoConversa, 'acao'>, escolha: AtendimentoEscolha): AtendimentoPedido | null {
+  if (!ATENDIMENTO_CONVERSA_COM_MODO.has(action.acao)) return {}
+  return modoDoPedido(escolha)
+}
+
+type ConversaEstado = Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'pausarAte'>
+
+/** Contrato 193 (CA6): as linhas "Hoje" e "Depois" do cartão da conversa (os valores; o rótulo é da tela). */
+export function hojeDepoisTexto(action: ConversaEstado, modo: AtendimentoMode, now: Date): { hoje: string; depois: string } {
+  const { hoje } = action
+  const ligado = (enabled: boolean): string => (enabled ? 'ligado' : 'desligado')
+  const hojeTexto = hoje
+    ? `${hoje.agentName} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · ${ligado(hoje.enabled)}${hoje.pausedUntil ? ` · pausado até ${untilLabel(hoje.pausedUntil, now)}` : ''}`
+    : 'sem atendimento'
+  const agente = action.agente?.name ?? hoje?.agentName ?? '—'
+  const depois = ((): string => {
+    if (action.acao === 'ligar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[modo]} · ligado`
+    if (!hoje) return 'sem atendimento'
+    if (action.acao === 'trocar-agente' || action.acao === 'trocar-modo') return `${agente} · ${ATENDIMENTO_MODO_LABELS[modo]} · ${ligado(hoje.enabled)}`
+    if (action.acao === 'pausar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · pausado até ${action.pausarAte ? untilLabel(action.pausarAte, now) : '—'}`
+    return `${agente} · desligado`
+  })()
+  return { hoje: hojeTexto, depois }
+}
+
+/** Contrato 193 (CA8): o "Depois" fica igual ao "Hoje" (o mesmo agente, ligado como hoje, o mesmo modo e o mesmo "Apresenta-se"). */
+function depoisIgualHoje(action: ConversaEstado, escolha: AtendimentoEscolha): boolean {
+  const { hoje } = action
+  if (!hoje) return false
+  if (action.acao === 'desligar') return !hoje.enabled
+  if (action.acao === 'pausar') return false
+  const agentId = action.agente?.id ?? hoje.agentId
+  const enabled = action.acao === 'ligar' ? true : hoje.enabled
+  return agentId === hoje.agentId && enabled === hoje.enabled && escolha.modo === hoje.mode && escolha.identificar === hoje.identify
+}
+
+/** Contrato 193 (CA8): "Confirmar" só sem `error`, com a caixa em "Responder sozinho" e com alguma mudança. */
+export function podeConfirmar(action: ConversaEstado & Pick<ChatActionAtendimentoConversa, 'error'>, escolha: AtendimentoEscolha): boolean {
+  if (action.error !== null) return false
+  if (atendimentoConversaPedido(action, escolha) === null) return false
+  return !depoisIgualHoje(action, escolha)
+}
+
+const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`
+
+/**
+ * Contrato 193 (CA1, D11): a linha só leitura das opções que vão valer: "Responde depois de 2 a 5 minutos · até 6
+ * respostas por hora · pausa 60 minutos quando você responde" (atraso 0: "Responde sem espera").
+ */
+export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'delayMinMinutes' | 'delayMaxMinutes' | 'maxPerHour' | 'pauseOnMyReplyMinutes'>): string {
+  const { delayMinMinutes: min, delayMaxMinutes: max } = opcoes
+  const atraso = min === 0 && max === 0 ? 'Responde sem espera' : min === max ? `Responde depois de ${plural(min, 'minuto', 'minutos')}` : `Responde depois de ${min} a ${max} minutos`
+  const pausa = opcoes.pauseOnMyReplyMinutes === 0 ? 'sem pausa quando você responde' : `pausa ${plural(opcoes.pauseOnMyReplyMinutes, 'minuto', 'minutos')} quando você responde`
+  return [atraso, `até ${plural(opcoes.maxPerHour, 'resposta', 'respostas')} por hora`, pausa].join(' · ')
+}
+
+/** Contrato 193 (D11): as opções de um atendimento novo, de `ATENDIMENTO_BINDING_DEFAULTS` (nunca escritas à mão). */
+export const ATENDIMENTO_OPCOES_PADRAO: ChatActionAtendimentoConversa['opcoes'] = {
+  delayMinMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes,
+  delayMaxMinutes: ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes,
+  typing: ATENDIMENTO_BINDING_DEFAULTS.typing,
+  maxPerHour: ATENDIMENTO_BINDING_DEFAULTS.maxPerHour,
+  pauseOnMyReplyMinutes: ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes,
 }

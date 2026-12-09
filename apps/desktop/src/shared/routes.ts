@@ -58,6 +58,8 @@ export interface WhatsAppNavigationState {
   text?: string
   /** Contrato 162: a aba de triagem que a lista abre (sem ela, "Todas"). */
   aba?: TriagemAba
+  /** Contrato 193 (D17): a conversa abre com o painel do atendimento aberto ("Ajustar no painel da conversa"). */
+  atendimento?: true
 }
 
 /** Pastas do email na URL (contrato 43): "Caixa de Entrada" e "Enviados". */

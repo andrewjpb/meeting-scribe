@@ -1106,21 +1106,25 @@ export function WhatsAppScreen() {
   const [seenKey, setSeenKey] = useState(location.key)
   // Contrato 162: a aba de triagem pedida na navegação (sem ela, "Todas"); trocar de aba não persiste.
   const [aba, setAba] = useState<TriagemAba>(asked?.aba ?? 'todas')
+  // Contrato 193 (D17): "Ajustar no painel da conversa" do Assistente abre a conversa com o painel do atendimento aberto.
+  const [atendimentoOpen, setAtendimentoOpen] = useState(asked?.atendimento === true)
   if (seenKey !== location.key) {
     setSeenKey(location.key)
     if (asked?.chatId) setSelected(asked.chatId)
     if (asked?.aba) setAba(asked.aba)
+    if (asked?.atendimento) setAtendimentoOpen(true)
   }
   const etiquetas = useTriagem((state) => state.etiquetas)
   const triagemStatus = useTriagem((state) => state.status)
   const [query, setQuery] = useState('')
   // Contrato 33: o painel Detalhes começa aberto com a janela larga (fechado abaixo) e, depois, fica como a pessoa
   // deixou, ao trocar de conversa e ao redimensionar, enquanto a tela está montada.
-  const [detailsOpen, setDetailsOpen] = useState(() => detailsStartOpen(window.innerWidth))
+  const [detailsOpen, setDetailsOpen] = useState(() => asked?.atendimento !== true && detailsStartOpen(window.innerWidth))
   const [hits, setHits] = useState<{ term: string; found: WhatsAppSearchHit[] } | null>(null)
   const connected = status?.state === 'connected'
-  // Contrato 143: o painel Atendimento nunca abre sozinho; abrir um painel lateral fecha o outro.
-  const [atendimentoOpen, setAtendimentoOpen] = useState(false)
+  // Contrato 143: o painel Atendimento nunca abre sozinho (só pelo botão ou, no 193, pela navegação); abrir um painel
+  // lateral fecha o outro.
+  if (atendimentoOpen && detailsOpen) setDetailsOpen(false)
   const openDetails = (next: boolean): void => {
     setDetailsOpen(next)
     if (next) setAtendimentoOpen(false)
