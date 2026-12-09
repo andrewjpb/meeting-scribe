@@ -17,7 +17,7 @@
 // Contrato 192: o modo, o "identificar" e o aceite no cartão de criar (conversa antiga abre com os padrões) e o cartão da
 // conversa (`atendimento-conversa`).
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -670,6 +670,11 @@ export interface ChatStore {
   /** Todas as conversas válidas, da mais recente (última mensagem) para a mais antiga. */
   list(): Promise<ChatListItem[]>
   get(id: string): Promise<Chat | null>
+  /**
+   * Contrato 195: só leitura, se o arquivo da conversa existe. `nao-existe` só com a certeza (id inválido ou o arquivo
+   * ausente); qualquer outro erro de leitura é `nao-sei`. Não confere o conteúdo (isso é o `get`).
+   */
+  presence(id: string): Promise<'existe' | 'nao-existe' | 'nao-sei'>
   /** Grava a conversa inteira, cortando para os limites. */
   save(chat: Chat): Promise<Chat>
   /**
@@ -763,6 +768,15 @@ export function createFileChatStore({ dir }: { dir: string }): ChatStore {
       serial(async () => {
         const file = pathOf(id)
         return file ? read(file, id) : null
+      }),
+    presence: (id) =>
+      serial(async () => {
+        const file = pathOf(id)
+        if (!file) return 'nao-existe'
+        return lstat(file).then(
+          () => 'existe' as const,
+          (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? ('nao-existe' as const) : ('nao-sei' as const)),
+        )
       }),
 
     save: (input) => serial(() => write(input)),

@@ -264,6 +264,8 @@ export interface SmokeFixtures {
   chosenRedesMedia: string[]
   /** Contrato 165: as pastas que o "Adicionar pasta…" do Assistente "escolhe"; vazio cancela. */
   chosenAssistantFolders: string[]
+  /** Contrato 195: os arquivos que o clipe do Assistente "escolhe"; vazio cancela. */
+  chosenChatAttachments: string[]
   /** Contrato 110: o arquivo que o "Importar…" do funil "escolhe" (`<userData>/smoke-funil/contatos.csv`); `null` cancela. */
   funilImportFile: string | null
 }
@@ -464,6 +466,7 @@ export function createSmokeFixtures(currentVersion: string, userDataDir: string)
     chosenEmailAttachments: [],
     chosenRedesMedia: [],
     chosenAssistantFolders: [],
+    chosenChatAttachments: [],
     funilImportFile: writeSmokeFunilImport(userDataDir),
     lock: { skewMs: 0, touchIdAvailable: true, touchIdApproves: true, touchIdPrompts: 0, power: new EventEmitter(), refresh: () => undefined },
     fetch: (url: string, init: FetchInit) => {

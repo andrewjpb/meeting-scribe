@@ -113,6 +113,27 @@ function zipText(pack: Package, name: string): string | null {
   return text
 }
 
+/** Contrato 195 (assistente-anexos D2): os nomes das entradas do zip, para dizer o tipo do pacote; não é zip, `null`. */
+export function zipEntryNames(bytes: Uint8Array): string[] | null {
+  try {
+    return [...zipEntries(bytes).keys()]
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Contrato 195: o texto de uma entrada do zip (a `mimetype` do ODT), descompactando no máximo `max` bytes; não existe, não
+ * abre ou passa de `max`, `null`.
+ */
+export function zipEntryText(bytes: Uint8Array, name: string, max: number): string | null {
+  try {
+    return zipText({ bytes, entries: zipEntries(bytes), parts: new Map(), room: max }, name)
+  } catch {
+    return null
+  }
+}
+
 const ENTITIES: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 /** As entidades do XML (`&amp;`, `&#233;`, `&#xE9;`); a desconhecida fica como está. */
