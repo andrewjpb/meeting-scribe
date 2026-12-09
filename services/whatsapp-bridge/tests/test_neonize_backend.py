@@ -717,6 +717,7 @@ def fake_proto(monkeypatch, fake_neonize):
     pb.ContextInfo = type('ContextInfo', (Proto,), {})
     sys.modules['neonize.utils.enum'].ChatPresence = types.SimpleNamespace(CHAT_PRESENCE_COMPOSING='composing', CHAT_PRESENCE_PAUSED='paused')
     sys.modules['neonize.utils.enum'].ChatPresenceMedia = types.SimpleNamespace(CHAT_PRESENCE_MEDIA_TEXT='text')
+    sys.modules['neonize.utils.enum'].ReceiptType = types.SimpleNamespace(READ='read')
     return pb
 
 
@@ -758,6 +759,15 @@ def test_send_reaction_and_presence(fake_proto, tmp_path):
     backend.send_presence('5511911110000@s.whatsapp.net', 'composing')
     backend.send_presence('5511911110000@s.whatsapp.net', 'paused')
     assert presences == [('5511911110000', 'composing', 'text'), ('5511911110000', 'paused', 'text')]
+
+
+def test_mark_read_sends_the_read_receipt_with_the_chat_as_sender(fake_proto, tmp_path):
+    # Contrato 203: `client.mark_read(*ids, chat=, sender=, receipt=ReceiptType.READ)` do neonize 0.10.0.
+    backend, _bridge, client = started(tmp_path)
+    calls = []
+    client.mark_read = lambda *ids, chat, sender, receipt: calls.append((ids, f'{chat.User}@{chat.Server}', f'{sender.User}@{sender.Server}', receipt))
+    backend.mark_read('5511911110000@s.whatsapp.net', [{'id': 'M1', 'fromMe': False, 'sender': ''}])
+    assert calls == [(('M1',), '5511911110000@s.whatsapp.net', '5511911110000@s.whatsapp.net', 'read')]
 
 
 def test_restart_stops_and_starts_the_same_backend_keeping_the_data(fake_neonize, tmp_path):

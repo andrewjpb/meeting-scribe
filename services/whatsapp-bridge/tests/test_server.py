@@ -882,6 +882,92 @@ def test_presence_goes_to_events_and_the_route_only_sends_composing_or_paused(ru
     assert all(item.get('type') != 'presence' for item in bridge.backend.sent)
 
 
+# Contrato 203: marcar como lida (o recibo de leitura), só numa conversa individual e só a mensagem recebida guardada.
+def timeline(port):
+    return call(port, 'POST', '/_fake/timeline', {})[1]['timeline']
+
+
+def test_read_marks_the_received_message_and_goes_to_the_timeline(running):
+    _, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    assert call(port, 'POST', f'/chats/{ANA}/read', {'messageIds': ['m1']}) == (200, {'ok': True, 'count': 1})
+    assert {'kind': 'read', 'chatId': ANA, 'ids': ['m1']} in timeline(port)
+    # Ids repetidos, de mensagem minha ou não guardados ficam de fora; os válidos vão juntos.
+    assert call(port, 'POST', f'/chats/{ANA}/read', {'messageIds': ['m1', 'm2', 'm3', 'm3', 'sumiu']}) == (200, {'ok': True, 'count': 2})
+    assert timeline(port)[-1] == {'kind': 'read', 'chatId': ANA, 'ids': ['m1', 'm3']}
+    assert call(port, 'POST', f'/chats/{ANA}/read', {'messageIds': ['m1']}, token=None)[0] == 401
+
+
+def test_read_refuses_a_group_before_anything_else(running):
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    assert bridge.store.quoted(ATLAS, 'm5') is not None
+    before = len(timeline(port))
+    assert call(port, 'POST', f'/chats/{ATLAS}/read', {'messageIds': ['m5']}) == (400, {'error': 'group'})
+    # Nem o corpo inválido nem a conexão mudam a recusa do grupo.
+    assert call(port, 'POST', f'/chats/{ATLAS}/read', {}) == (400, {'error': 'group'})
+    bridge.on_state('disconnected')
+    assert call(port, 'POST', f'/chats/{ATLAS}/read', {'messageIds': ['m5']}) == (400, {'error': 'group'})
+    assert len(timeline(port)) == before
+    assert all(item['kind'] != 'read' for item in timeline(port))
+
+
+def test_read_limits_and_states(running):
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    path = f'/chats/{ANA}/read'
+    cases = [
+        {},
+        {'messageIds': []},
+        {'messageIds': [f'id{index}' for index in range(21)]},
+        {'messageIds': ['../x']},
+        {'messageIds': ['nao-guardada']},
+        {'messageIds': ['m2']},
+    ]
+    assert [call(port, 'POST', path, body) for body in cases] == [
+        (400, {'error': 'read'}),
+        (400, {'error': 'read'}),
+        (400, {'error': 'read'}),
+        (400, {'error': 'read'}),
+        (404, {'error': 'message'}),
+        (404, {'error': 'message'}),
+    ]
+    assert call(port, 'POST', path, {'messageIds': 'm1'}) == (400, {'error': 'read'})
+    assert call(port, 'POST', path, {'messageIds': [1]}) == (400, {'error': 'read'})
+    assert call(port, 'POST', '/chats/nada/read', {'messageIds': ['m1']}) == (400, {'error': 'read'})
+    # 20 ids é o limite: passa (só a m1 está guardada e é recebida).
+    assert call(port, 'POST', path, {'messageIds': ['m1'] + [f'id{index}' for index in range(19)]}) == (200, {'ok': True, 'count': 1})
+    bridge.on_state('disconnected')
+    assert call(port, 'POST', path, {'messageIds': ['m1']}) == (409, {'error': 'state'})
+    assert [item for item in timeline(port) if item['kind'] == 'read'] == [{'kind': 'read', 'chatId': ANA, 'ids': ['m1']}]
+
+
+def test_read_failure_is_502_and_the_log_has_no_id(running, capsys):
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+
+    def broken(*_args):
+        raise RuntimeError('falhou m1')
+
+    bridge.backend.mark_read = broken
+    capsys.readouterr()
+    assert call(port, 'POST', f'/chats/{ANA}/read', {'messageIds': ['m1']}) == (502, {'error': 'read'})
+    err = capsys.readouterr().err
+    assert 'leitura falhou: RuntimeError' in err and 'm1' not in err and ANA not in err
+
+
+def test_fake_timeline_keeps_the_order_and_the_old_lists(tmp_path):
+    backend = FakeBackend(str(tmp_path))
+    backend.send_presence(ANA, 'composing')
+    message_id = backend.send_text(ANA, 'oi')
+    backend.mark_read(ANA, [{'id': 'm1', 'fromMe': False}])
+    backend.send_presence(ANA, 'paused')
+    assert [item['kind'] for item in backend.control('timeline', {})['timeline']] == ['composing', 'sent', 'read', 'paused']
+    assert backend.timeline[1] == {'kind': 'sent', 'chatId': ANA, 'id': message_id}
+    assert backend.sent == [{'id': message_id, 'chatId': ANA, 'text': 'oi'}]
+    assert backend.presences == [{'chatId': ANA, 'state': 'composing'}, {'chatId': ANA, 'state': 'paused'}]
+
+
 # Contrato 179: o "Conectar" recria o cliente quando o QR sumiu ou venceu, no máximo uma vez a cada 30 s.
 @pytest.fixture()
 def clocked(tmp_path):
