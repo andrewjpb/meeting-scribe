@@ -163,8 +163,11 @@ interface RailContextProps extends ContextPanelProps {
   onFocusAway: () => void
 }
 
-/** Contrato 67: aonde o cabeçalho da conversa salva leva o trilho do Assistente: o topo do "Contexto", o Escopo, o seletor das reuniões escolhidas ou o Modelo. */
-export type ContextTarget = 'top' | 'scope' | 'picker' | 'model'
+/**
+ * Contrato 67: aonde o cabeçalho da conversa salva leva o trilho do Assistente: o topo do "Contexto", o Escopo, o seletor
+ * das reuniões escolhidas ou o Modelo. Contrato 198: a linha Pastas, com o foco no "Adicionar pasta…" dela.
+ */
+export type ContextTarget = 'top' | 'scope' | 'picker' | 'model' | 'pastas'
 
 /** O que o trilho mostra inteiro (`section`) e onde põe o foco (`focus`, o primeiro controle dali) para cada destino. */
 export const CONTEXT_TARGETS: Readonly<Record<ContextTarget, { section: string; focus: string }>> = {
@@ -172,6 +175,7 @@ export const CONTEXT_TARGETS: Readonly<Record<ContextTarget, { section: string; 
   scope: { section: '[data-context-section="scope"]', focus: '[data-context-section="scope"] [role="radio"][aria-checked="true"]' },
   picker: { section: '[data-chat-scope-picker]', focus: '[data-chat-scope-search]' },
   model: { section: '[data-context-section="model"]', focus: '[data-context-section="model"] [aria-pressed="true"]' },
+  pastas: { section: '[data-chat-source="pastas"]', focus: '[data-chat-folders-block] [data-assistant-folder-add]' },
 }
 
 /**
