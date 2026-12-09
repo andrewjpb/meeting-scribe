@@ -1,7 +1,9 @@
 ---
 feature: agentes-personagem
 titulo: Agentes com personagem e área de agentes ao vivo
-status: proposta
+status: aprovada
+aprovada_em: 2026-12-09
+desenho_aprovado_em: 2026-12-09
 versao_alvo: 0.32.0
 data: 2026-12-09
 semana: 2026-W50
@@ -44,6 +46,29 @@ coruja (análise), onça (vendas), tatu (financeiro), sagui (suporte), boto (reu
 (pessoas), anta (viagens) e bem-te-vi (geral). Cada um com três poses a mais, geradas a partir do
 próprio personagem: trabalhando, pausado e chamando.
 
+## Nomes e jeitos sugeridos (aprovados em 09/12/2026)
+
+| Id | Bicho | Papel | Nome | Jeito |
+|---|---|---|---|---|
+| atendente | Capivara | Atendimento | Capi | Acolhedora e paciente, responde com calma. |
+| triagem | Tamanduá | Triagem | Tadeu | Organizado, separa o que é urgente sem alarde. |
+| pesquisa | Tucano | Pesquisa | Tuca | Curioso e minucioso, sempre diz de onde tirou. |
+| agenda | Beija-flor | Agenda | Bia | Pontual e leve, cuida dos horários sem atropelar. |
+| redacao | Arara | Redação | Lara | Clara e caprichosa, escreve sem rodeios. |
+| analise | Coruja | Análise | Cora | Atenta e ponderada, mostra os números antes da opinião. |
+| vendas | Onça | Vendas | Jaci | Confiante e cordial, conduz a conversa até o próximo passo. |
+| financeiro | Tatu | Financeiro | Tito | Cuidadoso com cada centavo, confere duas vezes. |
+| suporte | Sagui | Suporte | Gui | Prestativo e rápido, explica passo a passo. |
+| reunioes | Boto | Reuniões | Beto | Bom ouvinte, resume o que foi dito sem perder o fio. |
+| social | Lobo-guará | Redes | Guto | Antenado e simpático, escreve curto para as redes. |
+| ensino | Preguiça | Ensino | Lia | Paciente e didática, explica sem pressa. |
+| juridico | Jabuti | Jurídico | Joca | Prudente e preciso, lê as letras miúdas. |
+| compras | Quati | Compras | Quim | Esperto nas compras, compara antes de decidir. |
+| saude | Garça | Saúde | Graça | Serena e cuidadosa com o que importa para a saúde. |
+| pessoas | Mico-leão-dourado | Pessoas | Mica | Atenta às pessoas, trata cada um pelo nome. |
+| viagens | Anta | Viagens | Nina | Prática e tranquila, monta o roteiro sem esquecer nada. |
+| geral | Bem-te-vi | Geral | Bento | Atento e versátil, ajuda no que precisar. |
+
 ## Requisitos
 
 - **R1 Catálogo embutido.** O app traz um catálogo fechado de 18 personagens, cada um com
@@ -68,17 +93,19 @@ próprio personagem: trabalhando, pausado e chamando.
 - **R6 Pose segue o estado.** Trabalhando: execução ou resposta em andamento. Pausado: agente
   desligado, atendimento pausado ou sem nada agendado. Chamando: passou a conversa para a pessoa, ou
   a última execução falhou. Padrão: os demais casos. O texto do estado está sempre ao lado: a pose
-  nunca é a única informação.
+  nunca é a única informação. A pose só troca onde o personagem aparece em 64 px (cartões das
+  listas); em 20 e 24 px vale sempre a pose padrão, recortada no rosto, porque a pose não se lê.
 - **R7 Resumo do dia no cartão.** Cada cartão mostra até dois números do dia, quando houver:
   respostas enviadas e conversas passadas (atendimento); execuções e falhas (Automações).
 - **R8 O personagem acompanha o agente.** Onde hoje aparece o nome do agente, passa a aparecer também
   o personagem pequeno (20 ou 24 px): selo e etiqueta da conversa no WhatsApp, painel de atendimento,
-  cartões de atendimento do Assistente, linhas de Execuções e de Agendamentos.
+  cartões de atendimento do Assistente, linhas de Execuções e de Agendamentos. O histórico do
+  atendimento e o rodapé da bolha da mensagem ficam como hoje.
 - **R9 O Assistente propõe o personagem.** Nos cartões "Criar agente" e "Criar agente de
   atendimento", o Assistente pode sugerir um personagem do catálogo; o cartão mostra o personagem e
   deixa trocar antes do clique. Identificador fora do catálogo é descartado e vale o sugerido do tipo.
-- **R10 Tema escuro.** O personagem mantém o seu fundo claro nos dois temas, numa moldura de raio 6,
-  como uma foto de contato.
+- **R10 Tema escuro.** O personagem mantém o seu fundo claro nos dois temas, numa moldura de raio 6
+  de 40 px para cima e de raio 4 em 20 e 24 px, como uma foto de contato.
 - **R11 Acessibilidade.** Toda imagem de personagem tem texto alternativo ("Capivara, atendente,
   trabalhando"); o seletor é navegável por teclado; o estado tem texto.
 - **R12 Registro das artes.** O repositório guarda, em `docs/telas/personagens/`, a origem de cada
