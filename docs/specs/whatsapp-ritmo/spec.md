@@ -53,13 +53,15 @@ cliente não oficial do WhatsApp e o que mais derruba conta é denúncia de quem
   aceitando segundos. O limite por hora da conversa e a pausa quando a pessoa responde continuam
   campos de cada conversa, sempre visíveis no painel. Conversas que já existem e têm atraso diferente
   do padrão antigo (2 a 5 min) ficam com ritmo próprio;
-  as demais passam a seguir o padrão. Nenhuma muda de comportamento na atualização.
+  as demais passam a seguir o padrão. Nenhuma muda de comportamento na atualização, salvo
+  o atraso zero, que passa a 5 s (o piso da N2). O atraso vale também para a proposta em Rascunho, como hoje.
 - **R4 Ler antes de responder.** QUANDO o atraso vence, O SISTEMA DEVE marcar a mensagem como lida,
   esperar um tempo de leitura proporcional ao tamanho do que chegou (1 a 8 s) e só então mostrar
   "digitando…". "Marcar como lida antes de responder" é um interruptor, ligado por padrão.
 - **R5 Digitação proporcional.** O tempo de "digitando…" passa a seguir o tamanho de cada mensagem
   enviada (cerca de 5 caracteres por segundo, com variação de até 25% para mais ou para menos, entre
   2 e 45 s), e o "digitando…" se mantém aceso durante todo esse tempo.
+  Com o "digitando…" desligado na conversa, a espera acontece do mesmo jeito, só sem o sinal.
 - **R6 Mensagens curtas.** QUANDO a resposta tem mais de um parágrafo ou passa de 280 caracteres,
   O SISTEMA DEVE enviá-la em até 3 mensagens, cortando só em fim de parágrafo ou de frase, cada uma
   com o seu "digitando…" e uma pausa de 1 a 4 s entre elas. "Dividir respostas longas" é um
@@ -73,11 +75,14 @@ cliente não oficial do WhatsApp e o que mais derruba conta é denúncia de quem
 - **R9 Horário de silêncio geral.** Interruptor "Não responder sozinho entre" com início e fim
   (padrão desligado; sugestão 22:00 a 07:00). No silêncio vale o mesmo que hoje vale fora do horário
   da conversa: a mensagem não é respondida depois; fica para a pessoa, com a notificação de R8.
+  Vale só para o "Responder sozinho": proposta em Rascunho continua saindo. O horário da própria
+  conversa continua como hoje, sem notificação.
 - **R10 O cartão do Assistente diz o ritmo.** Os cartões "Criar agente de atendimento" e "Atendimento
   da conversa" mostram, na linha de opções, o ritmo que vai valer ("Ritmo padrão: responde em 2 a
   5 min, em mensagens curtas") e o link "Mudar o ritmo", que abre a seção de R1. O Assistente
   continua sem mudar ritmo por cartão. A caixa do risco do "Responder sozinho" passa a descrever o
-  ritmo que vale: leitura, espera e mensagens curtas.
+  ritmo que vale: leitura, espera e mensagens curtas. Conversa com ritmo próprio mostra "Ritmo desta
+  conversa: responde em 1 a 3 min, em mensagens curtas", sem o link.
 - **R11 Aviso na seção.** A seção traz, sempre visível, o texto: "Isso deixa as respostas com ritmo
   de gente e reduz o risco de bloqueio, mas não elimina: o WhatsApp pode bloquear contas que
   respondem de forma automática."
@@ -94,9 +99,11 @@ cliente não oficial do WhatsApp e o que mais derruba conta é denúncia de quem
 - **N3** Envio com clique (mensagem manual, cartão de resposta, proposta em Rascunho) continua sem
   atraso, sem "lida" automática e sem divisão.
 - **N4** "Marcar como lida" só é enviado para a conversa atendida, só no modo "Responder sozinho" e só
-  para as mensagens que entraram na resposta. O comando novo da ponte recusa grupo.
-- **N5** Se a pessoa responde no meio da sequência (entre uma mensagem curta e a outra), o resto é
-  cancelado e vale a pausa de sempre.
+  para as mensagens que entraram na resposta. O comando novo da ponte recusa grupo. A mensagem que o agente
+  passa para a pessoa fica não lida.
+- **N5** Se chega mensagem nova no meio da sequência (entre uma mensagem curta e a outra), o resto não
+  sai. Se quem escreveu foi o contato, a mensagem nova segue o atraso normal e gera resposta nova. Se
+  quem escreveu foi o dono, vale a pausa de "Pausar quando eu responder".
 - **N6** Com o app bloqueado, o atendimento segue como hoje; os canais novos de configuração são
   recusados.
 - **N7** Nada disto cria envio novo: continua existindo um único caminho que envia sem clique, o
