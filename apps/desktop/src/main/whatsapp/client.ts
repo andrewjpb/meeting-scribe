@@ -17,6 +17,9 @@
 // Contrato 141: o texto (`send`, sem citação) também sai com a prova do agente de atendimento (`AgentSendProof`), gasta
 // aqui: emitida pela autoridade, dentro dos 30 s, uma vez só e para a mesma conversa. Anexo e reação continuam só com o
 // clique.
+//
+// Contrato 203: marcar como lidas (`markRead`, o recibo de leitura) não é mensagem e não leva prova; só o
+// `agentMarkRead` do serviço do main chama, e a ponte recusa grupo.
 import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { z } from 'zod'
 import {
@@ -112,6 +115,7 @@ const eventMessageSchema = messageSchema.extend({ chatName: z.string().max(200).
 const chatIdText = z.string().regex(WHATSAPP_CHAT_ID_PATTERN)
 const reactSchema = z.object({ reactions: reactionsSchema })
 const okSchema = z.object({ ok: z.literal(true) })
+const readSchema = z.object({ ok: z.literal(true), count: z.number().int().nonnegative() })
 const eventReactionsSchema = z.object({ chatId: chatIdText, messageId: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN), reactions: reactionsSchema })
 const eventPresenceSchema: z.ZodType<WhatsAppPresence> = z.object({ chatId: chatIdText, state: z.enum(['composing', 'paused']), author: z.string().max(200).nullable().catch(null) })
 
@@ -158,6 +162,8 @@ export interface BridgeClient {
   react(proof: SendProof, chatId: string, messageId: string, emoji: WhatsAppReactionEmoji | ''): Promise<WhatsAppReaction[]>
   /** Contrato 34: "digitando…" ou "parou" da sua conta. Não é mensagem (sem prova); só com o interruptor ligado. */
   presence(chatId: string, state: 'composing' | 'paused'): Promise<void>
+  /** Contrato 203: marca como lidas as mensagens recebidas (1 a 20; nunca grupo). Não é mensagem (sem prova). Devolve quantas. */
+  markRead(chatId: string, messageIds: string[]): Promise<number>
   /** Contrato 39: a imagem ou o vídeo, com a mesma prova. Lança `WhatsAppServiceError` (400, 409, 413, 502…). */
   sendMedia(proof: SendProof, chatId: string, media: { name: string; mime: string; bytes: Uint8Array; caption?: string | undefined }): Promise<string>
   /** SSE de `/events`; `onClose` quando a conexão cai. Devolve o que fecha. */
@@ -324,6 +330,7 @@ export function createBridgeClient(port: number, token: string): BridgeClient {
     presence: async (chatId, state) => {
       await call('POST', `/chats/${chatPath(chatId)}/presence`, okSchema, { state })
     },
+    markRead: async (chatId, messageIds) => (await call('POST', `/chats/${chatPath(chatId)}/read`, readSchema, { messageIds })).count,
     sendMedia: async (proof, chatId, media) => {
       if (!isSendProof(proof) || proof.chatId !== chatId) throw new WhatsAppServiceError(0, 'click')
       const mediaHeaders: Record<string, string> = {

@@ -27,6 +27,8 @@
 // Contrato 141: o agente de atendimento envia por `agentSend`, só com a `AgentSendProof` que a autoridade da montagem
 // do app entrega ao serviço de atendimento; o cliente confere e gasta a prova. Esse envio não passa pela correção do
 // contrato 35. O "digitando…" do agente (`agentPresence`) segue o interruptor do atendimento, não o da tela.
+// Contrato 203: `agentMarkRead` marca como lidas as mensagens recebidas, só para o atendimento: não é envio, não leva
+// prova, recusa grupo antes de chamar a ponte e não está em nenhum canal do renderer.
 //
 // Contrato 149: as ferramentas de mídia do Assistente leem daqui o recorte da pergunta (`exportedMedia`: a mídia de uma
 // conversa exportada para aquela pasta) e transcrevem por `assistantTranscribe`, que aceita também a fala de um vídeo e
@@ -89,6 +91,8 @@ const photoSchema = z.object({ chatId: chatIdSchema }).strict()
 const mediaSchema = z.object({ chatId: chatIdSchema, messageId: z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN) }).strict()
 const transcribeSchema = mediaSchema.extend({ peek: z.boolean().optional() }).strict()
 const messageIdSchema = z.string().regex(WHATSAPP_MESSAGE_ID_PATTERN)
+// Contrato 203: quantas mensagens o atendimento marca como lidas por pedido, no máximo (o mesmo limite da ponte).
+const AGENT_READ_IDS_MAX = 20
 const sendSchema = z
   .object({ chatId: chatIdSchema, text: z.string().max(WHATSAPP_SEND_TEXT_MAX).refine((value) => value.trim() !== ''), clickToken: z.string().max(100), replyToId: messageIdSchema.optional() })
   .strict()
@@ -229,6 +233,8 @@ export interface WhatsAppService {
   agentSend(proof: AgentSendProof, chatId: string, text: string): Promise<WhatsAppSendResult>
   /** Contrato 141: o "digitando…" do agente (o interruptor é o do atendimento). Nunca lança; `false` quando nada saiu. */
   agentPresence(chatId: string, state: 'composing' | 'paused'): Promise<boolean>
+  /** Contrato 203: marca como lidas (1 a 20 ids; nunca grupo) pelo atendimento. Nunca lança; `false` quando nada saiu. */
+  agentMarkRead(chatId: string, messageIds: readonly string[]): Promise<boolean>
   forgetSender(senderId: number): void
   draft(request: unknown): Promise<WhatsAppDraftResult>
   link(meetingId: unknown): Promise<WhatsAppMeetingLink | null>
@@ -948,6 +954,20 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       const current = client
       try {
         await current.presence(chatId, state)
+        return true
+      } catch {
+        return false
+      }
+    },
+
+    async agentMarkRead(chatId, messageIds) {
+      if (!chatIdSchema.safeParse(chatId).success || chatId.endsWith('@g.us')) return false
+      if (messageIds.length === 0 || messageIds.length > AGENT_READ_IDS_MAX || !messageIds.every((id) => messageIdSchema.safeParse(id).success)) return false
+      if (!client || health?.state !== 'connected') return false
+      const current = client
+      try {
+        await current.markRead(chatId, [...messageIds])
+        deps.log?.('[whatsapp] mensagens marcadas como lidas pelo agente de atendimento')
         return true
       } catch {
         return false

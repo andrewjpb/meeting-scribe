@@ -25,6 +25,9 @@
 # Contrato 179: `restart()` faz o papel do cliente recriado: sem pareamento, um QR novo, do mesmo tamanho do primeiro (o smoke
 # confere os módulos do desenho) e com o número do reinício no lugar de "falso"; `restarts` conta as vezes. `POST
 # /_fake/scanned` faz o papel do celular que leu o QR e ainda não conectou; `POST /_fake/pair-error`, do erro no pareamento.
+# Contrato 203: `mark_read` (o recibo de leitura) só fica na memória. O envio de texto, a presença e a leitura entram também,
+# na ordem das chamadas, numa linha do tempo única (`POST /_fake/timeline`, itens `{kind: 'sent' | 'composing' | 'paused' |
+# 'read', chatId}`): é ela que prova a ordem do atendimento. `sent` e `presences` continuam iguais.
 import base64
 import math
 import os
@@ -223,6 +226,7 @@ class FakeBackend:
         self.bridge = None
         self.sent = []
         self.presences = []
+        self.timeline = []
         self.lock = threading.Lock()
         self.counter = 0
         self.restarts = 0
@@ -272,6 +276,7 @@ class FakeBackend:
             if quote:
                 item['replyToId'] = quote['id']
             self.sent.append(item)
+            self.timeline.append({'kind': 'sent', 'chatId': chat_id, 'id': message_id})
         return message_id
 
     def send_reaction(self, chat_id, target, emoji):
@@ -282,6 +287,12 @@ class FakeBackend:
     def send_presence(self, chat_id, state):
         with self.lock:
             self.presences.append({'chatId': chat_id, 'state': state})
+            self.timeline.append({'kind': state, 'chatId': chat_id})
+
+    def mark_read(self, chat_id, targets):
+        """Contrato 203: o recibo de leitura das mensagens recebidas, só na linha do tempo."""
+        with self.lock:
+            self.timeline.append({'kind': 'read', 'chatId': chat_id, 'ids': [target['id'] for target in targets]})
 
     def send_media(self, chat_id, kind, mime, data, caption, name):
         """Contrato 39: `(id, chaves do download)`; o envio só fica na memória, sem os bytes."""
@@ -368,6 +379,9 @@ class FakeBackend:
         if action == 'presences':
             with self.lock:
                 return {'presences': list(self.presences)}
+        if action == 'timeline':
+            with self.lock:
+                return {'timeline': list(self.timeline)}
         if action in ('scanned', 'pair-error'):
             self.bridge.on_pair_status(action == 'scanned')
             return {'ok': True}
