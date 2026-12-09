@@ -4,6 +4,7 @@ titulo: Agentes com personagem e área de agentes ao vivo
 status: aprovada
 aprovada_em: 2026-12-09
 desenho_aprovado_em: 2026-12-09
+agentes_prontos_aprovado_em: 2026-12-09
 versao_alvo: 0.32.0
 data: 2026-12-09
 semana: 2026-W50
@@ -110,6 +111,25 @@ próprio personagem: trabalhando, pausado e chamando.
   trabalhando"); o seletor é navegável por teclado; o estado tem texto.
 - **R12 Registro das artes.** O repositório guarda, em `docs/telas/personagens/`, a origem de cada
   imagem: modelo gerador, data e o texto do pedido.
+- **R13 Agentes prontos.** O app traz 18 agentes prontos, um por personagem, cada um com tipo
+  (Automações ou atendimento), personagem, nome, jeito e as instruções do papel já escritas (anexo
+  `agentes-prontos.md`). As abas Agentes e Atendimento ganham a galeria "Agentes prontos", cada uma
+  com os modelos do seu tipo: personagem, nome, papel, uma linha do que faz e o botão "Adicionar".
+  Adicionar cria um agente comum, cópia do modelo, que a pessoa edita ou apaga como qualquer outro.
+  O modelo que já tem agente criado a partir dele mostra "Já adicionado" e continua podendo ser
+  adicionado de novo.
+- **R14 Instalação nova já vem com seis.** QUANDO o app abre pela primeira vez numa instalação nova,
+  O SISTEMA DEVE criar seis agentes a partir dos modelos: Beto (reuniões), Bia (agenda) e Tuca
+  (pesquisa) em Agentes; Capi (atendente), Jaci (vendas) e Gui (suporte) em Atendimento. Isso acontece
+  uma única vez: apagar um deles não o recria. Instalação que já existia antes desta versão não ganha
+  nenhum agente criado sozinho, mesmo que esteja sem agentes; ganha só a galeria.
+- **R15 Chegam parados.** Agente pronto, criado na instalação ou pela galeria, nasce sem agendamento,
+  sem conversa atendida e com as mesmas permissões de um agente criado à mão: nenhuma fonte é ligada
+  por conta própria. O modelo que depende de uma fonte desligada (a pesquisa depende da internet) diz
+  isso no cartão da galeria.
+- **R16 Papéis sensíveis.** Os modelos de saúde, jurídico e financeiro trazem trava nas instruções:
+  organizam, resumem e preparam perguntas; não dão diagnóstico, parecer jurídico nem recomendação de
+  investimento; dizem para procurar o profissional; e, no atendimento, passam a conversa para a pessoa.
 
 ## Regras de negócio
 
@@ -124,6 +144,11 @@ próprio personagem: trabalhando, pausado e chamando.
 - **N5** O peso das imagens dentro do app não passa de 4 MB somadas.
 - **N6** Estado ao vivo é derivado do que o app já sabe (execução em andamento, vínculo pausado,
   passagem de conversa). Nenhum dado novo sai da máquina.
+- **N7** Os modelos são conteúdo fixo do app, em português, e as instruções descrevem só o que o tipo
+  de agente consegue fazer de verdade (o de Automações lê e responde, não envia nada a ninguém).
+  Atualizar o app não altera agente já criado a partir de um modelo.
+- **N8** Criar agente pronto, na instalação ou pela galeria, nunca cria agendamento, vínculo de
+  conversa nem aceite de risco. O "Responder sozinho" continua pedindo o aceite conversa por conversa.
 
 ## Telas de impacto no usuário
 
@@ -133,6 +158,8 @@ próprio personagem: trabalhando, pausado e chamando.
 3. **WhatsApp**: selo e etiqueta da conversa com o personagem; painel de atendimento.
 4. **Assistente**: cartões de criar agente e de atendimento com o personagem.
 5. **Execuções e Agendamentos**: personagem pequeno na linha.
+6. **Galeria "Agentes prontos"** nas abas Agentes e Atendimento, e a lista já preenchida com seis
+   agentes parados na instalação nova.
 
 Há telas: o desenho (artboards com as artes reais, claro e escuro) vai para aprovação antes do
 primeiro contrato de tela, e depois da implementação dá para gerar a apresentação com prints reais.
@@ -146,6 +173,8 @@ primeiro contrato de tela, e depois da implementação dá para gerar a apresent
 4. Juntar os dois tipos de agente num só.
 5. Mostrar o personagem na notificação do macOS.
 6. Agentes rodando com o app fechado ou em servidor (decisão de produto: só com a máquina ligada).
+7. Baixar, compartilhar, importar ou exportar modelos de agente.
+8. Criar agente sozinho em instalação que já existia, ou recriar agente pronto que a pessoa apagou.
 
 ## Verificação end-to-end
 
@@ -155,3 +184,9 @@ aparecem, o cartão da lista mostra a onça em 64 px e "ligado"; simular uma men
 passagem de conversa → pose "chamando"; o selo da conversa no WhatsApp mostra a onça pequena; um
 agente antigo sem personagem aparece igual a hoje; um bloco do Assistente com personagem inexistente
 vira o sugerido do tipo; tema escuro com a moldura correta.
+
+Agentes prontos, no smoke: numa pasta de dados nova, a primeira abertura mostra três agentes em Agentes
+e três em Atendimento, todos parados, sem agendamento e sem conversa atendida; apagar o Beto e reabrir
+não o recria; numa pasta de dados que já existia, nenhum agente aparece sozinho; na galeria, "Adicionar"
+na Cora cria a agente com a coruja, o nome e o jeito, e o cartão passa a dizer "Já adicionado"; o
+modelo da Graça traz a trava de saúde nas instruções.
