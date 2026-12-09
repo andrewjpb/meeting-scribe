@@ -1,7 +1,9 @@
 ---
 feature: whatsapp-ritmo
 titulo: Ritmo humano das respostas automáticas no WhatsApp
-status: proposta
+status: aprovada
+aprovada_em: 2026-12-09
+desenho_aprovado_em: 2026-12-09
 versao_alvo: 0.31.0
 data: 2026-12-09
 semana: 2026-W50
@@ -47,8 +49,10 @@ cliente não oficial do WhatsApp e o que mais derruba conta é denúncia de quem
   (2 a 5 min, o padrão, igual ao comportamento de hoje), "Calmo" (5 a 15 min) e "Personalizado"
   (mínimo e máximo livres, com unidade em segundos ou minutos, de 5 s a 120 min, máximo ≥ mínimo).
 - **R3 Ritmo próprio por conversa.** No painel de atendimento da conversa, "Usar o ritmo padrão" vem
-  ligado; desligado, aparecem os campos de hoje (atraso, limite por hora, pausa), agora aceitando
-  segundos. Conversas que já existem e têm valores diferentes do padrão antigo ficam com ritmo próprio;
+  ligado e governa só o atraso; desligado, aparecem o atraso mínimo e o máximo da conversa, agora
+  aceitando segundos. O limite por hora da conversa e a pausa quando a pessoa responde continuam
+  campos de cada conversa, sempre visíveis no painel. Conversas que já existem e têm atraso diferente
+  do padrão antigo (2 a 5 min) ficam com ritmo próprio;
   as demais passam a seguir o padrão. Nenhuma muda de comportamento na atualização.
 - **R4 Ler antes de responder.** QUANDO o atraso vence, O SISTEMA DEVE marcar a mensagem como lida,
   esperar um tempo de leitura proporcional ao tamanho do que chegou (1 a 8 s) e só então mostrar
@@ -64,19 +68,22 @@ cliente não oficial do WhatsApp e o que mais derruba conta é denúncia de quem
   todas as conversas (1 a 60, padrão 30) e um teto novo por dia (1 a 300, padrão 80).
 - **R8 Limite atingido não some em silêncio.** QUANDO um teto (por hora da conversa, geral por hora
   ou por dia) impede a resposta, O SISTEMA DEVE passar a conversa para a pessoa com uma notificação
-  por conversa e por motivo, no máximo uma a cada 60 min, além da linha no histórico.
+  por conversa e por motivo, no máximo uma a cada 60 min, além da linha no histórico. A notificação
+  diz o motivo resumido ("Limite do dia atingido") e nunca traz trecho de mensagem.
 - **R9 Horário de silêncio geral.** Interruptor "Não responder sozinho entre" com início e fim
   (padrão desligado; sugestão 22:00 a 07:00). No silêncio vale o mesmo que hoje vale fora do horário
   da conversa: a mensagem não é respondida depois; fica para a pessoa, com a notificação de R8.
 - **R10 O cartão do Assistente diz o ritmo.** Os cartões "Criar agente de atendimento" e "Atendimento
   da conversa" mostram, na linha de opções, o ritmo que vai valer ("Ritmo padrão: responde em 2 a
   5 min, em mensagens curtas") e o link "Mudar o ritmo", que abre a seção de R1. O Assistente
-  continua sem mudar ritmo por cartão.
+  continua sem mudar ritmo por cartão. A caixa do risco do "Responder sozinho" passa a descrever o
+  ritmo que vale: leitura, espera e mensagens curtas.
 - **R11 Aviso na seção.** A seção traz, sempre visível, o texto: "Isso deixa as respostas com ritmo
   de gente e reduz o risco de bloqueio, mas não elimina: o WhatsApp pode bloquear contas que
   respondem de forma automática."
 - **R12 Histórico explica.** Cada linha do histórico do atendimento que não virou resposta diz o
-  motivo novo quando for o caso: limite do dia, limite geral da hora, horário de silêncio.
+  motivo novo quando for o caso: limite do dia, limite geral da hora, horário de silêncio. O horário
+  de silêncio é um motivo próprio, separado do "Fora do horário" da conversa.
 
 ## Regras de negócio
 
