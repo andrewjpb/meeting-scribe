@@ -24,6 +24,7 @@
 // Contrato 154: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento, pelo main.
 import { create } from 'zustand'
 import type { ChatActionAtendimentoCampos, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
+import type { AtendimentoMode } from '@shared/atendimento'
 import {
   DEFAULT_CHAT_SCOPE,
   type Chat,
@@ -136,7 +137,7 @@ interface ChatState {
   /** Contrato 187: o texto inicial da conversa nova da lista, uma vez só (lido, sai do store). */
   takeInitialText: (meetingId: string | null) => string | null
   /** Contrato 154: "Criar agente" e "Tentar de novo" no cartão do agente de atendimento (`campos`: o que o "Editar" mudou). */
-  atendimentoAction: (ref: ChatActionRef, request?: { campos?: ChatActionAtendimentoCampos; bind?: boolean }) => Promise<ChatActionResult>
+  atendimentoAction: (ref: ChatActionRef, request?: { campos?: ChatActionAtendimentoCampos; bind?: boolean; modo?: AtendimentoMode; identificar?: boolean }) => Promise<ChatActionResult>
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" num cartão de aprovação. */
   answerApproval: (chatId: string, id: string, decision: McpApprovalDecision) => Promise<boolean>
 }
@@ -504,6 +505,9 @@ export const useChat = create<ChatState>()((set, get) => {
           ...ref,
           ...(request.campos ? { campos: request.campos } : {}),
           ...(request.bind !== undefined ? { bind: request.bind } : {}),
+          // Contrato 192: o modo e o "identificar" do clique que marca a conversa (o main exige os dois).
+          ...(request.modo !== undefined ? { modo: request.modo } : {}),
+          ...(request.identificar !== undefined ? { identificar: request.identificar } : {}),
         })
         if (result.ok) keepChat(result.chat)
         return result

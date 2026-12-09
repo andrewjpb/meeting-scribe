@@ -1,8 +1,9 @@
 // Contrato 154: as contas do cartão "Criar agente de atendimento" (`ActionCards.tsx`), puras para o teste: o que o
 // "Editar" mudou (só isso vai em `campos`), o "Criar agente" travado pelo nome repetido e o pedido do clique. O main
-// confere tudo de novo no canal `scribe:chat-action-atendimento`; o modo nunca vai daqui.
+// confere tudo de novo no canal `scribe:chat-action-atendimento`. Contrato 192 (compatibilidade): o pedido que marca a
+// conversa leva `modo: 'draft'` e o "identificar" do cartão (o main exige os dois); a escolha do modo na tela é do 193.
 import type { ChatActionAtendimentoCampos, ChatActionAtendimentoCriar } from '@shared/assistant'
-import type { AtendimentoModel } from '@shared/atendimento'
+import type { AtendimentoMode, AtendimentoModel } from '@shared/atendimento'
 
 /** O formulário do "Editar" (os valores começam iguais aos da proposta). */
 export interface AtendimentoCardForm {
@@ -46,13 +47,17 @@ export function atendimentoNomeBloqueado(action: Pick<ChatActionAtendimentoCriar
 /** O que o "Editar" deixa criar: nome e regras com texto. */
 export const atendimentoFormValido = (form: AtendimentoCardForm): boolean => form.nome.trim().length > 0 && form.regras.trim().length > 0
 
-/** O resto do pedido do clique: `campos` só com o que mudou; `bind` só quando o cartão tem conversa (conforme a caixa). */
+/**
+ * O resto do pedido do clique: `campos` só com o que mudou; `bind` só quando o cartão tem conversa (conforme a caixa).
+ * Contrato 192: com `bind` verdadeiro, também `modo: 'draft'` e o "identificar" do cartão.
+ */
 export function atendimentoPedido(
-  action: Pick<ChatActionAtendimentoCriar, 'nome' | 'regras' | 'tom' | 'nunca' | 'modelo' | 'chat' | 'agentId'>,
+  action: Pick<ChatActionAtendimentoCriar, 'nome' | 'regras' | 'tom' | 'nunca' | 'modelo' | 'chat' | 'agentId' | 'identificar'>,
   form: AtendimentoCardForm | null,
   bind: boolean,
-): { campos?: ChatActionAtendimentoCampos; bind?: boolean } {
+): { campos?: ChatActionAtendimentoCampos; bind?: boolean; modo?: AtendimentoMode; identificar?: boolean } {
   // Com o agente já criado, o clique só marca a conversa: os campos não vão (o main os ignoraria).
   const campos = form && !action.agentId ? atendimentoCamposAlterados(action, form) : undefined
-  return { ...(campos ? { campos } : {}), ...(action.chat ? { bind } : {}) }
+  const marca = action.chat !== null && bind
+  return { ...(campos ? { campos } : {}), ...(action.chat ? { bind } : {}), ...(marca ? { modo: 'draft' as const, identificar: action.identificar } : {}) }
 }

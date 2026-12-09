@@ -356,6 +356,31 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     await expect(invoke('scribe:chat-action-board')).resolves.toBe('resposta')
   })
 
+  it('contrato 192 (CA25): o cartão da conversa usa o canal do atendimento, recusado bloqueado antes do handler; nenhum canal novo', async () => {
+    locked = true
+    expect(WHEN_LOCKED['scribe:chat-action-atendimento']).toBe('refused')
+    const pedido = { chatId: 'c1', index: 1, actionId: 'a1', modo: 'auto', identificar: false, aceiteRisco: true }
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:chat-action-atendimento')?.(trusted, pedido))).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    // D7: os cartões do Assistente continuam nestes canais (o da conversa não ganhou um próprio).
+    expect(INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:chat-action-')).sort()).toEqual([
+      'scribe:chat-action-atendimento',
+      'scribe:chat-action-board',
+      'scribe:chat-action-email-compose',
+      'scribe:chat-action-event',
+      'scribe:chat-action-funil',
+      'scribe:chat-action-instagram-draft',
+      'scribe:chat-action-reminder',
+      'scribe:chat-action-reminder-change',
+      'scribe:chat-action-state',
+      'scribe:chat-action-tarefa',
+      'scribe:chat-action-triagem',
+    ])
+    expect(INVOKE_CHANNELS.some((channel) => channel.includes('atendimento-conversa'))).toBe(false)
+    locked = false
+    await expect(Promise.resolve().then(() => invokeHandlers.get('scribe:chat-action-atendimento')?.(trusted, pedido))).resolves.toBe('resposta')
+  })
+
   // 182: boards
   it('contrato 182 (CA7): os canais dos boards são recusados bloqueado, antes do handler', async () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:boards-'))

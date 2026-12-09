@@ -2755,6 +2755,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'board-editar') return <BoardEditarCard action={action} actionRef={actionRef} />
   // Contrato 154.
   if (action.kind === 'atendimento-agente-criar') return <AtendimentoCriarCard action={action} actionRef={actionRef} />
+  // Contrato 192: o cartão da conversa ganha a tela no 193.
+  if (action.kind === 'atendimento-conversa') return null
   return <OpenCard action={action} />
 }
 

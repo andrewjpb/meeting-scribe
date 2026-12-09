@@ -14,6 +14,8 @@
 // Contrato 117: os quatro cartões do funil de vendas (conversa antiga, sem eles, carrega como antes).
 // Contrato 127: os três cartões das tarefas e a tarefa criada pelo cartão do lembrete (`tarefaId`, ausente nos antigos).
 // Contrato 153: o cartão do agente de atendimento do WhatsApp (os limites são os do atendimento).
+// Contrato 192: o modo, o "identificar" e o aceite no cartão de criar (conversa antiga abre com os padrões) e o cartão da
+// conversa (`atendimento-conversa`).
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,6 +46,7 @@ import {
 import {
   ACTIONS_PER_MESSAGE_MAX,
   ATENDIMENTO_CARD_AVISOS,
+  ATENDIMENTO_CONVERSA_ACOES,
   CHAT_ACTION_ERROR_MAX,
   CHAT_ACTION_STATUSES,
   EMAIL_CARD_ITEMS_MAX,
@@ -71,7 +74,18 @@ import { etiquetaSchema } from '../../shared/triagem-schema'
 import { TAREFA_TITULO_MAX } from '../../shared/tarefas'
 import { AVISO_MAX, BOARD_NOME_MAX, BOARD_WIDGETS_MAX, PROPOSTA_WIDGETS_MAX, TIPOS_WIDGET, type Widget } from '../../shared/boards'
 import type { ChatActionBoardWidgetResumo } from '../../shared/assistant'
-import { ATENDIMENTO_INSTRUCTIONS_MAX, ATENDIMENTO_MODELS, ATENDIMENTO_NAME_MAX, ATENDIMENTO_NEVER_MAX, ATENDIMENTO_TONE_MAX } from '../../shared/atendimento'
+import {
+  ATENDIMENTO_DELAY_MAX_MINUTES,
+  ATENDIMENTO_INSTRUCTIONS_MAX,
+  ATENDIMENTO_MAX_PER_HOUR_MAX,
+  ATENDIMENTO_MAX_PER_HOUR_MIN,
+  ATENDIMENTO_MODELS,
+  ATENDIMENTO_MODES,
+  ATENDIMENTO_NAME_MAX,
+  ATENDIMENTO_NEVER_MAX,
+  ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
+  ATENDIMENTO_TONE_MAX,
+} from '../../shared/atendimento'
 import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_RECIPIENTS_MAX, EMAIL_SUBJECT_MAX, EMAIL_TEXT_MAX } from '../../shared/email'
 import { AGENT_INSTRUCTIONS_MAX, AGENT_MODELS } from '../../shared/automations'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
@@ -153,6 +167,8 @@ const actionBase = {
   result: z.string().max(200).nullable(),
 }
 const chatIdOfWhatsApp = z.string().regex(WHATSAPP_CHAT_ID_PATTERN)
+/** Contrato 192: o id de um agente de atendimento num cartão. */
+const atendimentoCardAgentId = z.string().regex(/^[\w-]{1,100}$/)
 /** Contrato 78: o id de uma agenda do EventKit, como o helper aceita. */
 export const calendarIdSchema = z.string().min(1).max(1024)
 /** Contrato 78: agendas graváveis guardadas num cartão de evento (as a mais ficam de fora). */
@@ -579,6 +595,45 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       atendidaPor: z.string().max(ATENDIMENTO_NAME_MAX).nullable(),
       agentId: z.string().regex(/^[\w-]{1,100}$/).nullable(),
       bound: z.boolean(),
+      // Contrato 192 (D13): conversa salva antes do 192 abre sem migração (Rascunho, sem se apresentar, sem aceite).
+      modo: z.enum(ATENDIMENTO_MODES).default('draft'),
+      identificar: z.boolean().default(false),
+      aceiteRiscoEm: isoDate.nullable().default(null),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
+  // Contrato 192 (D8): o atendimento de uma conversa (a conversa, o "Hoje" e o agente lidos do app).
+  z
+    .object({
+      kind: z.literal('atendimento-conversa'),
+      ...actionBase,
+      acao: z.enum(ATENDIMENTO_CONVERSA_ACOES),
+      chat: z.object({ id: chatIdOfWhatsApp, name: z.string().max(200), phone: z.string().max(40).nullable() }).strict(),
+      hoje: z
+        .object({
+          agentId: atendimentoCardAgentId,
+          agentName: z.string().max(ATENDIMENTO_NAME_MAX),
+          enabled: z.boolean(),
+          mode: z.enum(ATENDIMENTO_MODES),
+          identify: z.boolean(),
+          pausedUntil: isoDate.nullable(),
+        })
+        .strict()
+        .nullable(),
+      agente: z.object({ id: atendimentoCardAgentId, name: z.string().max(ATENDIMENTO_NAME_MAX) }).strict().nullable(),
+      modo: z.enum(ATENDIMENTO_MODES),
+      identificar: z.boolean(),
+      pausarAte: isoDate.nullable(),
+      opcoes: z
+        .object({
+          delayMinMinutes: z.number().int().min(0).max(ATENDIMENTO_DELAY_MAX_MINUTES),
+          delayMaxMinutes: z.number().int().min(0).max(ATENDIMENTO_DELAY_MAX_MINUTES),
+          typing: z.boolean(),
+          maxPerHour: z.number().int().min(ATENDIMENTO_MAX_PER_HOUR_MIN).max(ATENDIMENTO_MAX_PER_HOUR_MAX),
+          pauseOnMyReplyMinutes: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX),
+        })
+        .strict(),
+      aceiteRiscoEm: isoDate.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),

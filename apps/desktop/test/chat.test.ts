@@ -1305,3 +1305,60 @@ describe('contrato 127: o Assistente com as tarefas', () => {
     expect((await extractActions(block({ tipo: 'abrir', tela: 'tarefa', alvo: 'zzzzzzzz' }), using)).actions).toEqual([])
   })
 })
+
+describe('contrato 192 (CA24): o extract recebe a pergunta da pessoa daquele turno', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'chat-pergunta-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('a pergunta de cada turno chega como terceiro argumento do assistant.extract', async () => {
+    const meetings = createFileMeetingsStore({ dir, newId: () => 'm-1' })
+    const transcripts = createFileTranscriptStore({ dir })
+    const summaries = createFileSummaryStore({ dir })
+    const corpus = createChatCorpus({ dir, meetings, transcripts, summaries })
+    const store = createFileChatStore({ dir })
+    const { spawn: spawnFake, children } = fakeSpawn()
+    const extracted: [string, string, string][] = []
+    const midia: boolean[] = []
+    let n = 0
+    const service = createChatService({
+      store,
+      corpus,
+      assistant: {
+        prepare: () => Promise.resolve(),
+        extract: (text, chatId, pergunta, midiaNoTurno) => {
+          extracted.push([text, chatId, pergunta])
+          midia.push(midiaNoTurno)
+          return Promise.resolve({ text, actions: [] })
+        },
+      },
+      settings: { get: () => Promise.resolve(DEFAULT_SETTINGS) },
+      meetings,
+      locate: () => Promise.resolve({ ok: true, path: BINARY, version: '2.1.325' }),
+      spawn: spawnFake,
+      baseEnv: APP_ENV,
+      onEvent: () => undefined,
+      newId: () => `c${++n}`,
+    })
+    const waitChild = async (count: number): Promise<FakeChild> => {
+      for (let i = 0; i < 400 && children.length < count; i++) await new Promise((resolve) => setImmediate(resolve))
+      return children[count - 1] as FakeChild
+    }
+    const chat = ((await service.send({ chatId: null, meetingId: null, text: '  crie um agente para o Bruno e responda sozinho  ' })) as { chat: Chat }).chat
+    ;(await waitChild(1)).result('Proposta.')
+    await service.settled(chat.id)
+    expect(extracted).toEqual([['Proposta.', chat.id, 'crie um agente para o Bruno e responda sozinho']])
+    await service.send({ chatId: chat.id, meetingId: null, text: 'e agora?' })
+    // A mesma sessão (o mesmo processo) recebe a segunda pergunta.
+    const child = await waitChild(1)
+    for (let i = 0; i < 400 && child.written.length < 2; i++) await new Promise((resolve) => setImmediate(resolve))
+    child.result('Outra.')
+    await service.settled(chat.id)
+    expect(extracted.at(-1)).toEqual(['Outra.', chat.id, 'e agora?'])
+    // Devolução: o turno que não leu mídia vai com a marca falsa (a do contrato 149, `mediaSeen`).
+    expect(midia).toEqual([false, false])
+    expect(readFileSync(join(__dirname, '../src/main/chat/service.ts'), 'utf8')).toContain('deps.assistant.extract(result.text, chat.id, question, mediaSeen)')
+  })
+})

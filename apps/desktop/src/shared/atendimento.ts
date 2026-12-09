@@ -112,6 +112,28 @@ export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'ch
   pausedUntil: null,
 })
 
+/**
+ * Contrato 192: o atendimento gravado como pedido de `saveBinding`, sem `pausedUntil` e `updatedAt` (que o store mantém).
+ * O cartão da conversa muda só o que a ação pede e deixa o resto como está.
+ */
+export function atendimentoBindingInputDe(binding: AtendimentoBinding): AtendimentoBindingInput {
+  return {
+    chatId: binding.chatId,
+    agentId: binding.agentId,
+    enabled: binding.enabled,
+    mode: binding.mode,
+    delayMinMinutes: binding.delayMinMinutes,
+    delayMaxMinutes: binding.delayMaxMinutes,
+    typing: binding.typing,
+    identify: binding.identify,
+    about: binding.about,
+    hours: binding.hours ? { ...binding.hours, days: [...binding.hours.days] } : null,
+    maxPerHour: binding.maxPerHour,
+    pauseOnMyReplyMinutes: binding.pauseOnMyReplyMinutes,
+    media: binding.media,
+  }
+}
+
 // Contrato 150: os limites da mídia que o atendimento lê (opção `media` da conversa).
 /**
  * Áudio de até 5 minutos; sem a duração informada, até 5 MB declarados. Os bytes baixados também têm o teto de 5 MB,
