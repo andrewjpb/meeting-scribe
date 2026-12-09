@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- Contrato 201 (feature assistente-anexos, 09/12/2026): gerado do mockup aprovado docs/specs/_archive/assistente-anexos/mockups/AnexosAssistente.html, quadro 06 (1120x740). No app a lista do Contexto é compacta (D11: linhas de 28, sem o quadrado do ícone, Remover como texto; ver auditoria-prints.md). -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Assistente, Contexto com a linha Pastas, a lista, Remover e Adicionar pasta</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1120px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{columns:2;font-size:13px;line-height:1.7;color:#061A3D}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1120px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+/* marcação do que é novo: só na prancha, nunca nos PNGs */
+html:not(.only) .novo{outline:1px dashed var(--accent);outline-offset:2px}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,0.28)}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;width:1120px;height:var(--h,740px);overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app :where(p,h1,h2,h3,ul,ol){margin:0;padding:0}
+.app :where(ul,ol){list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+
+/* barra lateral, nível Assistente (SidebarStack + ChatHistory: cabeçalho-voltar 32, linhas de 28, recuo de 28) */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;overflow:hidden}
+.sback{flex:none;display:flex;align-items:center;gap:8px;height:32px;margin-bottom:4px;padding:0 10px;border-radius:4px;font-size:13px;font-weight:500;color:var(--side-text)}
+.snew{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;font-size:13px;color:var(--side-muted)}
+.sfind{flex:none;display:flex;align-items:center;gap:8px;height:28px;margin:4px 0;padding:0 8px;border-radius:4px;background:var(--side-active);color:var(--side-muted);font-size:13px}
+.sday{padding:8px 10px 4px 28px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.schats{display:flex;flex-direction:column;gap:2px}
+.schat{display:flex;align-items:center;height:28px;padding:0 4px 0 28px;border-radius:4px;font-size:13px;color:var(--side-muted)}
+.schat.on{background:var(--side-active);color:var(--side-text);font-weight:500}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* conversa (ChatConversation) */
+.conv{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--bg)}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h2{font-size:15px;line-height:20px;font-weight:700;letter-spacing:-0.2px;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:0 24px 20px;display:flex;flex-direction:column}
+.cscroll.end{justify-content:flex-end}
+.msgs{width:100%;max-width:720px;margin:0 auto;padding-top:16px;display:flex;flex-direction:column;gap:16px}
+.empty{display:flex;flex-direction:column;gap:16px}
+.empty .lead{display:flex;align-items:center;gap:8px;color:var(--text-muted)}
+.sgrp{display:flex;flex-direction:column;gap:6px}
+.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sug{display:flex;align-items:flex-start;gap:10px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised);color:var(--title)}
+.sug .ic{margin-top:2px;color:var(--text-faint)}
+.um{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.um p.bub{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised)}
+.amh{display:flex;align-items:baseline;gap:8px}.amh b{font-size:13px;color:var(--title)}.amh time{font-size:12px;line-height:16px;color:var(--text-faint)}
+.rsn{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.rsn .x{font-weight:400;color:var(--text-faint)}
+.ans{max-width:72ch;font-size:14px;line-height:22px;color:var(--text);display:flex;flex-direction:column;gap:8px}
+.ans ul{list-style:disc;padding-left:20px}
+.ans strong{font-weight:600;color:var(--title)}
+.foot{display:flex;flex-wrap:wrap;column-gap:8px;font-size:12px;line-height:16px;color:var(--text-faint)}
+.acts{display:flex;gap:4px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:4px;font-size:12px;color:var(--text-muted)}
+.sepn{display:flex;flex-direction:column;padding-top:6px;border-top:1px dashed var(--line-strong)}
+.sepn p{font-size:12px;line-height:16px;font-weight:500;color:var(--text-faint)}
+
+/* campo de pergunta */
+.comp{flex:none;padding:12px 24px}
+.cbox{max-width:720px;margin:0 auto;display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cwarn{padding:8px 12px 0;font-size:12px;line-height:16px;color:var(--text-muted)}
+.ta{min-height:44px;padding:10px 12px 4px;font-size:14px;line-height:20px;color:var(--text)}
+.ta.ph{color:var(--text-faint)}
+.cbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 4px;padding:8px 4px 8px;border-top:1px solid var(--line)}
+.clip{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:4px;color:var(--text-muted)}
+.bsel{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:12px;color:var(--text);white-space:nowrap}
+.bsel .ic{color:var(--text-muted)}
+
+/* faixa de anexos: o chip do compositor de email (Composer.tsx 206-223) */
+.strip{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px 0}
+.strip.sent{justify-content:flex-end;padding:0;max-width:100%}
+.ach{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg-sunken);font-size:12px;line-height:16px;color:var(--text)}
+.ach .ic{color:var(--text-muted)}
+.ach .nm{max-width:220px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ach .sz{flex:none;color:var(--text-faint)}
+.ach .why{flex:none;color:var(--rec)}
+.ach .ic.bad{color:var(--rec)}
+.ach .ic.wait{color:var(--text-faint)}
+.ach .xb{flex:none;display:flex;align-items:center;justify-content:center;width:16px;height:16px;color:var(--text-muted)}
+
+/* realce de arrastar (WhatsAppScreen data-wa-drop) */
+.drop{position:absolute;inset:12px;z-index:5;display:flex;align-items:center;justify-content:center;border:2px dashed var(--accent);border-radius:6px;background:color-mix(in srgb,var(--bg-sunken) 92%,transparent);font-size:15px;line-height:20px;font-weight:500;color:var(--title)}
+
+/* controles do design (Button 32, ActionButton 28, Switch 36×20, Note) */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.dis{opacity:.5}
+.abtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap;flex:none}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note .ic{margin-top:2px;color:var(--text-muted)}
+
+/* trilho Contexto (ChatScreen: 300 px; ContextPanel/SourcesSection) */
+.rail{flex:0 0 300px;width:300px;height:100%;overflow:hidden;border-left:1px solid var(--line);background:var(--bg)}
+.rin{display:flex;flex-direction:column}
+.rhd{flex:none;display:flex;align-items:center;height:44px;padding:0 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:700;color:var(--title)}
+.rsec{display:flex;flex-direction:column;gap:8px;padding:12px;border-bottom:1px solid var(--line)}
+.radio{display:flex;align-items:center;gap:8px;height:28px;padding:0 4px;font-size:13px;color:var(--text)}
+.radio i{flex:none;width:8px;height:8px;border:1px solid var(--line-strong)}
+.radio.on{font-weight:500;color:var(--title)}.radio.on i{border-color:var(--accent);background:var(--accent)}
+.radios{display:flex;flex-direction:column}
+.radios.wa{gap:4px;padding-left:4px}
+.srcr{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.srcr>div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.srcr .n{font-size:13px;color:var(--text)}
+.srcr .d{font-size:12px;line-height:16px;color:var(--text-faint)}
+.faint{font-size:12px;line-height:16px;color:var(--text-faint)}
+.fold{display:flex;flex-direction:column}
+.frw{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 0}
+.fsq{flex:none;display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:4px;background:var(--bg-sunken);color:var(--text-muted)}
+.ftx{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ftx .fn{font-size:13px;line-height:20px;font-weight:500;color:var(--text)}
+.ftx .fp{font-size:12px;line-height:16px;color:var(--text-muted)}
+.fadd{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:4px;padding:6px 0 4px}
+
+/* cartões (ActionCards: CARD, Outcome, DismissButton) */
+.card{display:flex;flex-direction:column;gap:8px;width:100%;max-width:72ch;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cardt{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.cardt .ic{color:var(--text-muted)}
+.cardt .ct{margin-left:auto;font-size:12px;line-height:16px;font-weight:400;color:var(--text-muted)}
+.site{display:flex;flex-direction:column;gap:2px}
+.site .h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--title)}
+.site .h .ic{color:var(--text-muted)}
+.site .u{padding-left:22px;font-size:12px;line-height:16px;color:var(--text-muted);word-break:break-all}
+.cnote{font-size:13px;line-height:20px;color:var(--text-muted)}
+.brow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.out{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.err{font-size:12px;line-height:16px;color:var(--rec)}
+
+html .doc,html .bd>h2,html .bd .cap,html .tag{display:none}
+.fr0{border:0;border-radius:0;overflow:hidden}
+.fr0{width:1120px}
+.novo{outline:0 !important}
+</style>
+</helmet>
+<div class="fr0"><div class="app t-light"><aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand"><svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg><p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav><div class="sback"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"></path><path d="M20 2v4"></path><path d="M22 4h-4"></path><circle cx="4" cy="20" r="2"></circle></svg><span class="fl">Assistente</span></div><div class="snew"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg><span class="fl">Nova conversa</span></div><div class="sfind"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg><span class="fl">Buscar conversas</span></div><p class="sday">Hoje</p><ul class="schats"><li class="schat on"><span class="fl">Descritivo do curso de pós</span></li><li class="schat"><span class="fl">Resumo da semana</span></li><li class="schat"><span class="fl">Pendências do funil</span></li></ul><p class="sday">Ontem</p><ul class="schats"><li class="schat"><span class="fl">Proposta para a Exemplo Ltda</span></li><li class="schat"><span class="fl">Tarefas da reunião de vendas</span></li></ul><p class="sday">7 de dezembro</p><ul class="schats"><li class="schat"><span class="fl">Respostas do email</span></li><li class="schat"><span class="fl">Board de vendas</span></li><li class="schat"><span class="fl">Agenda de dezembro</span></li></ul></nav><div class="sfoot"><div class="slock"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg><span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside><main class="conv"><header class="chh"><h2 class="fl">Descritivo do curso de pós</h2><span class="chip">Todas as reuniões (8)</span><span class="chip">Opus</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M15 3v18"></path></svg>Contexto</span></header><div class="cscroll end"><ol class="msgs"><li class="um"><ul class="strip novo sent" aria-label="Anexos"><li class="ach"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"></path><path d="M14 2v5a1 1 0 0 0 1 1h5"></path><path d="M10 9H8"></path><path d="M16 13H8"></path><path d="M16 17H8"></path></svg><span class="nm">Descritivo do curso.pdf</span><span class="sz tn">2,4 MB</span></li><li class="ach"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect><circle cx="9" cy="9" r="2"></circle><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path></svg><span class="nm">Print da grade.png</span><span class="sz tn">380 KB</span></li></ul><p class="bub">Resuma o descritivo e compare com o que eu preciso</p></li><li class="am"><p class="amh"><b>Claude</b><time class="tn">10:42</time></p><p class="rsn"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>Raciocínio e passos <span class="x">· 2 passos</span></p><div class="ans"><p>O <strong>Descritivo do curso.pdf</strong> (12 páginas) é da pós em Gestão de Projetos:</p><ul><li>360 horas em 18 meses, online ao vivo, às terças e quintas, das 19h às 22h30.</li><li>Início em 2 de março de 2027; matrícula até 15 de fevereiro.</li><li>18 parcelas de R$ 690 ou R$ 11.200 à vista.</li></ul><p><strong>Comparando com o Print da grade.png:</strong> terças e quintas depois das 19h estão livres, então o horário bate. O que não bate é o TCC, presencial em São Paulo no último mês, quando a grade mostra viagens.</p></div><div class="foot tn"><span>Opus · 14 s · 18,4 mil entrada · 640 saída</span><span>· US$ 0,31</span></div><div class="acts"><span class="qb"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copiar</span><span class="qb"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>Refazer</span></div></li></ol></div><div class="comp"><div class="cbox"><div class="ta ph">Pergunte ou peça algo…</div><div class="cbar"><span class="clip novo" title="Anexar arquivos"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"></path></svg></span><span class="bsel">Opus<svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span><span class="bsel">Todas as reuniões (8)<svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span><span class="bsel"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M12 18V5"></path><path d="M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4"></path><path d="M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294"></path><path d="M17.996 5.125a4 4 0 012.526 5.77"></path><path d="M18 18a4 4 0 002-7.465"></path><path d="M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517"></path><path d="M6 18a4 4 0 01-2-7.465"></path><path d="M6.004 5.125a4 4 0 00-2.526 5.77"></path></svg>Pensar mais</span><span class="sp"></span><span class="btn pri dis"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m5 12 7-7 7 7"></path><path d="M12 19V5"></path></svg>Enviar</span></div></div></div></main><aside class="rail"><div class="rin" style="transform: translateY(-437px);"><div class="rhd">Contexto</div><section class="rsec"><h3 class="lbl">Escopo</h3><div class="radios"><p class="radio on"><i></i>Todas as reuniões (8)</p><p class="radio"><i></i>Últimos 7 dias</p><p class="radio"><i></i>Últimos 30 dias</p><p class="radio"><i></i>Reuniões escolhidas</p></div></section><section class="rsec"><h3 class="lbl">Fontes</h3><div class="srcr"><div><span class="n">Tarefas</span><span class="d">Abertas: vencidas, hoje, próximas e sem prazo (até 200), com os vínculos.</span></div><span class="sw on"><i></i></span></div><div class="srcr"><div><span class="n">Boards</span><span class="d">Os boards salvos e os widgets de cada um (só a especificação, sem os dados).</span></div><span class="sw on"><i></i></span></div><div class="srcr"><div><span class="n">Funil</span><span class="d">Etapas, oportunidades abertas, ganhas e perdidas dos últimos 90 dias e até 500 contatos.</span></div><span class="sw"><i></i></span></div><div class="srcr"><div><span class="n">WhatsApp</span><span class="d">As conversas com mensagem nos últimos 14 dias (até 40), com o que está pendente de resposta.</span></div><span class="sw on"><i></i></span></div><div class="radios wa"><p class="radio on"><i></i>Conversas recentes</p><p class="radio"><i></i>Só estas conversas</p></div><div class="srcr"><div><span class="n">Email</span><span class="d">Os emails recebidos nos últimos 30 dias, com o que está pendente de resposta, e a busca em todas as pastas do servidor.</span></div><span class="sw on"><i></i></span></div><div class="fold" data-pastas=""><div class="srcr"><div><span class="n">Pastas</span><span class="d">Arquivos das pastas abaixo, as mesmas de Configurações › Claude; só leitura</span></div><span class="sw on"><i></i></span></div><div class="fold novo"><div class="frw"><span class="fsq"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></span><div class="ftx"><p class="fn tr">Cursos</p><p class="fp tr">~/Documents/Estudos/Cursos</p></div><span class="abtn">Remover</span></div><div class="frw"><span class="fsq"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></span><div class="ftx"><p class="fn tr">Contratos 2026</p><p class="fp tr">~/Documents/Trabalho/Contratos 2026</p></div><span class="abtn">Remover</span></div><div class="fadd"><span class="btn sec"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"></path></svg>Adicionar pasta…</span><span class="faint">Abre a janela do Mac para escolher.</span></div><div class="note" role="alert"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><p>Pasta pessoal, Library ou do sistema não pode ser escolhida (muito ampla). Escolha uma pasta dentro dela.</p></div></div></div><div class="srcr"><div><span class="n">Automações</span><span class="d">Agentes, agendamentos e as últimas 20 execuções.</span></div><span class="sw on"><i></i></span></div><div class="srcr"><div><span class="n">Guia do app</span><span class="d">Cada tela, cada aba de Configurações, os atalhos e o que cada recurso faz.</span></div><span class="sw on"><i></i></span></div><div class="srcr"><div><span class="n">Internet</span><span class="d">Busca na web quando a pergunta pedir. Os links aparecem na resposta.</span></div><span class="sw on"><i></i></span></div><p class="faint">O estado do app (data, hora, fuso e conexões) vai sempre. Vale a partir da próxima pergunta.</p></section><section class="rsec"><h3 class="lbl">Consultadas nesta conversa</h3><p class="faint" style="color:var(--text-muted)">Nenhuma ainda.</p></section></div></aside></div></div>
+</x-dc>
+</body>
+</html>
