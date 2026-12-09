@@ -136,7 +136,11 @@ describe('índice da busca (contrato 18, devolução)', () => {
     for (const term of ['mídia', 'midia', 'imagem', 'foto', 'print', 'áudio', 'PDF', 'anexo', 'transcrição', 'AssemblyAI', 'privacidade']) {
       const found = searchSettings(index, term).flatMap((group) => group.indexes.map((i) => index[i] as SettingsEntry))
       expect(found.map((entry) => entry.name), term).toContain('A IA pode abrir imagens e transcrever áudios')
-    }
+    }    // Contrato 152: a descrição cita o atendimento do WhatsApp, e a busca acha a linha por ele.
+    const row = index.find((entry) => entry.name === 'A IA pode abrir imagens e transcrever áudios') as SettingsEntry
+    expect(row.description.endsWith('Vale também para os agentes de atendimento do WhatsApp nas conversas em que a leitura de mídia estiver ligada.')).toBe(true)
+    const found = searchSettings(index, 'agentes de atendimento').flatMap((group) => group.indexes.map((i) => index[i] as SettingsEntry))
+    expect(found.map((entry) => entry.name)).toContain('A IA pode abrir imagens e transcrever áudios')
   })
 
   it('casa a linha da tela pelo nome ou pelo nome com a versão', () => {

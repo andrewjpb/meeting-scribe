@@ -407,6 +407,12 @@ export function approvalArgs(rawInput: unknown, secrets: readonly string[]): str
   return masked.length > MCP_APPROVAL_ARGS_MAX ? `${masked.slice(0, MCP_APPROVAL_ARGS_MAX - 1)}…` : masked
 }
 
+/** Contrato 150: uma imagem que vai no `session/prompt`, como bloco `image` (base64), depois do texto. */
+export interface AcpPromptImage {
+  mime: string
+  data: Buffer
+}
+
 /** Fim de um `session/prompt`. */
 export type AcpPromptOutcome =
   | { ok: true; stopReason: acp.StopReason; usage: acp.Usage | null; meta: Record<string, unknown> | null }
@@ -563,6 +569,7 @@ async function openAcpSessionOnce(asked: AcpSessionRequest, deps: AcpOpenDeps): 
     // Contrato 21: o comando local o agente sempre aceita; HTTP e SSE só se anunciou.
     const mcp = { http: init.agentCapabilities?.mcpCapabilities?.http === true, sse: init.agentCapabilities?.mcpCapabilities?.sse === true }
     deps.onMcpCapabilities?.(mcp)
+    session.acceptsImages = init.agentCapabilities?.promptCapabilities?.image === true
     session.useMcp((request.mcpServers ?? []).filter((server) => server.transport === 'stdio' || mcp[server.transport]))
     session.useConnectors(request.connectors ?? null)
   } catch (error) {
@@ -610,6 +617,8 @@ export class AcpSession {
   connectors: AcpConnectorSet | null = null
   /** Contrato 57: o `disallowedTools` que foi no `session/new` (de onde sai o que ficou bloqueado). */
   sentDisallowedTools: readonly string[] = []
+  /** Contrato 150: o agente anunciou no `initialize` que aceita bloco de imagem no `session/prompt`. */
+  acceptsImages = false
   /** Contrato 57: avisos dos conectores para a conversa mostrar na próxima resposta (`takeNotices`). */
   readonly notices: string[] = []
   private approvals = 0
@@ -749,16 +758,19 @@ export class AcpSession {
 
   /**
    * Um `session/prompt` com o texto. Nunca rejeita. `typedText` (contrato 26): o que a pessoa escreveu, sem escape,
-   * de onde saem os endereços que ela deixou abrir; as contas da internet recomeçam aqui.
+   * de onde saem os endereços que ela deixou abrir; as contas da internet recomeçam aqui. Contrato 150: `images` vão
+   * depois do texto, cada uma precedida de um bloco de texto "[imagem anexada N]" (só quem confere `acceptsImages` manda).
    */
-  async prompt(text: string, handlers: AcpPromptHandlers = {}, typedText = ''): Promise<AcpPromptOutcome> {
+  async prompt(text: string, handlers: AcpPromptHandlers = {}, typedText = '', images: readonly AcpPromptImage[] = []): Promise<AcpPromptOutcome> {
     if (!this.alive) return { ok: false, error: 'exited' }
     if (this.prompting) return { ok: false, error: 'failed' }
     this.prompting = { handlers }
     this.web?.begin(typedText)
     const exited = new Promise<'exited'>((resolvePromise) => this.onExit(() => resolvePromise('exited')))
     try {
-      const response = await Promise.race([this.connection.agent.request('session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] }), exited])
+      const prompt: acp.ContentBlock[] = [{ type: 'text', text }]
+      images.forEach((image, index) => prompt.push({ type: 'text', text: `[imagem anexada ${index + 1}]` }, { type: 'image', mimeType: image.mime, data: image.data.toString('base64') }))
+      const response = await Promise.race([this.connection.agent.request('session/prompt', { sessionId: this.sessionId, prompt }), exited])
       if (response === 'exited') return { ok: false, error: 'exited' }
       return { ok: true, stopReason: response.stopReason, usage: response.usage ?? null, meta: response._meta ?? null }
     } catch {

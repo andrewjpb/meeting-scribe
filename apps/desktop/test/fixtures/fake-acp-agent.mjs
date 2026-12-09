@@ -54,6 +54,9 @@
 //   "[Tarefa · <título>]"; "crie a tarefa <x> para sexta ligada à <oportunidade>" propõe `tarefa-criar` com o título, o
 //   prazo da próxima sexta (AAAA-MM-DD) e a oportunidade pelo nome; "conclua a tarefa <id>", `tarefa-concluir`; "adie a
 //   tarefa <id> para <AAAA-MM-DD>", `tarefa-adiar`. Os lembretes ("adie o lembrete", "apague o lembrete") leem o `ESTADO.md`.
+//   Contrato 154: "crie um agente para atender a conversa com <nome>" lê o `CONVERSAS-WHATSAPP.md` e o arquivo da conversa
+//   e propõe `atendimento-agente-criar` ("Acompanhamento <nome>", regras em três linhas, tom, "nunca" e Haiku) com o id da
+//   linha "Id da conversa" do arquivo, como um modelo faria.
 //   Contrato 151: a mídia do WhatsApp (`mediaAnswer`). "o que tem na imagem d<nome>" lê a conversa dele e pede
 //   `ver_midia_whatsapp` da imagem mais recente com "mídia <id>"; "transcreva o áudio d<nome>" pede
 //   `transcrever_audio_whatsapp` do áudio mais recente com id (sem nenhum, responde com o "[áudio transcrito: …]" da
@@ -73,6 +76,11 @@
 //   Contrato 188: os boards (`boardsAnswer`). "monte um board com as tarefas vencidas…" propõe `board-criar` "Tarefas e
 //   funil"; "adicione as reuniões da semana" lê o `BOARDS.md` e propõe `board-editar` em "Minha semana"; "o que tem no meu
 //   board" conta os widgets do primeiro board do `BOARDS.md`; "abra o board <nome>", o `abrir` da tela Boards.
+// - atendimento do WhatsApp (instrução "Você responde mensagens de WhatsApp…", contrato 152): só o JSON da decisão,
+//   confirmando o recebimento com o primeiro nome do `<contato>` (como o `fake-claude.mjs`); com bloco de imagem no
+//   pedido, "Recebi a imagem, <nome>! Já anotei aqui." e registra `{ event: 'atendimento-imagens', … }` com o tipo e o
+//   tamanho de cada imagem e quantos rótulos "[imagem anexada N]" vieram antes delas (nunca os bytes). O `initialize`
+//   anuncia `promptCapabilities.image` (só esse caminho manda imagem).
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -98,6 +106,7 @@
 //   "ERRO: … recusado"), e termina contando os enviados e os recusados. O agente nunca envia: só escreve o bloco.
 //
 // Uso: node fake-acp-agent.mjs [--log <arquivo.jsonl>] | node fake-acp-agent.mjs --version
+import { Buffer } from 'node:buffer'
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -587,6 +596,31 @@ async function assistantAnswer(question, cwd, read) {
   const email = await emailAnswer(question, cwd, read, fence)
   if (email !== null) return email
   if (/bloco inv[aá]lido/i.test(question)) return `Aqui vai um bloco quebrado.${fence('{"tipo": "lembrete", "quando": ')}`
+  // Contrato 154: o agente de atendimento, com o id da conversa tirado do arquivo dela (o app confere e mostra o nome e o
+  // telefone que ele tem).
+  const atendente = /crie um agente para atender a conversa com (?:o |a )?(\S+?)[.!?]?$/i.exec(question)
+  if (atendente) {
+    if (!has(overviewFile)) return 'O WhatsApp não está na pasta desta conversa.'
+    await read(overviewFile)
+    const line = readFileSync(join(cwd, overviewFile), 'utf8')
+      .split('\n')
+      .find((item) => (/^- (.+?) · /.exec(item)?.[1] ?? '').toLowerCase().includes(atendente[1].toLowerCase()))
+    const file = line ? / · arquivo: (.+)$/.exec(line)?.[1] : undefined
+    if (!file || !has(file)) return `Não achei a conversa de ${atendente[1]}.`
+    await read(file)
+    const conversa = /^- Id da conversa: (\S+)$/m.exec(readFileSync(join(cwd, file), 'utf8'))?.[1]
+    if (!conversa) return `Não achei a conversa de ${atendente[1]}.`
+    const nome = atendente[1].charAt(0).toUpperCase() + atendente[1].slice(1)
+    return `Montei o agente para acompanhar a conversa com o ${nome}. As regras e o que ele nunca deve dizer estão inteiros no cartão: confira antes de criar.${fence({
+      tipo: 'atendimento-agente-criar',
+      nome: `Acompanhamento ${nome}`,
+      regras: `Tratar só do andamento da proposta: perguntar se o ${nome} já conseguiu ler e se há data prevista para a resposta.\nAgradecer as atualizações com uma frase curta.\nPassar para mim quando ele mandar imagem ou arquivo, pedir decisão, falar de outro assunto ou demonstrar incômodo.`,
+      tom: 'Informal, curto, de colega para colega, sem formalidades.',
+      nunca: 'Prazos de desenvolvimento, datas de entrega, valores ou qualquer compromisso em meu nome.',
+      modelo: 'haiku',
+      conversa,
+    })}`
+  }
   // Contrato 117: o funil (o `FUNIL.md` só existe com a fonte ligada; o app confere o id e a etapa).
   if (/como est[aá] o funil/i.test(question)) {
     if (!has('FUNIL.md')) return 'O funil não está na pasta desta conversa: ligue a fonte Funil no Contexto.'
@@ -787,6 +821,7 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
     if (prompt.startsWith('Você corrige mensagens de WhatsApp')) return 'whatsapp-correct'
     if (prompt.startsWith('Você lê um email e sugere um evento de agenda.')) return 'invite-suggest'
     if (prompt.startsWith('Você lê o resumo de uma reunião e diz se há uma oportunidade de venda.')) return 'funnel-extract'
+    if (prompt.startsWith('Você responde mensagens de WhatsApp')) return 'whatsapp-atendimento'
     return 'chat'
   }
 
@@ -796,7 +831,7 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
       log({ method: 'initialize', protocolVersion: ctx.params.protocolVersion, clientCapabilities: ctx.params.clientCapabilities })
       return {
         protocolVersion: acp.PROTOCOL_VERSION,
-        agentCapabilities: { promptCapabilities: { image: false, embeddedContext: true }, loadSession: false, mcpCapabilities: { http: true, sse: true } },
+        agentCapabilities: { promptCapabilities: { image: true, embeddedContext: true }, loadSession: false, mcpCapabilities: { http: true, sse: true } },
         agentInfo: { name: '@agentclientprotocol/claude-agent-acp', title: 'Claude Agent (falso)', version: FAKE_ACP_VERSION },
         authMethods: [],
       }
@@ -941,6 +976,20 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
         await say(fakeFunnelProposal(content))
         await update({ sessionUpdate: 'usage_update', used: 500, size: 200000, cost: { amount: 0.0007, currency: 'USD' }, _meta: { '_claude/model': modelId } })
         return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 60, inputTokens: Math.ceil(content.length / 4), outputTokens: 60 } }
+      }
+
+      // Contrato 152: a decisão do atendimento do WhatsApp, só JSON (o agente nunca envia nada); as imagens que chegaram
+      // como bloco `image` ficam no registro (tipo e tamanho), para o smoke afirmar que o app as mandou.
+      if (state.purpose === 'whatsapp-atendimento') {
+        const blocks = ctx.params.prompt
+        const images = blocks.filter((block) => block.type === 'image').map((block) => ({ mime: block.mimeType, bytes: Buffer.from(String(block.data ?? ''), 'base64').length }))
+        const labels = blocks.filter((block, index) => block.type === 'text' && /^\[imagem anexada \d+\]$/.test(block.text) && blocks[index + 1]?.type === 'image').length
+        if (images.length > 0) log({ event: 'atendimento-imagens', sessionId, images, labels })
+        const contact = /<contato>([^<]*)<\/contato>/.exec(content)?.[1]?.trim().split(' ')[0] || 'tudo bem'
+        const texto = images.length > 0 ? `Recebi a imagem, ${contact}! Já anotei aqui.` : `Recebido, ${contact}! Já anotei aqui.`
+        await say(JSON.stringify({ acao: 'responder', texto }))
+        await update({ sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: 0.0003, currency: 'USD' }, _meta: { '_claude/model': modelId } })
+        return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 20, inputTokens: Math.ceil(content.length / 4), outputTokens: 20 } }
       }
 
       // Contrato 32: os Detalhes da conversa do WhatsApp, só JSON (o agente nunca envia nada).

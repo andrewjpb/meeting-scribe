@@ -112,6 +112,7 @@ describe('store do atendimento', () => {
       hours: null,
       maxPerHour: 6,
       pauseOnMyReplyMinutes: 60,
+      media: false,
       pausedUntil: null,
       updatedAt: new Date(NOW).toISOString(),
     })
@@ -301,5 +302,42 @@ describe('canais do atendimento', () => {
         expect(readFileSync(join(base, nome), 'utf8'), `${pasta}/${nome}`).not.toMatch(/whatsapp\/atendimento/)
       }
     }
+  })
+})
+
+describe('store do atendimento: ler imagens e áudios (contrato 150)', () => {
+  it('CA11: o pedido aceita `media`; ligado no rascunho e no automático já aceito, sem pedir outro aceite; volta igual', async () => {
+    const { store, dir } = setup()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const { binding } = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, mode: 'draft', media: true }))
+    expect(binding.media).toBe(true)
+    ok(await store.acceptRisk())
+    const riskAt = (await store.state()).riskAcceptedAt
+    const auto = bindingOk(await store.saveBinding({ chatId: OUTRO, agentId: agent.id, mode: 'auto', media: true }))
+    expect(auto.binding.media).toBe(true)
+    // Ligar a mídia não refaz nem exige outro aceite.
+    expect(auto.state.riskAcceptedAt).toBe(riskAt)
+    expect((await setup(dir).store.state()).bindings.map((item) => item.media)).toEqual([true, true])
+    // Sem o campo, o padrão (desligado); fora do tipo, inválido.
+    expect(bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id })).binding.media).toBe(false)
+    expect(await store.saveBinding({ chatId: CHAT, agentId: agent.id, media: 'sim' })).toEqual({ ok: false, error: 'invalid' })
+  })
+
+  it('arquivo gravado antes do campo `media` é lido com `media: false`, sem virar arquivo corrompido', async () => {
+    const { dir, file } = setup()
+    const at = new Date(NOW).toISOString()
+    const antigo = {
+      version: 1,
+      agents: [{ id: 'ag-1', name: 'Recados', instructions: 'Anote o recado.', tone: '', never: '', model: 'haiku', createdAt: at, updatedAt: at }],
+      bindings: [{ chatId: CHAT, agentId: 'ag-1', enabled: true, mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 5, typing: true, identify: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60, pausedUntil: null, updatedAt: at }],
+      pausedAll: false,
+      riskAcceptedAt: null,
+    }
+    writeFileSync(file, JSON.stringify(antigo))
+    const { store } = setup(dir)
+    const state = await store.state()
+    expect(state.bindings).toHaveLength(1)
+    expect(state.bindings[0]?.media).toBe(false)
+    expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(false)
   })
 })

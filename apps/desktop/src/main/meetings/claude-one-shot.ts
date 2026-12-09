@@ -5,14 +5,15 @@
 // correção ao enviar (contrato 35) também, sem ferramenta nenhuma. E o "Sugerir evento" do email (contrato 64), sempre
 // com o Haiku, que lê só o texto do email aberto e devolve um JSON. E a detecção de oportunidade (contrato 111), também
 // com o Haiku, que lê o resumo da reunião e devolve um JSON. E a resposta do atendimento no WhatsApp (contrato 139), sem
-// ferramenta nenhuma, que lê só a conversa atendida e devolve um JSON. E a passada do Painel de e-mail (contrato 156), sem
-// ferramenta nenhuma, que lê um lote de e-mails recebidos e devolve um JSON. E o "Pedir um board…" (contrato 185), sem
-// ferramenta nenhuma, que lê só o pedido e o catálogo e devolve a especificação do board em JSON.
+// ferramenta nenhuma, que lê só a conversa atendida e devolve um JSON. Contrato 150: só ela manda imagens (`images`), que
+// vão pelo agente do ACP; pela linha de comando, `images-unsupported` antes de chamar o modelo. E a passada do Painel de
+// e-mail (contrato 156), sem ferramenta nenhuma, que lê um lote de e-mails recebidos e devolve um JSON. E o "Pedir um
+// board…" (contrato 185), sem ferramenta nenhuma, que lê só o pedido e o catálogo e devolve a especificação do board em JSON.
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ClaudeModel } from '../../shared/settings-defaults'
 import type { AcpOpenResult, AcpSessionRequest } from '../acp/agent'
-import { runAcpOneShot } from '../acp/summary'
+import { runAcpOneShot, type OneShotImage, type OneShotImagesResult } from '../acp/summary'
 import { claudeEnv } from '../claude-cli/locate'
 import { CLAUDE_CWD_DIR } from '../claude-cli/service'
 import { runOneShot, type OneShotParse, type OneShotResult, type SpawnSummary } from '../claude-cli/summary'
@@ -51,7 +52,10 @@ export interface OneShotRequest<T> {
  * Roda e devolve o resultado e o modelo usado (o do pedido, ou o das Configurações naquele momento). Nunca rejeita por
  * falha do Claude.
  */
-export async function runClaudeOneShot<T>(engine: OneShotEngine, request: OneShotRequest<T>): Promise<{ result: OneShotResult<T>; model: ClaudeModel }> {
+export function runClaudeOneShot<T>(engine: OneShotEngine, request: OneShotRequest<T> & { images: readonly OneShotImage[] }): Promise<{ result: OneShotImagesResult<T>; model: ClaudeModel }>
+export function runClaudeOneShot<T>(engine: OneShotEngine, request: OneShotRequest<T>): Promise<{ result: OneShotResult<T>; model: ClaudeModel }>
+export async function runClaudeOneShot<T>(engine: OneShotEngine, request: OneShotRequest<T> & { images?: readonly OneShotImage[] }): Promise<{ result: OneShotImagesResult<T>; model: ClaudeModel }> {
+  const images = request.images ?? []
   const current = await engine.settings.get()
   const { claudeTransport } = current
   const claudeModel = request.model ?? current.claudeModel
@@ -66,9 +70,11 @@ export async function runClaudeOneShot<T>(engine: OneShotEngine, request: OneSho
   if (claudeTransport === 'acp' && engine.openAcp && ((await engine.acpAvailable?.()) ?? true)) {
     const cwd = join(engine.userData, CLAUDE_CWD_DIR, request.acpDir)
     await mkdir(cwd, { recursive: true, mode: 0o700 })
-    const result = await runAcpOneShot({ ...common, open: engine.openAcp(request.claudePath), cwd, purpose: request.purpose, systemPrompt: request.systemPrompt, parse: request.parse, label: request.label })
+    const result = await runAcpOneShot({ ...common, open: engine.openAcp(request.claudePath), cwd, purpose: request.purpose, systemPrompt: request.systemPrompt, parse: request.parse, label: request.label, images })
     return { result, model: claudeModel }
   }
+  // A linha de comando não mostra imagem: nada é chamado.
+  if (images.length > 0) return { result: { ok: false, error: 'images-unsupported' }, model: claudeModel }
   const cwd = join(engine.userData, CLAUDE_CWD_DIR)
   await mkdir(cwd, { recursive: true, mode: 0o700 })
   const result = await runOneShot({

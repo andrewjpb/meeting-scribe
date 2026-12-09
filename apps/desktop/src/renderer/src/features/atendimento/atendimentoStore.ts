@@ -1,7 +1,8 @@
 // Atendimento no WhatsApp no renderer (contrato 142): os agentes de atendimento, os atendimentos das conversas, o que
 // o serviço sabe agora de cada conversa (resposta agendada, proposta, passagem para o dono) e o histórico, como o main
 // devolveu. Toda mutação devolve o estado inteiro, que substitui o daqui sem nova leitura. O envio da proposta não
-// passa por aqui: sai direto do clique, pelo `atendimentoDraftSend` do preload (contrato 143).
+// passa por aqui: sai direto do clique, pelo `atendimentoDraftSend` do preload (contrato 143). Contrato 154: o agente e o
+// atendimento criados pelo cartão do Assistente chegam pelo aviso `scribe:atendimento-state-changed`, que relê tudo.
 import { create } from 'zustand'
 import {
   ATENDIMENTO_LOG_LIST_DEFAULT,
@@ -72,12 +73,18 @@ let reread: (() => void) | null = null
 let loading: Promise<void> | null = null
 let again = false
 
-/** Uma vez só: a cada mudança no serviço, relê o que ele sabe agora das conversas. */
+/**
+ * Uma vez só: a cada mudança no serviço, relê o que ele sabe agora das conversas; a cada gravação fora desta tela (o
+ * cartão do Assistente, contrato 154), relê o estado inteiro.
+ */
 function listen(): void {
   if (listening) return
   listening = true
   window.__scribeApi.on('scribe:atendimento-changed', () => {
     void useAtendimento.getState().loadRuntime()
+  })
+  window.__scribeApi.on('scribe:atendimento-state-changed', () => {
+    void useAtendimento.getState().load()
   })
 }
 

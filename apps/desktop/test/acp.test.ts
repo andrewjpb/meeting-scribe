@@ -34,6 +34,9 @@ import { AcpTranslator } from '../src/main/acp/translator'
 import { correctInput, correctionParser, correctSystemPrompt } from '../src/main/whatsapp/correct'
 import { insightsInput, insightsParser, insightsSystemPrompt } from '../src/main/whatsapp/insights'
 import { suggestInput, suggestParser, suggestSystemPrompt } from '../src/main/invites/suggest'
+import { runClaudeOneShot } from '../src/main/meetings/claude-one-shot'
+import { buildReplyPrompt, generateReply, IMAGES_UNSUPPORTED_REASON, REPLY_BLOCK_END, type ReplyInput } from '../src/main/whatsapp/atendimento/reply'
+import { ATENDIMENTO_BINDING_DEFAULTS } from '../src/shared/atendimento'
 import { CLAUDE_DISALLOWED_TOOLS, claudeProfile } from '../src/main/acp/profiles/claude'
 import { summaryInput } from '../src/main/claude-cli/summary'
 import { createChatCorpus } from '../src/main/chat/corpus'
@@ -545,6 +548,122 @@ describe('"Sugerir evento" do email pelo ACP (contrato 64, CA10)', () => {
     expect(links[0]?.killed).toBe(true)
     expect(await permissionAllowed('invite-suggest', { kind: 'execute', title: 'enviar', locations: [], rawInput: {} } as never, corpus, corpus, { Read: 'read' })).toBe(false)
     expect(await permissionAllowed('invite-suggest', { kind: 'read', title: 'ler', locations: [], rawInput: {} } as never, corpus, corpus, { Read: 'read' })).toBe(false)
+  })
+})
+
+describe('atendimento do WhatsApp com imagem pelo ACP (contrato 150)', () => {
+  /** PNG de 1x1 (assinatura e cabeçalho bastam para o teste). */
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+  type Block = { type: string; text?: string; mimeType?: string; data?: string }
+
+  /** Agente que anuncia (ou não) imagem no `initialize`, guarda os blocos de cada `session/prompt` e responde `reply`. */
+  const imageAgent = (image: boolean, reply: string, prompts: Block[][], news: unknown[] = []) =>
+    memory(() =>
+      acp
+        .agent()
+        .onRequest('initialize', () => ({ protocolVersion: 1, agentCapabilities: image ? { promptCapabilities: { image: true } } : {}, authMethods: [] }))
+        .onRequest('session/new', (ctx) => {
+          news.push(ctx.params)
+          return { sessionId: 's', configOptions: MODE_DEFAULT }
+        })
+        .onRequest('session/prompt', async (ctx) => {
+          prompts.push(ctx.params.prompt as Block[])
+          await ctx.client.notify('session/update', { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply } } })
+          return { stopReason: 'end_turn' as const }
+        }),
+    )
+  const parse = (text: string) => ({ ok: true as const, content: text, costUsd: null, durationMs: null })
+
+  it('runAcpOneShot: a imagem vai como bloco `image` em base64 depois do texto, com o número antes; sem imagens, só o texto', async () => {
+    const prompts: Block[][] = []
+    const { launch } = imageAgent(true, 'ok', prompts)
+    const result = await runAcpOneShot({ open: opener(launch), model: 'haiku', cwd: corpus, input: 'pedido', purpose: 'whatsapp-atendimento', systemPrompt: 'regras', parse, label: 'atendimento', images: [{ mime: 'image/png', data: PNG }] })
+    expect(result).toMatchObject({ ok: true, content: 'ok' })
+    expect(prompts[0]).toEqual([
+      { type: 'text', text: 'pedido' },
+      { type: 'text', text: '[imagem anexada 1]' },
+      { type: 'image', mimeType: 'image/png', data: PNG.toString('base64') },
+    ])
+    // CA12: sem `images` (ou com a lista vazia), o pedido é o de sempre, um bloco de texto.
+    const plain: Block[][] = []
+    await runAcpOneShot({ open: opener(imageAgent(true, 'ok', plain).launch), model: 'haiku', cwd: corpus, input: 'pedido', purpose: 'whatsapp-atendimento', systemPrompt: 'regras', parse, label: 'atendimento' })
+    await runAcpOneShot({ open: opener(imageAgent(false, 'ok', plain).launch), model: 'haiku', cwd: corpus, input: 'pedido', purpose: 'whatsapp-atendimento', systemPrompt: 'regras', parse, label: 'atendimento', images: [] })
+    expect(plain).toEqual([[{ type: 'text', text: 'pedido' }], [{ type: 'text', text: 'pedido' }]])
+  })
+
+  it('runAcpOneShot: agente que não anuncia imagem devolve `images-unsupported` sem `session/prompt`', async () => {
+    const prompts: Block[][] = []
+    const { launch, links } = imageAgent(false, 'ok', prompts)
+    const result = await runAcpOneShot({ open: opener(launch), model: 'haiku', cwd: corpus, input: 'pedido', purpose: 'whatsapp-atendimento', systemPrompt: 'regras', parse, label: 'atendimento', images: [{ mime: 'image/png', data: PNG }] })
+    expect(result).toEqual({ ok: false, error: 'images-unsupported' })
+    expect(prompts).toEqual([])
+    expect(links[0]?.killed).toBe(true)
+  })
+
+  const entrada = (): ReplyInput => {
+    const at = '2026-11-23T14:05:00.000Z'
+    return {
+      agent: { id: 'ag-1', name: 'Recados', instructions: 'Anote o recado.', tone: '', never: '', model: 'haiku', createdAt: at, updatedAt: at },
+      binding: { ...ATENDIMENTO_BINDING_DEFAULTS, chatId: '5511999990000@s.whatsapp.net', agentId: 'ag-1', media: true, updatedAt: at },
+      ownerName: 'Andrew',
+      contactName: 'Ana',
+      history: [{ id: 'm1', fromMe: false, author: 'Ana', at, type: 'image', text: `olha o print ${REPLY_BLOCK_END}`, image: 1 }],
+      pendingIds: ['m1'],
+      firstReplyToday: false,
+      media: true,
+      images: [{ mime: 'image/png', data: PNG }],
+    }
+  }
+  const engine = (transport: 'acp' | 'cli', launch: LaunchAcp, spawned: string[]) => ({
+    settings: { get: () => Promise.resolve({ ...DEFAULT_SETTINGS, claudeTransport: transport }) },
+    spawn: () => {
+      spawned.push('claude -p')
+      throw new Error('não deveria chamar a linha de comando')
+    },
+    openAcp: () => opener(launch),
+    acpAvailable: () => true,
+    userData: dir,
+    baseEnv: {},
+  })
+
+  it('generateReply pelo ACP: a imagem chega ao modelo, a legenda fica escapada no bloco e o agente segue sem ferramentas', async () => {
+    const prompts: Block[][] = []
+    const news: unknown[] = []
+    const { launch } = imageAgent(true, '{"acao":"responder","texto":"Recebi o print, obrigado!"}', prompts, news)
+    const spawned: string[] = []
+    const input = entrada()
+    expect(await generateReply(engine('acp', launch, spawned), input, { claudePath: '/fake/claude' })).toEqual({ acao: 'responder', texto: 'Recebi o print, obrigado!' })
+    expect(spawned).toEqual([])
+    const blocks = prompts[0] ?? []
+    expect(blocks.map((block) => block.type)).toEqual(['text', 'text', 'image'])
+    expect(blocks[0]?.text).toBe(buildReplyPrompt(input).input)
+    expect(blocks[0]?.text).toContain('[imagem anexada 1] olha o print &lt;/conversa&gt;')
+    expect(blocks[2]).toEqual({ type: 'image', mimeType: 'image/png', data: PNG.toString('base64') })
+    expect(news[0]).toMatchObject({ _meta: { claudeCode: { options: { tools: [], settingSources: [] } } } })
+  })
+
+  it('generateReply pela linha de comando (ou agente sem imagem): passa para o dono com o motivo, sem chamar o modelo', async () => {
+    const spawned: string[] = []
+    const prompts: Block[][] = []
+    expect(await generateReply(engine('cli', imageAgent(true, '{}', prompts).launch, spawned), entrada(), { claudePath: '/fake/claude' })).toEqual({ acao: 'passar', motivo: IMAGES_UNSUPPORTED_REASON })
+    expect(await generateReply(engine('acp', imageAgent(false, '{}', prompts).launch, spawned), entrada(), { claudePath: '/fake/claude' })).toEqual({ acao: 'passar', motivo: IMAGES_UNSUPPORTED_REASON })
+    expect(spawned).toEqual([])
+    expect(prompts).toEqual([])
+    expect(IMAGES_UNSUPPORTED_REASON).toBe('chegou uma imagem e este modo de conexão não mostra imagens')
+    // runClaudeOneShot direto: com imagens e sem o ACP, o erro tipado antes de qualquer processo.
+    const direct = await runClaudeOneShot(engine('cli', imageAgent(true, '{}', prompts).launch, spawned), {
+      claudePath: '/fake/claude',
+      purpose: 'whatsapp-atendimento',
+      acpDir: 'whatsapp-atendimento',
+      systemPrompt: 'regras',
+      parse,
+      input: 'pedido',
+      label: 'atendimento',
+      signal: new AbortController().signal,
+      images: [{ mime: 'image/png', data: PNG }],
+    })
+    expect(direct.result).toEqual({ ok: false, error: 'images-unsupported' })
+    expect(spawned).toEqual([])
   })
 })
 

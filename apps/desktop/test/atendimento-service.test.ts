@@ -14,9 +14,9 @@ import { createAtendimentoService, typingDelayMs, type AtendimentoNotice } from 
 import { createBridgeClient } from '../src/main/whatsapp/client'
 import { AGENT_PROOF_TTL_MS, createAgentSendAuthority, spendAgentSendProof, type AgentSendAuthority, type AgentSendProof } from '../src/main/whatsapp/send-guard'
 import { createWhatsAppService } from '../src/main/whatsapp/service'
-import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoAgent, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../src/shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES, type AtendimentoAgent, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../src/shared/atendimento'
 import { INVOKE_CHANNELS, MAIN_EVENT_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
-import type { WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult } from '../src/shared/whatsapp'
+import type { WhatsAppMediaResult, WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult, WhatsAppTranscribeResult } from '../src/shared/whatsapp'
 
 const ANA = '5511911110000@s.whatsapp.net'
 const BETO = '5511922220000@s.whatsapp.net'
@@ -78,6 +78,11 @@ interface Options {
   messages?: (chatId: string) => WhatsAppMessage[]
   agentSend?: (proof: AgentSendProof, chatId: string, text: string) => Promise<WhatsAppSendResult>
   clickSend?: (request: WhatsAppSendRequest, onText?: (text: string) => void) => Promise<WhatsAppSendResult>
+  /** Contrato 150: a função de mídia das Configurações; sem ela, a dependência não existe. */
+  mediaEnabled?: boolean | (() => boolean)
+  media?: (chatId: string, messageId: string) => Promise<WhatsAppMediaResult>
+  transcribe?: (chatId: string, messageId: string, maxBytes: number) => Promise<WhatsAppTranscribeResult>
+  savedTranscript?: (chatId: string, messageId: string) => Promise<string | null>
 }
 
 /** O serviço com tudo falso: relógio e temporizadores controlados, store e histórico em memória, motor e WhatsApp registrando. */
@@ -97,6 +102,9 @@ function harness(options: Options = {}) {
   const changed: string[] = []
   const logs: string[] = []
   const lastMessagesCalls: { chatId: string; max: number }[] = []
+  const mediaCalls: string[] = []
+  const transcribeCalls: string[] = []
+  const transcribeLimits: number[] = []
   const recorded: string[] = []
   const incoming: string[] = []
   const lock = { locked: options.locked ?? false }
@@ -145,7 +153,28 @@ function harness(options: Options = {}) {
         return Promise.resolve({ ok: true, id: `clique-${clicks.length}` })
       },
       ownerName: () => 'Andrea',
+      ...(options.savedTranscript ? { transcript: options.savedTranscript } : {}),
+      ...(options.media
+        ? {
+            media: (chatId: string, messageId: string) => {
+              mediaCalls.push(messageId)
+              return options.media?.(chatId, messageId) ?? Promise.resolve({ ok: false, error: 'unavailable' } as const)
+            },
+          }
+        : {}),
+      ...(options.transcribe
+        ? {
+            transcribe: (chatId: string, messageId: string, maxBytes: number) => {
+              transcribeCalls.push(messageId)
+              transcribeLimits.push(maxBytes)
+              return options.transcribe?.(chatId, messageId, maxBytes) ?? Promise.resolve({ ok: false, error: 'failed' } as const)
+            },
+          }
+        : {}),
     },
+    ...(options.mediaEnabled !== undefined
+      ? { mediaEnabled: () => Promise.resolve(typeof options.mediaEnabled === 'function' ? options.mediaEnabled() : options.mediaEnabled === true) }
+      : {}),
     authority: createAgentSendAuthority(() => now),
     reply: (input) => {
       replies.push(input)
@@ -221,6 +250,9 @@ function harness(options: Options = {}) {
     changed,
     logs,
     lastMessagesCalls,
+    mediaCalls,
+    transcribeCalls,
+    transcribeLimits,
     recorded,
     incoming,
     timers,
@@ -775,6 +807,267 @@ describe('serviço do atendimento (contrato 141)', () => {
     const logs = [...h.logs, ...p.logs].join('\n')
     expect(logs.length).toBeGreaterThan(0)
     for (const secret of [resposta, TEXTO_CONTATO, SEGREDO, 'MOTIVO-PRIVADO']) expect(logs).not.toContain(secret)
+  })
+})
+
+describe('atendimento lê áudio e imagem (contrato 150)', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+  const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16])
+  const TRANSCRICAO = 'TRANSCRICAO-PRIVADA: dá para marcar amanhã?'
+  const audio = (seconds: number | undefined, size: number | null = 40_000) => ({ type: 'audio' as const, text: '', media: { kind: 'audio' as const, mime: 'audio/ogg', size, name: null, ...(seconds !== undefined ? { seconds } : {}) } })
+  const imagem = (text = '', size: number | null = 120_000) => ({ type: 'image' as const, text, media: { kind: 'image' as const, mime: 'image/jpeg', size, name: null } })
+  const ligado = (extra: Partial<AtendimentoBinding> = {}) => [atendimentoDe(ANA, { media: true, ...extra })]
+  const transcreve = (): Promise<WhatsAppTranscribeResult> => Promise.resolve({ ok: true, text: TRANSCRICAO })
+  /** A função de mídia das Configurações, trocável no meio do teste. */
+  const geral = { on: true }
+  const baixa = (bytes: Uint8Array) => (): Promise<WhatsAppMediaResult> => Promise.resolve({ ok: true, mime: 'image/svg+xml', bytes })
+
+  /** Recebe uma mensagem que é a conversa inteira e deixa o atraso 0 vencer. */
+  async function recebe(h: ReturnType<typeof harness>, message: WhatsAppMessage): Promise<void> {
+    await h.receive(message)
+    await h.advance(0)
+  }
+
+  it('CA1: opção da conversa ou função de mídia desligada: o motor recebe a mídia sem preparo; nada é baixado nem transcrito', async () => {
+    for (const [bindings, mediaEnabled] of [
+      [[atendimentoDe(ANA)], true],
+      [ligado(), false],
+      [ligado(), undefined],
+    ] as const) {
+      let msgs: WhatsAppMessage[] = []
+      const h = harness({ bindings: [...bindings], ...(mediaEnabled !== undefined ? { mediaEnabled } : {}), media: baixa(PNG), transcribe: transcreve, messages: () => msgs, outcome: { acao: 'passar', motivo: 'chegou um áudio' } })
+      msgs = [h.mensagem('m1', audio(20)), h.mensagem('m2', imagem())]
+      await h.receive(msgs[0] as WhatsAppMessage)
+      await recebe(h, msgs[1] as WhatsAppMessage)
+      expect(h.mediaCalls).toEqual([])
+      expect(h.transcribeCalls).toEqual([])
+      expect(h.replies).toHaveLength(1)
+      expect(h.replies[0]?.media).toBeUndefined()
+      expect(h.replies[0]?.images).toBeUndefined()
+      expect(h.replies[0]?.history.map((item) => item.transcript ?? item.image ?? null)).toEqual([null, null])
+      expect(h.actions()).toEqual(['handed-off'])
+    }
+  })
+
+  it('CA2: áudio de 20 s é transcrito antes do motor e a resposta sai pelo fluxo normal; a transcrição guardada não vai de novo à rede', async () => {
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({ bindings: ligado(), mediaEnabled: true, transcribe: transcreve, messages: () => msgs })
+    msgs = [h.mensagem('m0', { text: 'Oi' }), h.mensagem('m1', audio(20))]
+    await recebe(h, msgs[1] as WhatsAppMessage)
+    expect(h.transcribeCalls).toEqual(['m1'])
+    expect(h.replies[0]?.media).toBe(true)
+    expect(h.replies[0]?.images).toEqual([])
+    expect(h.replies[0]?.history.map((item) => item.transcript ?? null)).toEqual([null, TRANSCRICAO])
+    expect(h.sent).toHaveLength(1)
+    expect(h.actions()).toEqual(['sent'])
+
+    let again: WhatsAppMessage[] = []
+    const g = harness({ bindings: ligado(), mediaEnabled: true, transcribe: transcreve, savedTranscript: () => Promise.resolve('já guardada'), messages: () => again })
+    again = [g.mensagem('m1', audio(20))]
+    await recebe(g, again[0] as WhatsAppMessage)
+    expect(g.transcribeCalls).toEqual([])
+    expect(g.replies[0]?.history[0]?.transcript).toBe('já guardada')
+    expect(g.sent).toHaveLength(1)
+  })
+
+  it('CA3: imagem é baixada e o tipo sai dos bytes (o declarado não vale); vai numerada ao motor com a legenda', async () => {
+    let msgs: WhatsAppMessage[] = []
+    const bytes: Record<string, Uint8Array> = { m1: JPG, m2: PNG }
+    const h = harness({ bindings: ligado(), mediaEnabled: true, media: (_chat, id) => baixa(bytes[id] ?? PNG)(), messages: () => msgs })
+    msgs = [h.mensagem('m1', imagem('o print')), h.mensagem('m2', imagem())]
+    await h.receive(msgs[0] as WhatsAppMessage)
+    await recebe(h, msgs[1] as WhatsAppMessage)
+    expect(h.mediaCalls).toEqual(['m1', 'm2'])
+    const input = h.replies[0]
+    expect(input?.images?.map((image) => image.mime)).toEqual(['image/jpeg', 'image/png'])
+    expect(input?.images?.[1]?.data.equals(Buffer.from(PNG))).toBe(true)
+    expect(input?.history.map((item) => [item.image, item.text])).toEqual([
+      [1, 'o print'],
+      [2, ''],
+    ])
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('CA4: passam para o dono sem chamar o motor, com o motivo; o que dá para recusar antes não baixa nada', async () => {
+    const MB = 1024 * 1024
+    const casos: { nome: string; mensagens: Partial<WhatsAppMessage>[]; motivo: string; media?: Options['media']; transcribe?: Options['transcribe']; baixou?: boolean }[] = [
+      { nome: 'vídeo', mensagens: [{ type: 'video', text: '' }], motivo: 'chegou um vídeo' },
+      { nome: 'documento', mensagens: [{ type: 'document', text: '' }], motivo: 'chegou um arquivo' },
+      { nome: 'figurinha', mensagens: [{ type: 'sticker', text: '' }], motivo: 'chegou uma figurinha' },
+      { nome: 'áudio e vídeo juntos', mensagens: [audio(20), { type: 'video', text: '' }], motivo: 'chegou um vídeo' },
+      { nome: 'áudio de 301 s', mensagens: [audio(301)], motivo: 'chegou um áudio longo demais' },
+      { nome: 'áudio sem duração acima de 5 MB', mensagens: [audio(undefined, 5 * MB + 1)], motivo: 'chegou um áudio longo demais' },
+      { nome: 'áudio sem duração nem tamanho', mensagens: [audio(undefined, null)], motivo: 'chegou um áudio longo demais' },
+      { nome: 'imagem declarada acima de 10 MB', mensagens: [imagem('', 10 * MB + 1)], motivo: 'chegou uma imagem acima de 10 MB' },
+      { nome: '4 mídias', mensagens: [imagem(), imagem(), audio(5), audio(5)], motivo: 'chegaram mais de 3 mídias de uma vez' },
+      { nome: 'transcrição falha', mensagens: [audio(20)], motivo: 'não deu para transcrever o áudio', transcribe: () => Promise.resolve({ ok: false, error: 'no-key' }), baixou: true },
+      { nome: 'transcrição vazia', mensagens: [audio(20)], motivo: 'não deu para transcrever o áudio', transcribe: () => Promise.resolve({ ok: true, text: '  ' }), baixou: true },
+      { nome: 'transcrição lança', mensagens: [audio(20)], motivo: 'não deu para transcrever o áudio', transcribe: () => Promise.reject(new Error('rede')), baixou: true },
+      { nome: 'download falha', mensagens: [imagem()], motivo: 'não deu para baixar a imagem', media: () => Promise.resolve({ ok: false, error: 'gone' }), baixou: true },
+      { nome: 'bytes acima de 10 MB', mensagens: [imagem('', null)], motivo: 'chegou uma imagem acima de 10 MB', media: baixa(new Uint8Array(10 * MB + 1).fill(0xff, 0, 3).fill(0xd8, 1, 2)), baixou: true },
+      { nome: 'bytes que não são imagem (SVG)', mensagens: [imagem()], motivo: 'chegou um arquivo que não é imagem', media: baixa(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')), baixou: true },
+      { nome: 'PDF com cara de imagem', mensagens: [imagem()], motivo: 'chegou um arquivo que não é imagem', media: baixa(new TextEncoder().encode('%PDF-1.7')), baixou: true },
+    ]
+    for (const caso of casos) {
+      let msgs: WhatsAppMessage[] = []
+      const h = harness({ bindings: ligado(), mediaEnabled: true, media: caso.media ?? baixa(PNG), transcribe: caso.transcribe ?? transcreve, messages: () => msgs })
+      msgs = caso.mensagens.map((extra, index) => h.mensagem(`m${index + 1}`, extra))
+      for (const message of msgs.slice(0, -1)) await h.receive(message)
+      await recebe(h, msgs.at(-1) as WhatsAppMessage)
+      expect(h.replies, caso.nome).toEqual([])
+      expect(h.sent, caso.nome).toEqual([])
+      expect(h.history.map((entry) => [entry.action, entry.reason]), caso.nome).toEqual([['handed-off', caso.motivo]])
+      expect(h.notices, caso.nome).toHaveLength(1)
+      if (!caso.baixou) expect([...h.mediaCalls, ...h.transcribeCalls], caso.nome).toEqual([])
+    }
+  })
+
+  it('CA8: com "digitando", o envio espera a transcrição e o tempo sai do texto da resposta; uma resposta só', async () => {
+    const texto = 'x'.repeat(60)
+    let release: (value: WhatsAppTranscribeResult) => void = () => undefined
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({
+      bindings: ligado({ typing: true }),
+      mediaEnabled: true,
+      transcribe: () => new Promise((resolve) => (release = resolve)),
+      messages: () => msgs,
+      outcome: { acao: 'responder', texto },
+    })
+    msgs = [h.mensagem('m1', audio(20))]
+    await recebe(h, msgs[0] as WhatsAppMessage)
+    await h.advance(30_000)
+    // A transcrição ainda não voltou: nem motor, nem "digitando", nem envio.
+    expect(h.replies).toEqual([])
+    expect(h.presence).toEqual([])
+    expect(h.sent).toEqual([])
+    const back = h.now()
+    release({ ok: true, text: TRANSCRICAO })
+    await h.advance(0)
+    expect(h.replies).toHaveLength(1)
+    expect(h.presence).toEqual([{ chatId: ANA, state: 'composing', at: back }])
+    await h.advance(typingDelayMs(texto) - 1)
+    expect(h.sent).toEqual([])
+    await h.advance(1)
+    expect(h.sent.map((item) => item.at)).toEqual([back + typingDelayMs(texto)])
+    await h.advance(60_000)
+    expect(h.sent).toHaveLength(1)
+    expect(h.transcribeCalls).toEqual(['m1'])
+  })
+
+  it('CA9: o histórico e os logs não levam transcrição nem legenda; a passagem traz só o motivo curto', async () => {
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({ bindings: ligado(), mediaEnabled: true, transcribe: transcreve, media: baixa(PNG), messages: () => msgs })
+    msgs = [h.mensagem('m1', audio(20)), h.mensagem('m2', imagem('LEGENDA-PRIVADA'))]
+    await h.receive(msgs[0] as WhatsAppMessage)
+    await recebe(h, msgs[1] as WhatsAppMessage)
+    const p = harness({ bindings: ligado(), mediaEnabled: true, transcribe: () => Promise.resolve({ ok: false, error: 'failed' }), messages: () => msgs })
+    await p.receive(msgs[0] as WhatsAppMessage)
+    await recebe(p, msgs[1] as WhatsAppMessage)
+    expect(p.history).toEqual([{ at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'handed-off', reason: 'não deu para transcrever o áudio' }])
+    const all = JSON.stringify([h.history, p.history]) + [...h.logs, ...p.logs].join('\n') + JSON.stringify([...h.notices, ...p.notices])
+    for (const secret of ['TRANSCRICAO-PRIVADA', 'LEGENDA-PRIVADA', 'marcar amanhã']) expect(all).not.toContain(secret)
+  })
+
+  it('devolução 1: a transcrição pede o teto de 5 MB nos bytes baixados; acima dele, passa sem resposta', async () => {
+    let msgs: WhatsAppMessage[] = []
+    // Declara 10 s, mas o download passa de 5 MB: o serviço do WhatsApp devolve `too-big` sem ir à AssemblyAI.
+    const h = harness({ bindings: ligado(), mediaEnabled: true, transcribe: () => Promise.resolve({ ok: false, error: 'too-big' }), messages: () => msgs })
+    msgs = [h.mensagem('m1', audio(10))]
+    await recebe(h, msgs[0] as WhatsAppMessage)
+    expect(h.transcribeLimits).toEqual([ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES])
+    expect(ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES).toBe(5 * 1024 * 1024)
+    expect(h.replies).toEqual([])
+    expect(h.history.map((entry) => [entry.action, entry.reason])).toEqual([['handed-off', 'chegou um áudio longo demais']])
+  })
+
+  it('devolução 2: transcrição do áudio pendente acima de 2.000 caracteres passa; a guardada de mensagem antiga continua cortada', async () => {
+    const longa = 'palavra '.repeat(300)
+    for (const options of [{ transcribe: () => Promise.resolve({ ok: true as const, text: longa }) }, { savedTranscript: () => Promise.resolve(longa) }]) {
+      let msgs: WhatsAppMessage[] = []
+      const h = harness({ bindings: ligado(), mediaEnabled: true, transcribe: transcreve, ...options, messages: () => msgs })
+      msgs = [h.mensagem('m1', audio(200))]
+      await recebe(h, msgs[0] as WhatsAppMessage)
+      expect(h.replies).toEqual([])
+      expect(h.history.map((entry) => [entry.action, entry.reason])).toEqual([['handed-off', 'chegou um áudio longo demais']])
+    }
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({ bindings: ligado(), mediaEnabled: true, transcribe: transcreve, savedTranscript: (_chat, id) => Promise.resolve(id === 'velho' ? longa : null), messages: () => msgs })
+    msgs = [h.mensagem('velho', { ...audio(200), at: START - 60 * MINUTE }), h.mensagem('m1', audio(20))]
+    await recebe(h, msgs[1] as WhatsAppMessage)
+    expect(h.replies[0]?.history.map((item) => item.transcript)).toEqual([longa, TRANSCRICAO])
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('devolução 3: opção da conversa ou função de mídia desligada durante a transcrição: não envia nem deixa proposta, passa para o dono', async () => {
+    for (const [mode, desliga] of [
+      ['auto', (h: ReturnType<typeof harness>) => void (primeiro(h.state).media = false)],
+      ['draft', (h: ReturnType<typeof harness>) => void (primeiro(h.state).media = false)],
+      ['auto', () => void (geral.on = false)],
+      ['draft', () => void (geral.on = false)],
+    ] as const) {
+      geral.on = true
+      let release: (value: WhatsAppTranscribeResult) => void = () => undefined
+      let msgs: WhatsAppMessage[] = []
+      const h = harness({ bindings: ligado({ mode }), mediaEnabled: () => geral.on, transcribe: () => new Promise((resolve) => (release = resolve)), messages: () => msgs })
+      msgs = [h.mensagem('m1', audio(20))]
+      await recebe(h, msgs[0] as WhatsAppMessage)
+      desliga(h)
+      release({ ok: true, text: TRANSCRICAO })
+      await h.advance(60_000)
+      expect(h.sent).toEqual([])
+      expect((await h.service.runtime())[ANA]?.draft).toBeNull()
+      expect(h.history.map((entry) => [entry.action, entry.reason])).toEqual([['handed-off', 'a leitura de imagens e áudios foi desligada']])
+      expect(h.notices).toHaveLength(1)
+    }
+  })
+
+  it('devolução 3: desligada durante o "digitando": a releitura antes do envio também passa para o dono', async () => {
+    geral.on = true
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({ bindings: ligado({ typing: true }), mediaEnabled: () => geral.on, transcribe: transcreve, messages: () => msgs })
+    msgs = [h.mensagem('m1', audio(20))]
+    await recebe(h, msgs[0] as WhatsAppMessage)
+    expect(h.presence.map((item) => item.state)).toEqual(['composing'])
+    geral.on = false
+    await h.advance(60_000)
+    expect(h.sent).toEqual([])
+    expect(h.history.map((entry) => [entry.action, entry.reason])).toEqual([['handed-off', 'a leitura de imagens e áudios foi desligada']])
+  })
+
+  it('devolução 4: erro inesperado ao preparar a mídia passa para o dono com o motivo e a notificação de sempre', async () => {
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({
+      bindings: ligado(),
+      mediaEnabled: true,
+      transcribe: () => {
+        throw new Error('inesperado')
+      },
+      messages: () => msgs,
+    })
+    msgs = [h.mensagem('m1', audio(20))]
+    await recebe(h, msgs[0] as WhatsAppMessage)
+    expect(h.replies).toEqual([])
+    expect(h.history.map((entry) => [entry.action, entry.reason])).toEqual([['handed-off', 'não deu para preparar a mídia']])
+    expect(h.notices).toEqual([{ chatId: ANA, title: 'Ana Souza', body: 'Bia passou a conversa com Ana Souza para você' }])
+  })
+
+  it('CA7: o serviço e o motor não gravam nada em disco (sem fs) e o motor continua pedindo a execução sem ferramentas', () => {
+    const pasta = join(import.meta.dirname, '../src/main/whatsapp/atendimento')
+    for (const nome of ['service.ts', 'reply.ts']) expect(readFileSync(join(pasta, nome), 'utf8'), nome).not.toMatch(/from 'node:fs|from 'fs/)
+    expect(readFileSync(join(pasta, 'reply.ts'), 'utf8')).toContain("purpose: 'whatsapp-atendimento'")
+  })
+
+  it('CA10: rascunho com mídia ligada gera a proposta do mesmo jeito e nada sai sem o clique', async () => {
+    let msgs: WhatsAppMessage[] = []
+    const h = harness({ bindings: ligado({ mode: 'draft' }), mediaEnabled: true, transcribe: transcreve, media: baixa(PNG), messages: () => msgs })
+    msgs = [h.mensagem('m1', audio(20)), h.mensagem('m2', imagem())]
+    await h.receive(msgs[0] as WhatsAppMessage)
+    await recebe(h, msgs[1] as WhatsAppMessage)
+    expect(h.replies[0]?.history.map((item) => item.transcript ?? item.image ?? null)).toEqual([TRANSCRICAO, 1])
+    expect(h.replies[0]?.images).toHaveLength(1)
+    expect(h.actions()).toEqual(['drafted'])
+    expect(h.sent).toEqual([])
+    expect((await h.service.runtime())[ANA]?.draft?.text).toBe('Oi, Ana! Já te respondo.')
   })
 })
 

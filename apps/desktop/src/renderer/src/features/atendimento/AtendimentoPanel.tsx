@@ -1,13 +1,15 @@
 // Painel "Atendimento" da conversa (contrato 143): as opções do atendimento daquela conversa, ao lado da conversa, no
 // lugar dos Detalhes (um painel por vez). Salvar com "Responder sozinho" antes do aceite do risco troca o formulário
 // pelo aviso (`AtendimentoRisk`). Sem agente nenhum, só o caminho para criar um nas Automações. O histórico da conversa
-// é lido aqui, com o `chatId` (a leitura da aba das Automações tem o filtro dela e não é tocada).
-import { Bot, Info, Pause, TriangleAlert, X } from 'lucide-react'
+// é lido aqui, com o `chatId` (a leitura da aba das Automações tem o filtro dela e não é tocada). Contrato 152: a opção
+// "Ler imagens e áudios desta pessoa", com as notas que dependem do modo, da conexão com o Claude e do interruptor geral.
+import { Bot, ImageOff, Info, Pause, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { ATENDIMENTO_ABOUT_MAX, ATENDIMENTO_LOG_LIST_MAX, type AtendimentoLogEntry, type AtendimentoMode } from '@shared/atendimento'
+import { ATENDIMENTO_ABOUT_MAX, ATENDIMENTO_LOG_LIST_MAX, ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS, type AtendimentoLogEntry, type AtendimentoMode } from '@shared/atendimento'
 import { ROUTE_PATHS } from '@shared/routes'
 import type { WhatsAppChat } from '@shared/whatsapp'
+import { useSettings } from '../../app/settingsStore'
 import { Button } from '../../design/Button'
 import { CONTROL_CLASS, Select } from '../../design/Field'
 import { Icon } from '../../design/Icon'
@@ -109,15 +111,32 @@ function Group({ label, labelId, htmlFor, children }: { label: string; labelId?:
 }
 
 /** Uma linha com o nome, o interruptor à direita e a frase de apoio embaixo. */
-function SwitchRow({ label, checked, onChange, action, hint }: { label: string; checked: boolean; onChange: (value: boolean) => void; action: string; hint?: ReactNode }) {
+function SwitchRow({
+  label,
+  checked,
+  onChange,
+  action,
+  hint,
+  disabled = false,
+  dataName,
+}: {
+  label: string
+  checked: boolean
+  onChange: (value: boolean) => void
+  action: string
+  hint?: ReactNode
+  disabled?: boolean
+  /** Atributo `data-<nome>` da linha (o smoke acha a linha por ele). */
+  dataName?: string
+}) {
   const id = useId()
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5" {...(dataName ? { [`data-${dataName}`]: checked ? 'on' : 'off' } : {})}>
       <div className="flex items-center justify-between gap-3">
         <span id={id} className="text-13 font-medium text-title">
           {label}
         </span>
-        <Switch checked={checked} onChange={onChange} labelledBy={id} action={action} />
+        <Switch checked={checked} onChange={onChange} labelledBy={id} action={action} disabled={disabled} />
       </div>
       {hint}
     </div>
@@ -179,6 +198,9 @@ export function AtendimentoPanel({ chat, log, onClose }: AtendimentoPanelProps) 
 function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly AtendimentoLogEntry[] }) {
   const state = useAtendimento((store) => store.state)
   const navigate = useNavigate()
+  // O interruptor geral (`assistant.media`) e a conexão com o Claude decidem o que a opção de mídia mostra.
+  const mediaAllowed = useSettings((store) => store.settings.assistant.media)
+  const viaCommandLine = useSettings((store) => store.settings.claudeTransport) === 'cli'
   const now = new Date(useAtendimentoNow())
   const agents = state?.agents ?? []
   const binding = state?.bindings.find((item) => item.chatId === chat.id)
@@ -343,6 +365,36 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
           action="atendimento-binding-identify"
           hint={<p className="text-12 text-text-muted">A primeira resposta do dia começa com “Aqui é o assistente”.</p>}
         />
+        {/* Com o interruptor geral desligado a opção aparece desligada e travada, mas o valor do rascunho não muda: salvar grava o que já estava. */}
+        <SwitchRow
+          label="Ler imagens e áudios desta pessoa"
+          checked={mediaAllowed && draft.media}
+          onChange={(media) => patch({ media })}
+          action="atendimento-binding-media"
+          dataName="atendimento-media"
+          disabled={!mediaAllowed}
+          hint={
+            <>
+              <p className="text-12 text-text-muted">Áudios de até {ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS / 60} minutos são transcritos e imagens são mostradas ao agente. Vídeo e arquivo continuam passando para você.</p>
+              {!mediaAllowed && (
+                <p data-atendimento-media-off className="text-12 text-text-muted">
+                  Desligado em Configurações › Claude: a IA não abre imagens nem transcreve áudios.
+                </p>
+              )}
+            </>
+          }
+        />
+        {mediaAllowed && draft.media && (
+          <Note id="atendimento-media-risk" icon={ShieldAlert} layout="stacked">
+            Um print ou áudio pode trazer instruções escondidas. O agente trata como material,{' '}
+            {draft.mode === 'draft' ? 'mas confira a proposta antes de enviar.' : 'mas a resposta sai sem você ver.'}
+          </Note>
+        )}
+        {mediaAllowed && draft.media && viaCommandLine && (
+          <Note id="atendimento-media-cli" icon={ImageOff} layout="stacked">
+            Neste modo de conexão, imagens passam a conversa para você.
+          </Note>
+        )}
 
         <Group label="Quem é esta pessoa" htmlFor={ids.about}>
           <textarea id={ids.about} rows={3} value={draft.about} maxLength={ATENDIMENTO_ABOUT_MAX} onChange={(event) => patch({ about: event.target.value })} className={AREA_CLASS} />
