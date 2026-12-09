@@ -21,7 +21,18 @@ step '4/8 build'
 pnpm --filter @meeting-scribe/desktop build
 
 step '5/8 smoke'
-pnpm --filter @meeting-scribe/desktop smoke
+# Adendo do contrato 200: o smoke só passa com o report.json desta execução, nenhum check com "ok": false e o número de
+# PNGs que ele declara (scripts/check-smoke.mjs). A conferência roda mesmo com o smoke saindo com erro.
+SMOKE_OUT="apps/desktop/out/smoke"
+rm -f "$SMOKE_OUT/report.json"
+SMOKE_STARTED="$(node -e 'process.stdout.write(String(Date.now()))')"
+smoke_status=0
+pnpm --filter @meeting-scribe/desktop smoke || smoke_status=$?
+node apps/desktop/scripts/check-smoke.mjs "$SMOKE_OUT" "$SMOKE_STARTED"
+if (( smoke_status != 0 )); then
+  echo "smoke terminou com o código $smoke_status" >&2
+  exit "$smoke_status"
+fi
 
 step '6/8 literais de cor fora de tokens.css'
 RENDERER_SRC="apps/desktop/src/renderer/src"

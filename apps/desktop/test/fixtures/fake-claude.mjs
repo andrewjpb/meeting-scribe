@@ -22,6 +22,9 @@
 // `meeting:<id>` e diz quantos arquivos a pasta tem e se o histórico veio. Pergunta com "devagar" sai em 40
 // pedaços espaçados (dá tempo de clicar em "Parar"); com "ferramenta", tenta o Bash e recebe a negação.
 //
+// Contrato 200: "resuma o PDF anexado pela linha de comando" lê o `Midia - Anexo - …` do bloco dos anexos da pergunta (com
+// o passo Read) e responde com o nome do anexo entre « »; nenhuma outra pergunta muda.
+//
 // Contrato 16: toda resposta do chat anuncia o modelo no `system/init`, pensa antes (`thinking` em pedaços
 // e o bloco inteiro na mensagem `assistant`, com um `<b>` que tem de aparecer como texto), lê com três
 // ferramentas (Read do `INDICE.md` quando há, Read do `.md` da reunião mais recente e um Grep), tenta o
@@ -242,14 +245,31 @@ if (args[0] === 'mcp') {
       emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: denied, content }] } })
       if (denied) denials.push({ tool_name: name, tool_use_id: id, tool_input: input })
     }
-    if (folder.index) await use('Read', { file_path: join(process.cwd(), 'INDICE.md') })
-    if (folder.file) await use('Read', { file_path: join(process.cwd(), folder.file) })
-    await use('Grep', { pattern: 'decid', path: process.cwd() })
-    await use('Bash', { command: /ferramenta/i.test(question) ? 'ls ~' : 'cat ~/.ssh/config' }, true)
-    const cite = folder.first ? `[${folder.first.title} · ${folder.first.day}](meeting:${folder.first.id})` : 'Não encontrei nas reuniões.'
-    const text = folder.index
-      ? `Li o **INDICE.md**: ${folder.count} reuniões. A mais recente é ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
-      : `Esta conversa é só sobre ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+    // Contrato 200: o anexo pela linha de comando. Lê o primeiro `Midia - Anexo - …` do bloco dos anexos, com o passo Read,
+    // e responde com o nome entre « ».
+    const attached = /resuma o pdf anexado pela linha de comando/i.test(question) ? /^- «(.+?)» · .+? → (Midia - Anexo - [0-9a-f]+\.(?:pdf|md)) \(/m.exec(question) : null
+    let text
+    if (attached) {
+      const size = (() => {
+        try {
+          return readFileSync(join(process.cwd(), attached[2])).byteLength
+        } catch {
+          return 0
+        }
+      })()
+      const found = size > 0
+      if (found) await use('Read', { file_path: join(process.cwd(), attached[2]) })
+      text = found ? `Li o anexo «${attached[1]}» pela linha de comando: fala da receita do trimestre.` : 'Não achei o anexo na pasta.'
+    } else {
+      if (folder.index) await use('Read', { file_path: join(process.cwd(), 'INDICE.md') })
+      if (folder.file) await use('Read', { file_path: join(process.cwd(), folder.file) })
+      await use('Grep', { pattern: 'decid', path: process.cwd() })
+      await use('Bash', { command: /ferramenta/i.test(question) ? 'ls ~' : 'cat ~/.ssh/config' }, true)
+      const cite = folder.first ? `[${folder.first.title} · ${folder.first.day}](meeting:${folder.first.id})` : 'Não encontrei nas reuniões.'
+      text = folder.index
+        ? `Li o **INDICE.md**: ${folder.count} reuniões. A mais recente é ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+        : `Esta conversa é só sobre ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+    }
     const slow = /devagar/i.test(question)
     const parts = slow ? 40 : 6
     const size = Math.ceil(text.length / parts)
