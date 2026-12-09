@@ -667,6 +667,9 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
           scheduler.recordSent(chatId)
           void append(chatId, last.agent.id, 'sent', { messageId: result.id })
           log('[atendimento] resposta enviada pelo agente')
+        } else {
+          // As outras partes não contam de novo: só guardam o id, para o balão delas levar a marca do agente.
+          void append(chatId, last.agent.id, 'sent-part', { messageId: result.id })
         }
         if (disposed) return
       }

@@ -968,6 +968,66 @@ def test_fake_timeline_keeps_the_order_and_the_old_lists(tmp_path):
     assert backend.presences == [{'chatId': ANA, 'state': 'composing'}, {'chatId': ANA, 'state': 'paused'}]
 
 
+
+# Contrato 220: a mensagem armada chega depois do próximo envio para a conversa, uma vez só.
+def wait_for_incoming(port, count, seconds=3):
+    """A linha do tempo com `count` itens `incoming` (espera a entrega, que vem depois do eco do envio)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        items = [item for item in timeline(port) if item['kind'] == 'incoming']
+        if len(items) >= count:
+            return items
+        time.sleep(0.01)
+    return [item for item in timeline(port) if item['kind'] == 'incoming']
+
+
+def test_armed_incoming_waits_for_a_send_to_its_own_chat(running):
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    assert call(port, 'POST', '/_fake/arm-incoming', {'chatId': ANA, 'text': 'Espera, mudei de ideia'}) == (200, {'ok': True})
+    # Envio para outra conversa não dispara.
+    assert call(port, 'POST', f'/chats/{BRUNO}/send', {'text': 'Oi, Bruno'})[0] == 200
+    time.sleep(0.2)
+    assert wait_for_incoming(port, 1, seconds=0.1) == []
+    assert bridge.backend.armed == {'chatId': ANA, 'text': 'Espera, mudei de ideia'}
+    # O primeiro envio para a Ana entrega a mensagem, com `sent` antes de `incoming` na linha do tempo.
+    status, sent = call(port, 'POST', f'/chats/{ANA}/send', {'text': 'Primeira parte'})
+    assert status == 200
+    incoming = wait_for_incoming(port, 1)
+    assert len(incoming) == 1 and incoming[0]['chatId'] == ANA
+    kinds = [(item['kind'], item.get('id')) for item in timeline(port) if item['chatId'] == ANA]
+    assert kinds.index(('sent', sent['id'])) < kinds.index(('incoming', incoming[0]['id']))
+    messages = call(port, 'GET', f'/chats/{ANA}/messages')[1]['messages']
+    delivered = next(message for message in messages if message['id'] == incoming[0]['id'])
+    assert delivered['text'] == 'Espera, mudei de ideia' and delivered['fromMe'] is False
+    assert bridge.backend.armed is None
+    # Um segundo envio para a Ana não entrega de novo.
+    assert call(port, 'POST', f'/chats/{ANA}/send', {'text': 'Segunda parte'})[0] == 200
+    time.sleep(0.2)
+    assert len(wait_for_incoming(port, 2, seconds=0.1)) == 1
+
+
+def test_armed_incoming_is_delivered_once_with_concurrent_sends(running):
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    call(port, 'POST', '/_fake/arm-incoming', {'chatId': ANA, 'text': 'No meio'})
+    threads = [threading.Thread(target=call, args=(port, 'POST', f'/chats/{ANA}/send', {'text': f'parte {index}'})) for index in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(wait_for_incoming(port, 1)) == 1
+    time.sleep(0.2)
+    assert len(wait_for_incoming(port, 2, seconds=0.1)) == 1
+    assert sum(1 for item in timeline(port) if item['kind'] == 'sent') == 8
+
+
+def test_arm_incoming_needs_a_chat(running):
+    bridge, port, _ = running
+    assert call(port, 'POST', '/_fake/arm-incoming', {'text': 'sem conversa'}) == (200, {'ok': False})
+    assert call(port, 'POST', '/_fake/arm-incoming', {'chatId': 1, 'text': 'x'}) == (200, {'ok': False})
+    assert bridge.backend.armed is None
+
 # Contrato 179: o "Conectar" recria o cliente quando o QR sumiu ou venceu, no máximo uma vez a cada 30 s.
 @pytest.fixture()
 def clocked(tmp_path):

@@ -19632,6 +19632,7 @@ async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
       // barrarem esta (o limite por hora da conversa não é o que este passo prova).
       const vinculo = await saveBinding(WA_ANA, agentId, { mode: 'auto', ritmo: 'padrao', maxPerHour: 30 })
       const logBefore = (await logOf(WA_ANA)).filter((entry) => entry.action === 'sent').length
+      const partesBefore = (await logOf(WA_ANA)).filter((entry) => entry.action === 'sent-part').length
       const timelineBefore = (await waTimeline(ctx)).length
       const sentBefore = (await waSentTo(ctx, WA_ANA)).length
       await openChat(WA_ANA)
@@ -19649,6 +19650,26 @@ async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
         `${JSON.stringify(RITMO_PARTES)}.every((texto) => [...document.querySelectorAll('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message][data-from-me="true"] [data-whatsapp-text]')].some((el) => el.textContent === texto))`,
         8000,
       )
+      // Contrato 220: os dois balões com a marca "<agente> · HH:MM" (a marca chega com a releitura do histórico, que pode
+      // vir depois do eco da parte); antes do print, para o print mostrar as duas.
+      const marcas = await waitFor(
+        contents,
+        `${JSON.stringify(RITMO_PARTES)}.every((texto) => [...document.querySelectorAll('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message][data-from-me="true"]')].some((el) => el.querySelector('[data-whatsapp-text]')?.textContent === texto && /^${RITMO_AGENTE} · \\d{1,2}:\\d{2}$/.test(el.querySelector('[data-atendimento-agent-mark]')?.textContent ?? '')))`,
+        8000,
+      )
+      // Contrato 220: no histórico, uma `sent` com o id da 1ª parte e uma `sent-part` com o id da 2ª, do agente do roteiro.
+      const depois = await logOf(WA_ANA)
+      const ultimaSent = depois.find((entry) => entry.action === 'sent')
+      const ultimaParte = depois.find((entry) => entry.action === 'sent-part')
+      const logDaResposta =
+        depois.filter((entry) => entry.action === 'sent').length - logBefore === 1 &&
+        depois.filter((entry) => entry.action === 'sent-part').length - partesBefore === 1 &&
+        Boolean(enviados[0]?.id) &&
+        ultimaSent?.messageId === enviados[0]?.id &&
+        Boolean(enviados[1]?.id) &&
+        ultimaParte?.messageId === enviados[1]?.id &&
+        ultimaSent?.agentId === agentId &&
+        ultimaParte?.agentId === agentId
       await shot('whatsapp-ritmo-conversa-curtas-light')
       const result = {
         fechado,
@@ -19660,28 +19681,29 @@ async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
         lidaDaMensagem: Boolean(recebida.id) && JSON.stringify(lida?.ids ?? []) === JSON.stringify([recebida.id]),
         linhasSent,
         baloes,
+        marcas,
+        logDaResposta,
       }
-      return { ok: result.fechado && result.configurado && result.vinculo && result.ordem && result.partes === 2 && result.textos && result.lidaDaMensagem && result.linhasSent === 1 && result.baloes, detail: JSON.stringify(result) }
+      return {
+        ok: result.fechado && result.configurado && result.vinculo && result.ordem && result.partes === 2 && result.textos && result.lidaDaMensagem && result.linhasSent === 1 && result.baloes && result.marcas && result.logDaResposta,
+        detail: JSON.stringify(result),
+      }
     })
 
     await step('meio', async () => {
       const logBefore = await logOf(WA_ANA)
       const sentBefore = (await waSentTo(ctx, WA_ANA)).length
       const timelineBefore = (await waTimeline(ctx)).length
+      // Contrato 220: assim que a primeira parte sai, a Ana escreve. Quem acerta o momento é o serviço falso, com a mensagem
+      // armada antes da pergunta (entregue logo depois do próximo envio para a Ana), sem a corrida de consultar a linha do tempo.
+      const armada = ((await ctx.whatsapp.fake('arm-incoming', { chatId: WA_ANA, text: RITMO_TEXTOS.meio })) as { ok?: boolean }).ok === true
       await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_LONGA })
-      // Assim que a primeira parte sai, a Ana escreve (a janela até a segunda é a pausa e o "digitando…" dela).
-      let primeira = false
-      const deadline = Date.now() + 20_000
-      while (Date.now() < deadline) {
-        if ((await waTimeline(ctx)).slice(timelineBefore).some((item) => item.chatId === WA_ANA && item.kind === 'sent')) {
-          primeira = true
-          break
-        }
-        await wait(20)
-      }
-      if (primeira) await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: RITMO_TEXTOS.meio })
+      await waSentTo(ctx, WA_ANA, sentBefore + 1, 20_000)
       await wait(3000)
       const enviados = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      // A mensagem da Ana chegou depois da primeira parte e antes de qualquer outro envio para ela (uma leitura só, no fim).
+      const daAna = (await waTimeline(ctx)).slice(timelineBefore).filter((item) => item.chatId === WA_ANA && (item.kind === 'sent' || item.kind === 'incoming'))
+      const primeira = armada && daAna[0]?.kind === 'sent' && daAna[0].id === enviados[0]?.id && daAna[1]?.kind === 'incoming'
       const segunda = enviados.some((item) => item.text === RITMO_PARTES[1])
       const novas = (await logOf(WA_ANA)).filter((entry) => !logBefore.some((known) => JSON.stringify(known) === JSON.stringify(entry)))
       const cancelada = novas.some((entry) => entry.action === 'cancelled' && entry.reason === 'a pessoa escreveu no meio; o resto da resposta não saiu')

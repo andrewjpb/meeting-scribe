@@ -1,7 +1,7 @@
 // Textos da aba "Atendimento" (contrato 142, CA9 a CA14).
 import { describe, expect, it } from 'vitest'
 import type { AtendimentoBinding, AtendimentoLogEntry } from '../../src/shared/atendimento'
-import { agentUsage, chatLabel, duplicateName, logActionLabel, logActionLabelDe, logDetail, logWhen } from '../../src/renderer/src/features/atendimento/format'
+import { agentUsage, chatLabel, duplicateName, logActionLabel, logActionLabelDe, logDetail, logRows, logWhen } from '../../src/renderer/src/features/atendimento/format'
 
 const binding = (agentId: string, mode: AtendimentoBinding['mode'], enabled = true): Pick<AtendimentoBinding, 'agentId' | 'enabled' | 'mode'> => ({ agentId, mode, enabled })
 
@@ -21,6 +21,13 @@ describe('logActionLabel (CA9)', () => {
     ['resumed', 'Retomado por você'],
   ] as const)('%s → %s', (action, label) => {
     expect(logActionLabel(action)).toBe(label)
+  })
+})
+
+describe('logRows (contrato 220)', () => {
+  it('tira só as sent-part, na mesma ordem', () => {
+    const rows = (['sent-part', 'sent', 'paused', 'sent-part', 'draft-sent'] as const).map((action) => ({ action }))
+    expect(logRows(rows).map((row) => row.action)).toEqual(['sent', 'paused', 'draft-sent'])
   })
 })
 

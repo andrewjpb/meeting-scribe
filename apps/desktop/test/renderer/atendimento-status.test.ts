@@ -101,6 +101,28 @@ describe('CA10', () => {
     ])
   })
 
+  it('contrato 220 (CA6): agentMessageIds conhece também as sent-part; sem id, ignorada; repliesToday não as conta', () => {
+    const log = [
+      entry('sent', NOW, { messageId: 'p1' }),
+      entry('sent-part', NOW, { messageId: 'p2' }),
+      entry('sent-part', NOW, { messageId: 'p3', agentId: 'a2' }),
+      entry('sent-part', NOW),
+      entry('draft-sent', NOW, { messageId: 'd1' }),
+    ]
+    expect([...agentMessageIds(log)]).toEqual([
+      ['p1', 'a1'],
+      ['p2', 'a1'],
+      ['p3', 'a2'],
+      ['d1', 'a1'],
+    ])
+    expect(repliesToday(log, CHAT, NOW)).toBe(2)
+  })
+
+  it('contrato 220 (CA2): a resposta em 3 partes, como o motor grava (uma sent e duas sent-part), conta 1 em repliesToday', () => {
+    const log = [entry('sent', NOW, { messageId: 'env-1' }), entry('sent-part', NOW, { messageId: 'env-2' }), entry('sent-part', NOW, { messageId: 'env-3' })]
+    expect(repliesToday(log, CHAT, NOW)).toBe(1)
+  })
+
   it('isWithinHours mudou de lugar sem mudar: o do agendador é o mesmo', () => {
     expect(schedulerIsWithinHours).toBe(isWithinHours)
     expect(isWithinHours(null, NOW)).toBe(true)
