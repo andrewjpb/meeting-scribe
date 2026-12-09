@@ -268,6 +268,11 @@ export interface SmokeFixtures {
   chosenChatAttachments: string[]
   /** Contrato 110: o arquivo que o "Importar…" do funil "escolhe" (`<userData>/smoke-funil/contatos.csv`); `null` cancela. */
   funilImportFile: string | null
+  /**
+   * Contrato 199: a "rede" do PDF por link, pelo endereço inteiro (o `PinnedGet` do smoke responde por aqui; endereço
+   * ausente responde status 0, "O site não respondeu."). Nada sai da máquina.
+   */
+  pdfLinks: Record<string, { status: number; contentType: string; bytes: Uint8Array; location?: string }>
 }
 
 export interface SmokeEmailNotify {
@@ -468,6 +473,7 @@ export function createSmokeFixtures(currentVersion: string, userDataDir: string)
     chosenAssistantFolders: [],
     chosenChatAttachments: [],
     funilImportFile: writeSmokeFunilImport(userDataDir),
+    pdfLinks: {},
     lock: { skewMs: 0, touchIdAvailable: true, touchIdApproves: true, touchIdPrompts: 0, power: new EventEmitter(), refresh: () => undefined },
     fetch: (url: string, init: FetchInit) => {
       const path = new URL(url).pathname

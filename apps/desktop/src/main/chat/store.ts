@@ -18,6 +18,7 @@
 // conversa (`atendimento-conversa`).
 // Contrato 196: a pergunta guarda os anexos que levou (id, nome, tipo e tamanho); conversa antiga, sem o campo, abre igual, e
 // a lista inválida some sem derrubar a conversa.
+// Contrato 199: o cartão do PDF por link (`pdf-baixar`), com o anexo que o clique gravou.
 import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -45,7 +46,15 @@ import {
   type ChatListItem,
   type ChatScope,
 } from '../../shared/chat'
-import { CHAT_ATTACHMENT_BYTES_MAX, CHAT_ATTACHMENT_ID_PATTERN, CHAT_ATTACHMENT_KINDS, CHAT_ATTACHMENT_NAME_MAX, CHAT_ATTACHMENTS_PER_QUESTION_MAX } from '../../shared/chat-attachments'
+import {
+  CHAT_ATTACHMENT_BYTES_MAX,
+  CHAT_ATTACHMENT_ID_PATTERN,
+  CHAT_ATTACHMENT_KINDS,
+  CHAT_ATTACHMENT_NAME_MAX,
+  CHAT_ATTACHMENTS_PER_QUESTION_MAX,
+  PDF_CARD_NOTE_MAX,
+  PDF_CARD_SITE_MAX,
+} from '../../shared/chat-attachments'
 import {
   ACTIONS_PER_MESSAGE_MAX,
   ATENDIMENTO_CARD_AVISOS,
@@ -225,6 +234,17 @@ const boardCardWidget = z.custom<Widget>(
 )
 const boardCardResumo = z.custom<ChatActionBoardWidgetResumo>(isBoardCardResumo, 'widget do cartão em formato errado')
 const boardCardId = z.string().min(1).max(100)
+
+/** Contrato 196 (D7): um anexo da pergunta, estrito. Contrato 199: também o do cartão do PDF por link. */
+const attachmentInfoSchema = z
+  .object({
+    id: z.string().regex(CHAT_ATTACHMENT_ID_PATTERN),
+    // 200 caracteres pelo `attachmentDisplayName`, que conta por caractere; o zod conta em UTF-16 (como a guarda, o dobro).
+    name: z.string().min(1).max(CHAT_ATTACHMENT_NAME_MAX * 2),
+    kind: z.enum(CHAT_ATTACHMENT_KINDS),
+    size: z.number().int().min(0).max(CHAT_ATTACHMENT_BYTES_MAX),
+  })
+  .strict()
 
 /** Ação proposta gravada com a resposta (contrato 25), já validada e com o que o app leu (nomes, número). */
 export const chatActionSchema = z.discriminatedUnion('kind', [
@@ -640,18 +660,19 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),
+  // Contrato 199 (D12): o PDF atrás de um link (o endereço já normalizado; o anexo, depois do clique).
+  z
+    .object({
+      kind: z.literal('pdf-baixar'),
+      ...actionBase,
+      url: z.string().min(1).max(4000),
+      site: z.string().min(1).max(PDF_CARD_SITE_MAX),
+      note: z.string().min(1).max(PDF_CARD_NOTE_MAX).nullable(),
+      attachment: attachmentInfoSchema.nullable(),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .strict(),
 ])
-
-/** Contrato 196 (D7): um anexo da pergunta, estrito. */
-const attachmentInfoSchema = z
-  .object({
-    id: z.string().regex(CHAT_ATTACHMENT_ID_PATTERN),
-    // 200 caracteres pelo `attachmentDisplayName`, que conta por caractere; o zod conta em UTF-16 (como a guarda, o dobro).
-    name: z.string().min(1).max(CHAT_ATTACHMENT_NAME_MAX * 2),
-    kind: z.enum(CHAT_ATTACHMENT_KINDS),
-    size: z.number().int().min(0).max(CHAT_ATTACHMENT_BYTES_MAX),
-  })
-  .strict()
 
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),

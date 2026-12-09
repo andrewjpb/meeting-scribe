@@ -102,3 +102,26 @@ export function attachmentSizeLabel(bytes: number): string {
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
   return `${Math.round(bytes)} bytes`
 }
+
+// Contrato 199 (D12): o PDF atrás de um link, baixado no main (`main/chat/pdf-link.ts`) pela ferramenta `baixar_pdf` ou
+// pelo clique no cartão "Baixar e ler o PDF".
+export const PDF_LINK_ERRORS = ['endereco', 'rede-local', 'nao-pdf', 'grande', 'sem-resposta', 'recusado'] as const
+export type PdfLinkError = (typeof PDF_LINK_ERRORS)[number]
+
+export const PDF_LINK_ERROR_TEXT: Readonly<Record<PdfLinkError, string>> = {
+  endereco: 'Este endereço não pode ser baixado.',
+  'rede-local': 'Endereço da rede local: não é baixado.',
+  'nao-pdf': 'Não é um PDF.',
+  grande: 'Passa de 20 MB.',
+  'sem-resposta': 'O site não respondeu.',
+  recusado: 'O site recusou o download.',
+}
+
+/** O download inteiro (DNS, conexão, redirecionamentos e corpo): 30 s. */
+export const PDF_LINK_TIMEOUT_MS = 30_000
+/** Redirecionamentos seguidos; o 4º é recusado. */
+export const PDF_LINK_REDIRECTS_MAX = 3
+/** A nota do cartão (de onde veio o endereço). */
+export const PDF_CARD_NOTE_MAX = 300
+/** O site do cartão: o tamanho máximo de um nome na internet. */
+export const PDF_CARD_SITE_MAX = 253

@@ -43,6 +43,8 @@ import { createChatService, type ChatService } from './chat/service'
 import { atendimentoOverview, AUTOMATION_RUNS_IN_SOURCE, writeSources, type AssistantState } from './chat/sources'
 import { attachAddRequest, attachPickRequest, attachRemoveRequest, createChatAttachments, type ChatAttachments } from './chat/attachments'
 import { createFolderTools, revealFolderFile } from './chat/folder-tools'
+import { downloadPdf, pinnedGet, type PdfLinkResult, type PinnedGet } from './chat/pdf-link'
+import { createPdfTools } from './chat/pdf-tools'
 import { addAssistantFolders, createFolderIndex, removeAssistantFolder } from './chat/folders'
 import { folderLabel, type FolderAddResult } from '../shared/assistant-folders'
 import { createFileChatStore } from './chat/store'
@@ -720,6 +722,31 @@ const fetchRemoteImage: RemoteImageFetch = async (url, signal) => {
 
 /** Contrato 43: o DNS de verdade; no smoke, o nome inventado do servidor falso resolve para um endereço público. */
 const remoteImageLookup: HostLookup = smokeFixtures ? async () => [{ address: '93.184.216.34', family: 4 }] : systemLookup
+
+/**
+ * Contrato 199: o PDF por link. O DNS de verdade e a conexão no endereço conferido; no smoke, o nome resolve para um
+ * endereço público e a "rede" é `smokeFixtures.pdfLinks` (endereço ausente: status 0, "O site não respondeu").
+ */
+const pdfLinkLookup: HostLookup = remoteImageLookup
+const pdfLinkGet: PinnedGet = smokeFixtures
+  ? async (url) => {
+      const found = smokeFixtures?.pdfLinks[url.href]
+      if (!found) return { status: 0, headers: {}, location: null, body: null }
+      const bytes = found.bytes
+      return {
+        status: found.status,
+        headers: { 'content-type': found.contentType, 'content-length': String(bytes.byteLength) },
+        location: found.location ?? null,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes)
+            controller.close()
+          },
+        }),
+      }
+    }
+  : pinnedGet
+const downloadLinkedPdf = (url: string): Promise<PdfLinkResult> => downloadPdf(url, { lookup: pdfLinkLookup, get: pdfLinkGet })
 
 let badgeTimer: ReturnType<typeof setTimeout> | null = null
 let badgeShown: number | null = null
@@ -1783,6 +1810,13 @@ function createAppServices(userData: string): AppServices {
   const assistantMediaBudget = createMediaBudget()
   // Contrato 166: `ler_arquivo_pasta`, que abre um arquivo do `PASTAS.md` da conversa (no mesmo limite de mídias).
   const folderTools = createFolderTools({ index: folderIndex, budget: assistantMediaBudget, home: app.getPath('home') })
+  // Contrato 199: `baixar_pdf`, o PDF de um endereço que a própria pessoa escreveu na conversa (no mesmo limite de mídias).
+  const pdfTools = createPdfTools({
+    download: downloadLinkedPdf,
+    attach: (chatId, name, bytes, site) => chatAttachments.addDownloaded(chatId, name, bytes, site),
+    budget: assistantMediaBudget,
+    userTexts: async (chatId) => ((await chatStore.get(chatId))?.messages ?? []).filter((message) => message.role === 'user').map((message) => message.text),
+  })
   // Contrato 149: as ferramentas de mídia do WhatsApp (ver e transcrever), só do recorte exportado para a pergunta.
   const whatsappMediaTools = createWhatsAppMediaTools({
     exported: (folder, chatId, messageId) => whatsapp.exportedMedia(folder, chatId, messageId),
@@ -1930,6 +1964,8 @@ function createAppServices(userData: string): AppServices {
         }),
         // Contrato 166: com a fonte Pastas ligada e alguma pasta na lista, a leitura de um arquivo delas.
         ...(chatSourcesOf(scope).pastas && assistantFoldersOn && !emailLocked() ? folderTools : []),
+        // Contrato 199 (D12): com a fonte Internet ligada na conversa, o PDF de um endereço escrito pela pessoa.
+        ...(chatSourcesOf(scope).internet && !emailLocked() ? pdfTools : []),
       ],
       endTurn: (turn, outcome) => emailTools.organizer?.endTurn(turn, outcome) ?? Promise.resolve(),
     },
@@ -2379,6 +2415,11 @@ function createAppServices(userData: string): AppServices {
         atendimentoService.stateChanged(state)
         if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
       },
+    },
+    // Contrato 199 (D12): o "Baixar e ler" do cartão do PDF: o download e o anexo enviado na conversa.
+    pdf: {
+      download: downloadLinkedPdf,
+      attach: (chatId, name, bytes, site) => chatAttachments.addDownloaded(chatId, name, bytes, site),
     },
     ...devLog,
   })
@@ -3135,6 +3176,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:chat-action-triagem', appOrigin, (_event, request) => chatActions.triagem(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // 187: boards (D16): "Confirmar" nos cartões dos boards, recusado com o app bloqueado.
   handle('scribe:chat-action-board', appOrigin, (_event, request) => chatActions.board(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
+  // Contrato 199 (D12): o PDF por link só é baixado aqui (o endereço gravado no cartão), no clique; recusado bloqueado.
+  handle('scribe:chat-action-pdf', appOrigin, (_event, request) => chatActions.pdf(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))
   // Contrato 153: o agente de atendimento só é criado aqui, no clique do cartão. Contrato 192: também o cartão da conversa;
   // "Responder sozinho" só com o aceite no próprio pedido.
   handle('scribe:chat-action-atendimento', appOrigin, (_event, request) => chatActions.atendimento(request).catch((): ChatActionResult => ({ ok: false, error: 'invalid' })))

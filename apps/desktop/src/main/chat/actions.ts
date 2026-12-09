@@ -43,6 +43,8 @@
 // trocar o agente ou o modo, pausar, desligar). O bloco da IA só propõe: "sozinho" sem o pedido da pessoa neste turno vira
 // Rascunho (`pediuSozinho`), o bloco com campo de aceite é descartado, e o clique grava o automático só com `aceiteRisco`
 // no próprio pedido, registrado pelo mesmo `acceptRisk` do painel antes de gravar o atendimento.
+// Contrato 199: o PDF atrás de um endereço que veio de material (`pdf-baixar`). O cartão mostra o endereço normalizado; só
+// o clique baixa (pela função injetada, `downloadPdf`) e grava o anexo na conversa (`addDownloaded`).
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -145,6 +147,7 @@ import {
   type AtendimentoConversaHoje,
   type ChatActionAtendimento,
   type ChatActionAtendimentoConversa,
+  type ChatActionPdfBaixar,
   type ChatActionAtendimentoCriar,
   type ChatActionCalendar,
   type ChatActionEvent,
@@ -238,6 +241,9 @@ import { textoDosProblemas } from '../../shared/boards-catalogo'
 import { dentroDaGrade, posicionar, sobrepoe } from '../../shared/boards-grade'
 import { validarBoardProposto } from '../../shared/boards-schema'
 import type { BoardsStore } from '../boards/store'
+import { PDF_CARD_NOTE_MAX, PDF_CARD_SITE_MAX, PDF_LINK_ERROR_TEXT, type ChatAttachAddResult } from '../../shared/chat-attachments'
+import { fetchableUrl } from '../acp/web'
+import { siteOf, type PdfLinkResult } from './pdf-link'
 
 /** Bloco ```lap-acao … ``` numa linha própria, com o JSON dentro. */
 const FENCE_PATTERN = new RegExp(`(^|\\n)[ \\t]*\`\`\`${ACTION_FENCE}[ \\t]*\\n([\\s\\S]*?)\\n[ \\t]*\`\`\`[ \\t]*(?=\\n|$)`, 'g')
@@ -455,6 +461,8 @@ const proposedSchema = z.discriminatedUnion('tipo', [
     .refine((value) => (value.acao === 'trocar-modo' ? value.modo !== undefined : true), 'modo')
     .refine((value) => (value.acao === 'pausar' ? value.pausarAte !== undefined : value.pausarAte === undefined), 'pausarAte')
     .refine((value) => (value.acao === 'pausar' || value.acao === 'desligar' ? value.modo === undefined && value.identificar === undefined : true), 'modo em pausar ou desligar'),
+  // Contrato 199 (D12): o PDF atrás de um endereço que veio de material; o endereço passa por `fetchableUrl` na resolução.
+  z.object({ tipo: z.literal('pdf-baixar'), url: z.string().min(1).max(4_000), nota: z.string().min(1).max(PDF_CARD_NOTE_MAX).optional() }),
 ])
 type Proposed = z.infer<typeof proposedSchema>
 type FunilProposed = Extract<Proposed, { tipo: ChatActionFunil['kind'] }>
@@ -1678,7 +1686,21 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
       const state = await resolver.atendimento?.().catch(() => null)
       return state ? resolveAtendimentoConversa(proposed, base, state, resolver) : null
     }
+    // Contrato 199 (D12): só o endereço que pode ser baixado (`http(s)`, sem credencial, fora da rede local), normalizado.
+    case 'pdf-baixar': {
+      const url = pdfCardUrl(proposed.url)
+      if (!url) return null
+      const site = siteOf(url)
+      if (!site || site.length > PDF_CARD_SITE_MAX) return null
+      return { ...base, kind: 'pdf-baixar', url: url.href, site, note: cleanOptional(proposed.nota?.replace(/\s+/g, ' '), PDF_CARD_NOTE_MAX), attachment: null, error: null }
+    }
   }
+}
+
+/** Contrato 199: o endereço do cartão do PDF, normalizado e dentro do limite gravado; `null` se não pode ser baixado. */
+function pdfCardUrl(raw: string): URL | null {
+  const url = fetchableUrl(raw)
+  return url && url.href.length <= 4_000 ? url : null
 }
 
 /**
@@ -1714,7 +1736,10 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
       // Contrato 192 (D8): no máximo um cartão de atendimento (criar ou da conversa) por resposta; o segundo fica no texto.
       const atendimentoBlock = parsed.success && (parsed.data.tipo === 'atendimento-agente-criar' || parsed.data.tipo === 'atendimento-conversa')
       const atendimentoTaken = atendimentoBlock && actions.some(isAtendimentoAction)
-      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX) && !boardTaken && !atendimentoTaken) action = await resolve(parsed.data, newId(), resolver)
+      // Contrato 199 (D12): no máximo um cartão do PDF por endereço numa resposta; o repetido fica no texto.
+      const pdfHref = parsed.success && parsed.data.tipo === 'pdf-baixar' ? pdfCardUrl(parsed.data.url)?.href : undefined
+      const pdfTaken = pdfHref !== undefined && actions.some((known) => known.kind === 'pdf-baixar' && known.url === pdfHref)
+      if (parsed.success && !(parsed.data.tipo === 'whatsapp-resposta' && choices >= WHATSAPP_CHOICES_MAX) && !boardTaken && !atendimentoTaken && !pdfTaken) action = await resolve(parsed.data, newId(), resolver)
     }
     if (action) actions.push(action)
     else kept.push(text.slice(start, end))
@@ -1753,6 +1778,14 @@ function atendimentoConversaHistorico(action: ChatActionAtendimentoConversa): st
     case 'desligar':
       return 'desligar'
   }
+}
+
+/** Contrato 199 (D12): "anexado como «x.pdf»", "proposto", "falhou: <motivo>" ou "descartado". */
+function pdfCardHistory(action: ChatActionPdfBaixar): string {
+  if (action.status === 'done' && action.attachment) return `anexado como «${action.attachment.name}»`
+  if (action.status === 'failed') return `falhou: ${action.error ?? PDF_LINK_ERROR_TEXT.recusado}`
+  if (action.status === 'dismissed') return 'descartado'
+  return 'proposto'
 }
 
 /** Para o histórico de um processo novo: o que foi proposto e o que a pessoa fez com cada cartão. */
@@ -1826,6 +1859,9 @@ export function actionsHistory(actions: readonly ChatAction[] | undefined): stri
       // Contrato 192 (D13): o que o cartão da conversa faz, sem as regras do agente.
       case 'atendimento-conversa':
         return `- atendimento da conversa com ${action.chat.name}: ${atendimentoConversaHistorico(action)} (${state})`
+      // Contrato 199 (D12): só o site e o nome do anexo, nunca o endereço inteiro.
+      case 'pdf-baixar':
+        return `- baixar o PDF de ${action.site}: ${pdfCardHistory(action)}`
     }
   })
   return ['[Cartões propostos nesta resposta:', ...lines, ']'].join('\n')
@@ -1909,6 +1945,14 @@ export interface ChatActionsDeps {
     setPausedUntil: (chatId: string, iso: string) => Promise<boolean>
     saved: (state: AtendimentoState) => void
   }
+  /**
+   * Contrato 199 (D12): o "Baixar e ler" do cartão do PDF: o download (`downloadPdf` com a rede do app) e o anexo enviado na
+   * conversa (`chatAttachments.addDownloaded`).
+   */
+  pdf?: {
+    download(url: string): Promise<PdfLinkResult>
+    attach(chatId: string, name: string, bytes: Uint8Array, site: string): Promise<ChatAttachAddResult>
+  }
   log?: (message: string) => void
 }
 
@@ -1945,6 +1989,11 @@ export interface ChatActions {
    * (D7): também o "Confirmar" do cartão da conversa, pelo tipo gravado; `modo`, `identificar` e `aceiteRisco` pelo D4.
    */
   atendimento(request: unknown): Promise<ChatActionResult>
+  /**
+   * Contrato 199 (D12): "Baixar e ler" e "Tentar de novo" no cartão do PDF: baixa, grava o anexo na conversa e marca o
+   * cartão `done` (ou `failed` com a frase). O segundo clique enquanto o primeiro baixa não baixa de novo.
+   */
+  pdf(request: unknown): Promise<ChatActionResult>
 }
 
 /** Contrato 78: a frase do erro do helper no cartão do evento, sem termo técnico. */
@@ -2075,6 +2124,7 @@ const tarefaErro = (erro: string): 'full' | 'invalid' => (erro === 'limite' ? 'f
 const triagemRequestSchema = z.object(refFields).strict()
 const isTriagemAction = (action: ChatAction): action is ChatActionTriagem => (TRIAGEM_ACTION_KINDS as readonly string[]).includes(action.kind)
 const boardRequestSchema = z.object(refFields).strict()
+const pdfRequestSchema = z.object(refFields).strict()
 const TRIAGEM_FALHOU_TEXT = 'Não foi possível salvar o agente de triagem.'
 const TRIAGEM_ETIQUETA_FALHOU_TEXT = 'Não foi possível aplicar a etiqueta.'
 
@@ -2197,7 +2247,7 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
   // Contrato 176: o cartão do arquivo continua aceitando Abrir, Salvar… e Mostrar no Finder depois de feito ou de falhar.
   const open = (action: ChatAction, retry: boolean): boolean =>
     action.status === 'proposed' ||
-    (retry && action.status === 'failed' && (action.kind === 'evento' || action.kind === 'atendimento-agente-criar')) ||
+    (retry && action.status === 'failed' && (action.kind === 'evento' || action.kind === 'atendimento-agente-criar' || action.kind === 'pdf-baixar')) ||
     (retry && action.kind === 'whatsapp-arquivo' && action.status !== 'dismissed')
 
   /**
@@ -3034,6 +3084,41 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         return await change({ agentId, bound: bind, aceiteRiscoEm, status: 'done', result, error: null })
       } catch (error) {
         deps.log?.(`[assistente] atendimento: ${error instanceof Error ? error.message : String(error)}`)
+        return { ok: false, error: 'invalid' }
+      } finally {
+        busy.delete(key)
+      }
+    },
+
+    async pdf(request) {
+      const parsed = pdfRequestSchema.safeParse(request)
+      if (!parsed.success) return { ok: false, error: 'invalid' }
+      const ref = parsed.data
+      const key = keyOf(ref)
+      // O segundo clique, enquanto o primeiro baixa, não baixa de novo.
+      if (busy.has(key)) return { ok: false, error: 'done' }
+      busy.add(key)
+      try {
+        const current = actionIn(await deps.store.get(ref.chatId), ref)
+        if (!current || current.kind !== 'pdf-baixar') return { ok: false, error: 'missing' }
+        if (!open(current, true)) return { ok: false, error: 'done' }
+        if (!deps.pdf) return { ok: false, error: 'invalid' }
+        const failed = (error: string): Promise<ChatActionResult> =>
+          write(ref, (action) => (action.kind === 'pdf-baixar' ? { ...action, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) } : null), undefined, true)
+        const got = await deps.pdf.download(current.url)
+        if (!got.ok) return await failed(PDF_LINK_ERROR_TEXT[got.error])
+        const added = await deps.pdf.attach(ref.chatId, got.name, got.bytes, got.site)
+        if (!added.ok) return added.error === 'conversa' ? { ok: false, error: 'missing' } : await failed(PDF_LINK_ERROR_TEXT['nao-pdf'])
+        const attachment = added.attachment
+        return await write(
+          ref,
+          (action) => (action.kind === 'pdf-baixar' ? { ...action, status: 'done', result: `Anexado: ${attachment.name}`.slice(0, 200), attachment, error: null } : null),
+          undefined,
+          true,
+        )
+      } catch (error) {
+        // Sem o endereço nem o nome do arquivo.
+        deps.log?.(`[assistente] pdf por link: ${error instanceof Error ? error.name : 'erro'}`)
         return { ok: false, error: 'invalid' }
       } finally {
         busy.delete(key)

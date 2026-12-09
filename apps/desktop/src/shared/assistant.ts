@@ -31,6 +31,7 @@ import type { AtendimentoMode, AtendimentoModel } from './atendimento'
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
 import type { Consulta, TipoWidget, Widget } from './boards'
 import type { Chat } from './chat'
+import type { ChatAttachmentInfo } from './chat-attachments'
 import { CAPTION_MAX } from './redes-rules'
 import { EMAIL_ATTACH_MAX_FILES, type EmailOutgoingAttachment } from './email'
 import type { WhatsAppNavigationState } from './routes'
@@ -166,6 +167,8 @@ export const CHAT_ACTION_KINDS = [
   'atendimento-agente-criar',
   // Contrato 192.
   'atendimento-conversa',
+  // Contrato 199.
+  'pdf-baixar',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -727,6 +730,23 @@ export interface ChatActionAtendimentoConversa extends ActionBase {
   error: string | null
 }
 
+/**
+ * Contrato 199 (D12): `pdf-baixar`, o PDF atrás de um endereço que veio de material (mensagem, email, página, arquivo). O
+ * endereço é o normalizado e aparece inteiro no cartão; nada é baixado antes do clique. Depois do clique, `attachment` é o
+ * anexo gravado na conversa; com falha, `error` é a frase do download.
+ */
+export interface ChatActionPdfBaixar extends ActionBase {
+  kind: 'pdf-baixar'
+  /** O endereço normalizado (`URL.href`), até 4000. */
+  url: string
+  /** O nome do servidor sem `www.`. */
+  site: string
+  /** De onde veio (uma linha, até 300). */
+  note: string | null
+  attachment: ChatAttachmentInfo | null
+  error: string | null
+}
+
 export type ChatAction =
   | ReminderAction
   | WhatsAppReplyAction
@@ -753,6 +773,7 @@ export type ChatAction =
   | ChatActionBoardEditar
   | ChatActionAtendimentoCriar
   | ChatActionAtendimentoConversa
+  | ChatActionPdfBaixar
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar

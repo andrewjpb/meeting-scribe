@@ -360,6 +360,11 @@ export interface InvokeChannels {
    * recusa do atendimento vira o cartão `failed`, com a frase.
    */
   'scribe:chat-action-atendimento': { request: ChatActionAtendimentoRequest; response: ChatActionResult }
+  /**
+   * Contrato 199 (D12): "Baixar e ler" (e "Tentar de novo") no cartão do PDF por link. Baixa o endereço gravado no cartão
+   * (nunca um que venha no pedido), grava o anexo na conversa e marca o cartão. Cartão já feito devolve `done`.
+   */
+  'scribe:chat-action-pdf': { request: ChatActionRef; response: ChatActionResult }
   /** Contrato 21: "Permitir uma vez", "Sempre permitir esta ferramenta" ou "Negar" no cartão de uma ferramenta MCP. */
   'scribe:chat-approval': { request: ChatApprovalAnswer; response: boolean }
   /** Contrato 21: a linha "Conexões" do painel Contexto (os servidores MCP ligados para o chat). */
@@ -1120,6 +1125,7 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:chat-action-triagem': true,
   'scribe:chat-action-board': true,
   'scribe:chat-action-atendimento': true,
+  'scribe:chat-action-pdf': true,
   'scribe:chat-approval': true,
   'scribe:mcp-chat-servers': true,
   'scribe:mcp-overview': true,
@@ -1605,6 +1611,8 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   // Contrato 187: os cartões dos boards, recusados com o app bloqueado como os outros cartões.
   'scribe:chat-action-board': 'refused',
   'scribe:chat-action-atendimento': 'refused',
+  // Contrato 199: o cartão do PDF por link, recusado com o app bloqueado como os outros cartões.
+  'scribe:chat-action-pdf': 'refused',
   // Contrato 21: as conexões MCP não aparecem nem mudam com o app bloqueado; o cartão sem resposta nega em 2 min.
   'scribe:chat-approval': 'refused',
   'scribe:mcp-chat-servers': 'refused',

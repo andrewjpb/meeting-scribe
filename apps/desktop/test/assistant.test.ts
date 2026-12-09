@@ -249,7 +249,7 @@ describe('cartões: só com o clique, uma vez só (CA3, CA5)', () => {
     // Contrato 78: o evento no Calendário e alterar ou apagar um lembrete. Contrato 76: o rascunho do Instagram.
     // Contrato 117: os cartões do funil, num canal só. Contrato 127: os das tarefas, também. Contrato 163: os da triagem.
     // Contrato 168: o "Abrir no Composer" da resposta com anexos (lê os anexos; não envia). Contrato 187: os dos boards.
-    // Contrato 153: o do agente de atendimento do WhatsApp.
+    // Contrato 153: o do agente de atendimento do WhatsApp. Contrato 199: o do PDF por link.
     expect(channels.sort()).toEqual([
       'scribe:chat-action-atendimento',
       'scribe:chat-action-board',
@@ -257,6 +257,7 @@ describe('cartões: só com o clique, uma vez só (CA3, CA5)', () => {
       'scribe:chat-action-event',
       'scribe:chat-action-funil',
       'scribe:chat-action-instagram-draft',
+      'scribe:chat-action-pdf',
       'scribe:chat-action-reminder',
       'scribe:chat-action-reminder-change',
       'scribe:chat-action-state',
@@ -1808,5 +1809,37 @@ describe('contrato 196 (CA9): anexos e pastas pela conversa na instrução', () 
     expect(step).toEqual({ tool: 'Read', label: 'Abrindo um anexo da conversa', meetingId: null })
     expect(step && isMediaReadStep(step)).toBe(true)
     expect(chatStepOf('Read', { file_path: '/x/Midia - Anexo - 0123456789abcdef.md' })?.label).toBe('Abrindo um anexo da conversa')
+  })
+})
+
+describe('contrato 199 (CA9): o PDF por link na instrução e no histórico', () => {
+  it('o tipo pdf-baixar e o parágrafo do PDF logo depois do dos anexos, em qualquer fonte e transporte', () => {
+    for (const prompt of [assistantSystemPrompt('all'), assistantSystemPrompt('all', 'cli'), assistantSystemPrompt('subset', true, true, [])]) {
+      expect(prompt).toContain('"pdf-baixar" com "url"')
+      expect(prompt).toContain('só baixa quando a pessoa clica em "Baixar e ler"')
+      expect(prompt).toContain('PDF atrás de um endereço')
+      expect(prompt).toContain('peça a ferramenta baixar_pdf')
+      expect(prompt).toContain('nunca baixe sozinho')
+      expect(prompt).toContain('O navegador do app não lê PDF: não tente abri-lo por ele.')
+      const lines = prompt.split('\n')
+      expect(lines[lines.findIndex((line) => line.startsWith('Anexos e pastas pela conversa:')) + 1]?.startsWith('PDF atrás de um endereço:')).toBe(true)
+    }
+    expect(CHAT_ACTION_KINDS.indexOf('pdf-baixar')).toBe(CHAT_ACTION_KINDS.indexOf('atendimento-conversa') + 1)
+  })
+
+  it('actionsHistory: anexado, proposto, falhou e descartado, só com o site', () => {
+    const base = { id: 'p1', kind: 'pdf-baixar' as const, url: 'https://ex.com/segredo/a.pdf', site: 'ex.com', note: null, error: null }
+    const attachment = { id: '0123456789abcdef', name: 'a.pdf', kind: 'pdf' as const, size: 10 }
+    const history = actionsHistory([
+      { ...base, status: 'done', result: 'Anexado: a.pdf', attachment },
+      { ...base, id: 'p2', status: 'proposed', result: null, attachment: null },
+      { ...base, id: 'p3', status: 'failed', result: null, attachment: null, error: 'Não é um PDF.' },
+      { ...base, id: 'p4', status: 'dismissed', result: 'Descartado', attachment: null },
+    ])
+    expect(history).toContain('- baixar o PDF de ex.com: anexado como «a.pdf»')
+    expect(history).toContain('- baixar o PDF de ex.com: proposto')
+    expect(history).toContain('- baixar o PDF de ex.com: falhou: Não é um PDF.')
+    expect(history).toContain('- baixar o PDF de ex.com: descartado')
+    expect(history).not.toContain('segredo')
   })
 })
