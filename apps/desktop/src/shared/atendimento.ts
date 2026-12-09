@@ -154,7 +154,7 @@ export interface AtendimentoState {
   riskAcceptedAt: string | null
 }
 
-export const ATENDIMENTO_LOG_ACTIONS = ['sent', 'drafted', 'draft-sent', 'draft-discarded', 'handed-off', 'paused', 'cancelled', 'rate-limited', 'out-of-hours', 'failed'] as const
+export const ATENDIMENTO_LOG_ACTIONS = ['sent', 'drafted', 'draft-sent', 'draft-discarded', 'handed-off', 'paused', 'cancelled', 'rate-limited', 'out-of-hours', 'failed', 'resumed'] as const
 export type AtendimentoLogAction = (typeof ATENDIMENTO_LOG_ACTIONS)[number]
 
 /** Uma linha do histórico. Sem texto de mensagem. */

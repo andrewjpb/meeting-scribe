@@ -215,6 +215,8 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  // Contrato 219: o "Retomar agora" desta conversa em curso.
+  const resuming = useAtendimento((store) => store.resuming === chat.id)
   const problems = bindingProblems(draft)
   const blocked = Object.keys(problems).length > 0
   const ids = { mode: useId(), delay: useId(), hours: useId(), max: useId(), pause: useId(), about: useId(), agent: useId() }
@@ -269,6 +271,15 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
     setBusy(false)
   }
 
+  const resume = async (): Promise<void> => {
+    setFailure(null)
+    const result = await useAtendimento
+      .getState()
+      .resume(chat.id)
+      .catch(() => ({ ok: false as const, reason: SAVE_FAILURE }))
+    if (!result.ok) setFailure(result.reason)
+  }
+
   if (view === 'risk') return <AtendimentoRisk draft={draft} busy={busy} onAccept={() => void accept()} onCancel={() => setView('form')} />
 
   const replies = binding ? repliesToday(log, chat.id, now) : null
@@ -291,7 +302,20 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
           }
         />
         {paused && (
-          <Note id="atendimento-paused" icon={Pause} role="status" layout="stacked">
+          <Note
+            id="atendimento-paused"
+            icon={Pause}
+            role="status"
+            layout="stacked"
+            action={
+              // Com a pausa geral ligada, quem retoma é o "Retomar atendimentos" (R4).
+              !state?.pausedAll && (
+                <Button action="atendimento-resume" variant="secondary" onClick={() => void resume()} disabled={resuming}>
+                  Retomar agora
+                </Button>
+              )
+            }
+          >
             Pausado até {paused} porque você respondeu.
           </Note>
         )}

@@ -3479,6 +3479,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:atendimento-agent-test', appOrigin, (_event, request) => atendimentoService.testAgent(request))
   handle('scribe:atendimento-draft-send', appOrigin, (event, request) => atendimentoService.draftSend(event.sender.id, request))
   handle('scribe:atendimento-draft-discard', appOrigin, (_event, request) => atendimentoService.draftDiscard(request))
+  // Contrato 219: "Retomar agora" só limpa a pausa por resposta minha; nada é enviado.
+  handle('scribe:atendimento-resume', appOrigin, (_event, request) => atendimentoService.resume(request))
   handle('scribe:tasks-list', appOrigin, () => automations.listTasks())
   handle('scribe:tasks-save', appOrigin, (_event, request) => automations.saveTask(request))
   handle('scribe:tasks-delete', appOrigin, (_event, request) => automations.deleteTask(request))

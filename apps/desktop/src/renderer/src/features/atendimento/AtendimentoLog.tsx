@@ -1,6 +1,6 @@
 // Histórico do atendimento (contrato 142): o que os agentes fizeram em cada conversa, do mais recente para o mais
 // antigo, com o filtro por conversa. Nenhum texto de mensagem: só quando, onde, quem, o que e o motivo.
-import { Ban, Gauge, Moon, Pause, Send, SendHorizontal, Sparkles, TriangleAlert, UserRound, X, type LucideIcon } from 'lucide-react'
+import { Ban, Gauge, Moon, Pause, Play, Send, SendHorizontal, Sparkles, TriangleAlert, UserRound, X, type LucideIcon } from 'lucide-react'
 import type { AtendimentoLogAction } from '@shared/atendimento'
 import { Select } from '../../design/Field'
 import { Icon } from '../../design/Icon'
@@ -19,6 +19,7 @@ const ACTION_ICONS: Readonly<Record<AtendimentoLogAction, LucideIcon>> = {
   'rate-limited': Gauge,
   'out-of-hours': Moon,
   failed: TriangleAlert,
+  resumed: Play,
 }
 
 export function AtendimentoLog() {

@@ -1071,6 +1071,58 @@ describe('atendimento lê áudio e imagem (contrato 150)', () => {
   })
 })
 
+describe('"Retomar agora" do atendimento pausado (contrato 219)', () => {
+  it('CA1: conversa pausada 30 min à frente: limpa a pausa, grava resumed para a conversa e o agente, avisa e responde ok', async () => {
+    const h = harness({ bindings: [atendimentoDe(ANA, { pausedUntil: new Date(START + 30 * MINUTE).toISOString() })] })
+    const result = await h.service.resume({ chatId: ANA })
+    expect(result.ok).toBe(true)
+    expect(result.ok && primeiro(result.state).pausedUntil).toBeNull()
+    expect(h.paused).toEqual([{ chatId: ANA, iso: null }])
+    expect(h.history).toEqual([{ at: new Date(START).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'resumed' }])
+    expect(h.changed).toEqual([ANA])
+  })
+
+  it('CA2: sem pausa, pausa vencida ou sem atendimento: nada muda e responde ok; id inválido é recusado como os outros canais', async () => {
+    for (const pausedUntil of [null, new Date(START - MINUTE).toISOString()]) {
+      const h = harness({ bindings: [atendimentoDe(ANA, { pausedUntil })] })
+      expect((await h.service.resume({ chatId: ANA })).ok).toBe(true)
+      expect(h.paused).toEqual([])
+      expect(h.history).toEqual([])
+      expect(h.changed).toEqual([])
+    }
+    const sem = harness({ bindings: [atendimentoDe(BETO, { pausedUntil: new Date(START + 30 * MINUTE).toISOString() })] })
+    expect((await sem.service.resume({ chatId: ANA })).ok).toBe(true)
+    expect(sem.paused).toEqual([])
+    expect(sem.history).toEqual([])
+    const invalido = harness({ bindings: [atendimentoDe(ANA, { pausedUntil: new Date(START + 30 * MINUTE).toISOString() })] })
+    for (const lixo of [{ chatId: 'nao-e-conversa' }, { chatId: '' }, {}, null, ANA, { chatId: ANA, extra: 1 }]) {
+      expect(await invalido.service.resume(lixo)).toEqual({ ok: false, error: 'invalid' })
+    }
+    expect(invalido.paused).toEqual([])
+    expect(invalido.history).toEqual([])
+  })
+
+  it('CA3: retomar não envia nem agenda nada; a mensagem que chega depois é respondida no "Responder sozinho"', async () => {
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinMinutes: 2, delayMaxMinutes: 2 })] })
+    // A pausa nasce como hoje: resposta minha na conversa; a mensagem que chega durante ela não agenda nada.
+    await h.receive(h.mensagem('eu-1', { fromMe: true }))
+    await h.receive(h.mensagem('m1'))
+    expect(h.scheduler()?.pending(ANA)).toBeNull()
+    expect((await h.service.resume({ chatId: ANA })).ok).toBe(true)
+    expect(h.actions()).toEqual(['paused', 'resumed'])
+    expect(h.scheduler()?.pending(ANA)).toBeNull()
+    await h.advance(30 * MINUTE)
+    expect(h.sent).toEqual([])
+    expect(h.clicks).toEqual([])
+    expect(h.replies).toEqual([])
+    await h.receive(h.mensagem('m2'))
+    expect(h.scheduler()?.pending(ANA)).not.toBeNull()
+    await h.advance(2 * MINUTE)
+    expect(h.sent).toHaveLength(1)
+    expect(h.actions()).toEqual(['paused', 'resumed', 'sent'])
+  })
+})
+
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })

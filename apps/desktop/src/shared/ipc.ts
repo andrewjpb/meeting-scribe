@@ -810,6 +810,10 @@ export interface InvokeChannels {
   /** Descartar a proposta da conversa. */
   'scribe:atendimento-draft-discard': { request: { chatId: string }; response: AtendimentoDraftDiscardResult }
   // fim 141
+  // 219: atendimento
+  /** "Retomar agora": desfaz a pausa por resposta minha na conversa; sem pausa ou sem atendimento, nada muda. */
+  'scribe:atendimento-resume': { request: { chatId: string }; response: AtendimentoResult }
+  // fim 219
   // 161: triagem
   /** Contrato 161: as etiquetas da triagem por conversa e o estado do motor. */
   'scribe:triagem-list': { request: undefined; response: { etiquetas: Record<string, Etiqueta>; status: TriagemStatus } }
@@ -1349,6 +1353,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:atendimento-draft-send': true,
   'scribe:atendimento-draft-discard': true,
   // fim 141
+  // 219: atendimento
+  'scribe:atendimento-resume': true,
+  // fim 219
   // 161: triagem
   'scribe:triagem-list': true,
   'scribe:triagem-set': true,
@@ -1853,6 +1860,9 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:atendimento-draft-send': 'refused',
   'scribe:atendimento-draft-discard': 'refused',
   // fim 141
+  // 219: atendimento (recusado, como o resto do atendimento)
+  'scribe:atendimento-resume': 'refused',
+  // fim 219
   // 161: triagem (recusados; o motor continua etiquetando com o app bloqueado)
   'scribe:triagem-list': 'refused',
   'scribe:triagem-set': 'refused',
