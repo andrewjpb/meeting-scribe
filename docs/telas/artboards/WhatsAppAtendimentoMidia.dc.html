@@ -1,0 +1,230 @@
+<!doctype html>
+<!-- Contrato 194 (feature assistente-atendimento-auto, 09/12/2026): o quadro E (03-atendimento-opcao-ligada) do mockup aprovado docs/specs/_archive/ia-midia/mockups/IaMidia.html (contrato 152, que entrou na main pelo 191), 1120x740. -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>WhatsApp, painel do atendimento com "Ler imagens e áudios desta pessoa" ligado</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+.pair{display:flex;gap:48px;align-items:flex-start}
+
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--hl:rgba(30,91,184,0.14);--rec:#c62f34;--ok:#1e5bb8;--live:#1f7a45;--focus:#1e5bb8;--side-edge:transparent;
+--note-yellow:#fff4c2;--note-yellow-text:#4a3b00;--note-pink:#fce1ec;--note-pink-text:#5c1a35;--note-green:#ddf3e1;--note-green-text:#173f22;--note-blue:#dceafb;--note-blue-text:#0e2f5c;--note-purple:#eae1f8;--note-purple-text:#33205a;--note-orange:#ffe6d1;--note-orange-text:#5a2a06}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;width:1280px;height:800px;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app.solo{width:224px}
+.app *{box-sizing:border-box}
+.app p,.app h1,.app h2,.app h3,.app ul,.app ol{margin:0;padding:0}
+.app ul,.app ol{list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}.fnt{color:var(--text-faint)}.red{color:var(--rec)}.ttl{color:var(--title)}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.s12{font-size:12px;line-height:16px}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+
+/* barra lateral (SidebarRaiz/SidebarEmail, densa) */
+.side{flex:0 0 224px;width:224px;height:800px;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}
+.srow.on{background:var(--side-active);color:var(--side-text)}
+.srow .n{font-size:12px;line-height:16px;font-weight:500;color:var(--side-text)}
+.sback{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-text);font-weight:500}
+.ssub{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px 0 18px;border-radius:4px;color:var(--side-muted)}
+.ssub.on{background:var(--side-active);color:var(--side-text)}
+.ssub.flat{padding-left:10px}
+.sgrp{flex:none;display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;color:var(--side-muted)}
+.ssearch{flex:none;display:flex;align-items:center;gap:8px;height:28px;margin:4px 0;padding:0 8px;border-radius:4px;background:var(--side-active);color:var(--side-muted)}
+.sday{margin:0;padding:8px 10px 4px 28px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sconv{flex:none;display:flex;align-items:center;height:28px;padding:0 4px 0 28px;border-radius:4px;color:var(--side-muted)}
+.sconv.on{background:var(--side-active);color:var(--side-text);font-weight:500}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+/* área principal */
+.main{flex:1 1 0;min-width:0;height:800px;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
+.ph{flex:none;padding:20px 32px 0}
+.ph header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.pt{font-size:20px;line-height:26px;font-weight:700;letter-spacing:-0.3px;color:var(--title);white-space:nowrap}
+.acts{display:flex;align-items:center;gap:8px;flex:none}
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn kbd{font-family:inherit;font-size:12px;font-weight:400;opacity:.8}
+.sq{display:inline-block;width:6px;height:6px;flex:none}
+.cb{flex:none;width:16px;height:16px;display:flex;align-items:center;justify-content:center;border:1px solid var(--text-faint);border-radius:3px;background:var(--bg-raised);color:transparent}
+.cb.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.ill{width:56px;height:56px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--line-strong);border-radius:6px;color:var(--text-muted)}
+
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--hl:rgba(59,130,246,0.22);--rec:#f0656b;--ok:#5392f7;--live:#4cc27a;--focus:#3b82f6}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--hl:rgba(59,130,246,0.22);--rec:#f0656b;--ok:#5392f7;--live:#4cc27a;--focus:#3b82f6}
+.app.t-dark{--side-edge:rgba(201,212,229,0.28)}
+.app kbd{font-family:inherit}
+.kb{font-size:12px;line-height:16px;opacity:.8;color:inherit}
+.ssub .kb{color:var(--side-muted)}
+.label{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.main.row{flex-direction:row}
+/* controles */
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden}
+.seg span{height:28px;padding:0 12px;display:flex;align-items:center;font-size:13px;background:var(--bg-raised);color:var(--text);white-space:nowrap}
+.seg span+span{border-left:1px solid var(--line-strong)}
+.seg span.on{background:var(--title);color:var(--bg);font-weight:500}
+.dd{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 8px 0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;color:var(--text);white-space:nowrap}
+.dd .ic{color:var(--text-muted)}
+.dd.sm{height:28px;font-size:12px;padding:0 6px}
+.dd.full{display:flex;width:100%}
+.btn.sm2{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.btn.dis{opacity:.5}
+.btn.ico{width:32px;padding:0;justify-content:center;color:var(--text-muted)}
+/* Configurações */
+.stop{flex:none;padding:20px 32px 8px;border-bottom:1px solid transparent}
+.stop.scrolled{border-bottom-color:var(--line)}
+.scol{width:760px;margin:0 auto}
+.stop header{display:flex;align-items:center;justify-content:space-between;height:28px}
+.pst{font-size:15px;line-height:20px;font-weight:700;color:var(--title);letter-spacing:-0.2px}
+.sfield{display:flex;align-items:center;gap:8px;width:240px;height:32px;margin:-2px 0;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);color:var(--text-faint)}
+.sfield .kb{color:var(--text-faint)}
+.sscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:20px 32px 32px}
+.sscroll .scol{display:flex;flex-direction:column;gap:24px}
+.sec h2{margin-bottom:4px}
+.box{margin-top:8px;display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);overflow:hidden}
+.srw{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:20px;align-items:center;min-height:44px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.srw:last-child{border-bottom:0}
+.sl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.sn{font-size:13px;line-height:20px;font-weight:500;color:var(--text)}
+.sd{font-size:12px;line-height:16px;color:var(--text-muted)}
+.sc{display:flex;align-items:center;gap:8px;min-width:0}
+/* Assistente */
+.conv{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:800px}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h1{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:16px 24px 20px}
+.msgs{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.um{display:flex;justify-content:flex-end}
+.um p{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-raised)}
+.ah{display:flex;align-items:baseline;gap:8px}.ah b{font-size:13px;color:var(--title)}.ah time{font-size:12px;color:var(--text-faint)}
+.rs{display:flex;flex-direction:column;gap:8px}
+.rt{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted);margin-left:-4px!important;padding:2px 4px}
+.rt span{font-weight:400;color:var(--text-faint)}
+.steps{display:flex;flex-direction:column;gap:4px;border-left:2px solid var(--line-strong);padding-left:12px!important}
+.steps li{display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.steps li .ic{color:var(--text-faint)}
+.steps .st{flex:none;color:var(--text-faint)}
+.ans{max-width:72ch;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:22px;color:var(--text)}
+.ans b{font-weight:600;color:var(--title)}
+.foot{font-size:12px;line-height:16px;color:var(--text-faint)}
+.cact{display:flex;gap:4px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:12px;color:var(--text-muted)}
+.comp{flex:none;padding:0 24px 20px}
+.cbox{max-width:720px;margin:0 auto;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ph2{padding:12px 12px 20px;font-size:14px;color:var(--text-faint);border-bottom:1px solid var(--line)}
+.crow{display:flex;align-items:center;gap:8px;padding:10px 12px}
+.ctx{flex:0 0 280px;width:280px;height:800px;display:flex;flex-direction:column;border-left:1px solid var(--line);overflow:hidden}
+.ctxh{flex:none;display:flex;align-items:center;height:44px;padding:0 12px;border-bottom:1px solid var(--line)}
+.ctxh h2{font-size:13px;font-weight:700;color:var(--title)}
+.ctxs{display:flex;flex-direction:column;gap:8px;padding:16px 12px;border-bottom:1px solid var(--line)}
+.scp{display:flex;flex-direction:column;gap:4px}
+.scp li{display:flex;align-items:center;gap:10px;height:24px;font-size:13px;color:var(--text)}
+.scp li i{width:8px;height:8px;border:1px solid var(--line-strong)}
+.scp li.on{color:var(--accent);font-weight:500}.scp li.on i{background:var(--accent);border-color:var(--accent)}
+.cf{display:flex;flex-direction:column;gap:2px;padding:4px 0}
+.cft{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--text)}
+.cfd{font-size:12px;line-height:16px;color:var(--text-muted);padding-right:48px!important}
+/* WhatsApp */
+.wah{flex:none;display:flex;align-items:center;gap:10px;height:52px;padding:0 20px;border-bottom:1px solid var(--line)}
+.av{flex:none;width:32px;height:32px;background:var(--accent);border-radius:4px}
+.av.sm{width:28px;height:28px;align-self:flex-end}.av.hid{visibility:hidden}
+.wan{display:flex;flex-direction:column}.wan b{font-size:14px;line-height:18px;color:var(--title)}.wan span{font-size:12px;line-height:16px;color:var(--text-muted)}
+.acc{color:var(--accent);font-weight:400;margin-left:-4px}
+.wscroll{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:16px 20px}
+.wd{display:flex;justify-content:center}.wd span{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted);padding:2px 8px;background:var(--bg-sunken);border-radius:4px}
+.win{display:flex;gap:8px;align-items:flex-end}
+.wout{display:flex;justify-content:flex-end}
+.bin,.bout{display:flex;flex-direction:column;gap:4px;max-width:420px;padding:8px 12px;border-radius:6px;font-size:14px;line-height:20px}
+.bin{border:1px solid var(--line-strong);background:var(--bg-raised);color:var(--text)}
+.bout{background:var(--accent);color:var(--on-accent)}
+.bin time,.bout time{align-self:flex-end;font-size:11px;line-height:14px;color:var(--text-faint)}
+.bout time{color:var(--on-accent);opacity:.8}
+.mch{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;background:var(--bg-sunken);font-size:13px;color:var(--text)}
+.mch .ic{color:var(--text-muted)}
+.mch .lk{flex:none;color:var(--accent);font-weight:500}
+.wcomp{flex:none;padding:12px 20px 16px;border-top:1px solid var(--line)}
+.wbox{height:72px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:6px;font-size:14px;color:var(--text-faint)}
+.wcomp .crow{padding:10px 0 0}
+.btn.pri kbd{margin-left:2px}
+.pan{flex:0 0 300px;width:300px;height:800px;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+.panh{flex:none;display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px 0 12px;border-bottom:1px solid var(--line)}
+.panh h2{font-size:13px;font-weight:700;color:var(--title)}
+.panh .x{width:32px;height:32px;display:flex;align-items:center;justify-content:center;color:var(--text-muted)}
+.panb{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:16px;padding:12px}
+.psw{display:flex;flex-direction:column;gap:2px}
+.pswt{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.hint{font-size:12px;line-height:16px;color:var(--text-muted)}
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note .ic{margin-top:2px;color:var(--text-muted)}
+.grp{display:flex;flex-direction:column;gap:6px}
+.gl{font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.modes{display:flex;flex-direction:column;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden}
+.modes label{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;font-size:13px;background:var(--bg-raised);color:var(--text)}
+.modes label+label{border-top:1px solid var(--line-strong)}
+.modes label.on{background:var(--bg-sunken);color:var(--title);font-weight:500}
+.rad{flex:none;width:16px;height:16px;border:1px solid var(--text-faint);border-radius:50%;background:var(--bg-raised)}
+.rad.on{border:4px solid var(--accent)}
+.nums{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text)}
+.num{width:56px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-variant-numeric:tabular-nums}
+.area{min-height:76px;padding:6px 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;line-height:20px;color:var(--text)}
+.panf{flex:none;display:flex;align-items:center;gap:8px;padding:12px;border-top:1px solid var(--line)}
+.panf .lnk{font-size:13px}
+</style>
+</helmet>
+<div data-artboard="E" class="app t-light"><aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand"><svg width="28" height="28" viewBox="0 0 100 100" role="img" aria-label="LAP" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square" stroke-linejoin="miter"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg><p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="fl">Início</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9.5 8h5"/><path d="M9.5 12H16"/><path d="M9.5 16H14"/></svg><span class="fl">Reuniões</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344"/><path d="m9 11 3 3L22 4"/></svg><span class="fl">Tarefas</span><span class="n tn">2</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg><span class="fl">Assistente</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></svg><span class="fl">Email</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/></svg><span class="fl">Funil</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span class="fl">Automações</span></div><div class="srow on"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg><span class="fl">WhatsApp</span></div><div class="srow"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg><span class="fl">Configurações</span></div></nav><div class="sfoot"><div class="slock"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside><main class="main row">
+<div class="conv"><header class="wah"><span class="av"></span><div class="wan"><b>Pedro Alves</b><span class="tn">+55 11 93333-0000</span></div><span class="sp"></span><span class="btn sec"><span class="sq" style="background:var(--accent);width:10px;height:10px"></span>Recados<span class="acc">· atendendo</span></span><span class="btn sec"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>Atendimento</span><span class="btn sec"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>Detalhes</span></header>
+<div class="wscroll">
+<div class="wd"><span>Hoje</span></div>
+<div class="win"><span class="av sm"></span><div class="bin"><p>Oi! Te mandei a proposta assinada</p><time>14:19</time></div></div>
+<div class="win"><span class="av sm hid"></span><div class="bin"><span class="mch"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg><span class="ell">imagem IMG-0412.jpg · 180 KB</span><span class="lk">Baixar</span></span><time>14:20</time></div></div>
+<div class="win"><span class="av sm hid"></span><div class="bin"><span class="mch"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><span class="ell">áudio · 0:42 · 96 KB</span><span class="lk">Baixar</span><span class="lk">Transcrever</span></span><time>14:21</time></div></div>
+<div class="wout"><div class="bout"><p>Recebi, Pedro. Vou conferir com o contrato e te falo.</p><time>14:24</time></div></div>
+<div class="win"><span class="av sm"></span><div class="bin"><p>Combinado. Consegue começar dia 1º?</p><time>14:26</time></div></div>
+</div>
+<div class="wcomp"><div class="wbox">Escreva uma mensagem</div><div class="crow"><span class="btn sec ico"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg></span><span class="btn sec"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>Rascunho com o Claude</span><span class="sp"></span><span class="fnt s12">Enter pula linha</span><span class="btn pri dis">Enviar<kbd>⌘↵</kbd></span></div></div></div>
+<aside class="pan"><header class="panh"><h2>Atendimento</h2><span class="x"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></span></header>
+<div class="panb">
+<div class="psw "><div class="pswt"><span>Atender esta conversa</span><span class="sw on"><i></i></span></div><p class="hint"><span class="tn">2 respostas hoje</span></p></div>
+<div class="note"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><p>Só responde com o app aberto e o Mac acordado.</p></div>
+<div class="grp"><p class="gl">Agente</p><span class="dd full">Recados<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div>
+<div class="grp"><p class="gl">Modo</p><div class="modes"><label><span class="rad"></span>Rascunho para eu aprovar</label><label class="on"><span class="rad on"></span>Responder sozinho</label></div></div>
+<div class="grp"><p class="gl">Responder depois de</p><div class="nums"><span class="num">2</span>a<span class="num">5</span>minutos</div><p class="hint">Sorteado a cada resposta. Iguais, o atraso é fixo.</p></div>
+<div class="psw "><div class="pswt"><span>Mostrar “digitando…” antes de enviar</span><span class="sw on"><i></i></span></div></div>
+<div class="psw "><div class="pswt"><span>Apresenta-se como assistente</span><span class="sw"><i></i></span></div><p class="hint">A primeira resposta do dia começa com “Aqui é o assistente”.</p></div>
+<div class="psw"><div class="pswt"><span>Ler imagens e áudios desta pessoa</span><span class="sw on"><i></i></span></div><p class="hint">Áudios de até 5 minutos são transcritos e imagens são mostradas ao agente. Vídeo e arquivo continuam passando para você.</p></div>
+<div class="grp"><p class="gl">Quem é esta pessoa</p><div class="area">Cliente da reforma do escritório. Trata de orçamento, prazos e visitas.</div></div>
+<div class="grp"><p class="gl">Horário de atendimento</p></div>
+</div>
+<div class="panf"><span class="btn pri">Salvar</span><span class="btn sec">Cancelar</span><span class="sp"></span><span class="lnk">Ver histórico</span></div>
+</aside></main></div>
+</x-dc>
+</body>
+</html>

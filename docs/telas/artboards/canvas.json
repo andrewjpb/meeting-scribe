@@ -105,7 +105,12 @@
     "Boards.dc.html": { "x": 1200, "y": 18220, "w": 1120, "h": 1480, "title": "Boards · WhatsApp ao vivo, claro e escuro (um abaixo do outro)" },
     "BoardsSemana.dc.html": { "x": 2400, "y": 18220, "w": 1120, "h": 740, "title": "Boards · Minha semana" },
     "BoardsPrevia.dc.html": { "x": 3600, "y": 18220, "w": 1120, "h": 740, "title": "Boards · prévia do board pedido" },
-    "AssistenteBoards.dc.html": { "x": 4800, "y": 18220, "w": 1120, "h": 1480, "title": "Assistente · cartões Criar board e Editar board (um abaixo do outro)" }
+    "AssistenteBoards.dc.html": { "x": 4800, "y": 18220, "w": 1120, "h": 1480, "title": "Assistente · cartões Criar board e Editar board (um abaixo do outro)" },
+    "AssistenteAtendimentoCriar.dc.html": { "x": 0, "y": 20000, "w": 1120, "h": 1480, "title": "Assistente · Criar agente de atendimento em Rascunho e em Responder sozinho com o aviso (um abaixo do outro)" },
+    "AssistenteAtendimentoAceito.dc.html": { "x": 1200, "y": 20000, "w": 1120, "h": 1480, "title": "Assistente · Criar agente de atendimento com o risco aceito, claro e escuro (um abaixo do outro)" },
+    "AssistenteAtendimentoConversa.dc.html": { "x": 2400, "y": 20000, "w": 1120, "h": 1480, "title": "Assistente · Atendimento da conversa: ligar em Rascunho e trocar para Responder sozinho (um abaixo do outro)" },
+    "AssistenteAtendimentoDesligar.dc.html": { "x": 3600, "y": 20000, "w": 1120, "h": 740, "title": "Assistente · Atendimento da conversa aplicado e o pedido de desligar" },
+    "WhatsAppAtendimentoMidia.dc.html": { "x": 4800, "y": 20000, "w": 1280, "h": 800, "title": "WhatsApp · painel do atendimento com Ler imagens e áudios desta pessoa ligado" }
   },
   "order": [
     "Main.dc.html",
@@ -154,6 +159,11 @@
     "BoardsSemana.dc.html",
     "BoardsPrevia.dc.html",
     "AssistenteBoards.dc.html",
+    "AssistenteAtendimentoCriar.dc.html",
+    "AssistenteAtendimentoAceito.dc.html",
+    "AssistenteAtendimentoConversa.dc.html",
+    "AssistenteAtendimentoDesligar.dc.html",
+    "WhatsAppAtendimentoMidia.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",
@@ -215,6 +225,7 @@
     "t-notificacoes": { "x": 0, "y": 15590, "text": "Notificações e triagem do WhatsApp", "kind": "title1", "maxW": 4800 },
     "t-pastas": { "x": 0, "y": 16790, "text": "Pastas do Assistente", "kind": "title1", "maxW": 5920 },
     "t-boards": { "x": 0, "y": 17990, "text": "Boards (vazio, WhatsApp ao vivo, Minha semana, prévia e cartões do Assistente)", "kind": "title1", "maxW": 5920 },
+    "t-atendimento": { "x": 0, "y": 19770, "text": "Atendimento do WhatsApp pelo Assistente (Criar agente de atendimento, Atendimento da conversa) e a opção de mídia do painel", "kind": "title1", "maxW": 6080 },
     "s-sobre": { "x": 1216, "y": 0, "w": 420, "fill": "blue", "text": "Telas recriadas do código em 19/11/2026 e adensadas em 20/11/2026 (feature densidade: controles de 32, linhas de 44, títulos de página de 20, rótulos de seção de 11 em caixa normal), conferidas contra os prints do smoke. Sidebar em pilha com os níveis Email, Configurações e Assistente (o nível Redes fica na última linha). Penúltima linha: prints reais do README. Depois: Redes (Instagram), contrato 77, e as duas linhas do Funil de vendas (feature funil-vendas, contrato 118)." }
   },
   "designSystems": [
