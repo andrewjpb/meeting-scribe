@@ -65,3 +65,25 @@ As notas da 0.30.0 para quem usa: o que mudou em cinco a oito linhas (anexar, co
 ### 3. Pendências a registrar nas notas internas (não corrigir aqui)
 - Arquivo colado ou solto enquanto a pergunta está sendo enviada é descartado sem aviso.
 - Clique no cartão "Baixar e ler" não exige a fonte Internet ligada; redirecionamento de https para http é aceito.
+
+## Adendo 2 de 09/12/2026 (coordenadora): corrida no check `atendimento audio` do smoke
+
+Motivo: no gate do contrato 200 a 1ª rodada falhou só em `atendimento audio` (`respondeuNaTela: false`), com a ação
+`sent` já gravada no disco; a 2ª rodada, com o mesmo código, passou. O revisor apontou a causa: o `waitFor` desse
+passo (em `apps/desktop/src/main/smoke.ts`, no grupo do atendimento, perto do check `atendimento audio`) se satisfaz
+com uma linha antiga da mesma conversa, e a leitura da tela acontece antes de a linha nova aparecer. Como o gate agora
+falha de verdade quando um check falha, essa corrida custa uma rodada inteira.
+
+### Superfície a mais
+- `apps/desktop/src/main/smoke.ts`, só o passo do áudio do atendimento. Nenhum arquivo de produto.
+
+### Critérios de aceite a mais
+- **CA-A1** O passo espera pela linha DESTE passo antes de ler a tela: a espera só se satisfaz quando a primeira linha
+  do histórico na tela é a resposta enviada depois do áudio (por exemplo comparando com a contagem de linhas ou com o
+  texto da primeira linha lido antes de o áudio chegar), e não com qualquer linha da conversa. O check
+  `respondeuNaTela` continua existindo e continua podendo dar `false` se a tela de fato não mostrar a resposta.
+- **CA-A2** Nenhuma asserção do passo é removida nem afrouxada; nenhum `sleep` fixo novo maior que 300 ms.
+
+### Contagem do smoke neste contrato
+- Depois do contrato 200 a contagem vigente é 348 PNGs (`expectedShots` gravado no `report.json`), e o `gates.sh` já
+  confere isso sozinho. Este contrato não cria print novo.
