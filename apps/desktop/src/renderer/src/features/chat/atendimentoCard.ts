@@ -13,6 +13,7 @@ import {
   type ChatActionRef,
 } from '@shared/assistant'
 import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoMode, type AtendimentoModel } from '@shared/atendimento'
+import { ritmoEfetivo, ritmoFaixaCurta, type WhatsAppRitmoSettings } from '@shared/whatsapp-ritmo'
 import { untilLabel } from '../atendimento/status'
 
 /** O formulário do "Editar" (os valores começam iguais aos da proposta). */
@@ -158,21 +159,46 @@ export function podeConfirmar(action: ConversaEstado & Pick<ChatActionAtendiment
   return !depoisIgualHoje(action, escolha)
 }
 
-const plural = (n: number, um: string, varios: string): string => `${n} ${n === 1 ? um : varios}`
-
-/** Contrato 202: o atraso gravado em segundos, nos minutos que o cartão mostra até o contrato 207 trocar o texto. */
-export const minutosDoAtraso = (seconds: number): number => Math.round(seconds / 60)
+/**
+ * Contrato 207 (R10, Decisão 7 do plan `whatsapp-ritmo`): a linha só leitura do ritmo que vai valer. Com o ritmo padrão,
+ * o das configurações (com os pisos de `ritmoEfetivo`) e o link "Mudar o ritmo"; com o próprio, o atraso da conversa,
+ * sem link. "Em mensagens curtas" vem das configurações nos dois casos.
+ */
+export function ritmoLinha(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'ritmo' | 'delayMinSeconds' | 'delayMaxSeconds'>, ritmo: WhatsAppRitmoSettings): { texto: string; link: boolean } {
+  const curtas = ritmo.split ? ', em mensagens curtas' : ''
+  if (opcoes.ritmo === 'proprio') return { texto: `Ritmo desta conversa: responde em ${ritmoFaixaCurta(opcoes.delayMinSeconds, opcoes.delayMaxSeconds)}${curtas}`, link: false }
+  const padrao = ritmoEfetivo(ritmo)
+  return { texto: `Ritmo padrão: responde em ${ritmoFaixaCurta(padrao.minSeconds, padrao.maxSeconds)}${curtas}`, link: true }
+}
 
 /**
- * Contrato 193 (CA1, D11): a linha só leitura das opções que vão valer: "Responde depois de 2 a 5 minutos · até 6
- * respostas por hora · pausa 60 minutos quando você responde" (atraso 0: "Responde sem espera").
+ * Contrato 193 (CA1, D11), contrato 207 (mockup 06): a linha só leitura das opções da conversa que vão valer: "Até 6
+ * respostas por hora · pausa 60 min quando você responde". O atraso saiu daqui para a linha do ritmo (`ritmoLinha`).
  */
-export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'delayMinSeconds' | 'delayMaxSeconds' | 'maxPerHour' | 'pauseOnMyReplyMinutes'>): string {
-  const min = minutosDoAtraso(opcoes.delayMinSeconds)
-  const max = minutosDoAtraso(opcoes.delayMaxSeconds)
-  const atraso = min === 0 && max === 0 ? 'Responde sem espera' : min === max ? `Responde depois de ${plural(min, 'minuto', 'minutos')}` : `Responde depois de ${min} a ${max} minutos`
-  const pausa = opcoes.pauseOnMyReplyMinutes === 0 ? 'sem pausa quando você responde' : `pausa ${plural(opcoes.pauseOnMyReplyMinutes, 'minuto', 'minutos')} quando você responde`
-  return [atraso, `até ${plural(opcoes.maxPerHour, 'resposta', 'respostas')} por hora`, pausa].join(' · ')
+export function opcoesTexto(opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'maxPerHour' | 'pauseOnMyReplyMinutes'>): string {
+  const pausa = opcoes.pauseOnMyReplyMinutes === 0 ? 'sem pausa quando você responde' : `pausa ${opcoes.pauseOnMyReplyMinutes} min quando você responde`
+  return `Até ${opcoes.maxPerHour} ${opcoes.maxPerHour === 1 ? 'resposta' : 'respostas'} por hora · ${pausa}`
+}
+
+/**
+ * Contrato 207 (Decisão 1): o que o aviso de risco do cartão descreve (`riscoLinhas`): o atraso que vale (o padrão das
+ * configurações, com os pisos de `ritmoEfetivo`, ou o próprio das `opcoes`), lida e divisão das configurações,
+ * "digitando…" e o limite por hora das `opcoes`.
+ */
+export function riscoDoCartao(
+  opcoes: Pick<ChatActionAtendimentoConversa['opcoes'], 'ritmo' | 'delayMinSeconds' | 'delayMaxSeconds' | 'typing' | 'maxPerHour'>,
+  ritmo: WhatsAppRitmoSettings,
+): { minSeconds: number; maxSeconds: number; markRead: boolean; typing: boolean; split: boolean; maxPerHour: number } {
+  const padrao = ritmoEfetivo(ritmo)
+  const proprio = opcoes.ritmo === 'proprio'
+  return {
+    minSeconds: proprio ? opcoes.delayMinSeconds : padrao.minSeconds,
+    maxSeconds: proprio ? opcoes.delayMaxSeconds : padrao.maxSeconds,
+    markRead: padrao.markRead,
+    typing: opcoes.typing,
+    split: padrao.split,
+    maxPerHour: opcoes.maxPerHour,
+  }
 }
 
 /** Contrato 193 (D11): as opções de um atendimento novo, de `ATENDIMENTO_BINDING_DEFAULTS` (nunca escritas à mão). */

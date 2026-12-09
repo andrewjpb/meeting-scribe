@@ -5,17 +5,17 @@
 // `scribe:chat-action-atendimento`, que confere tudo de novo no main.
 import { Bot, Check, TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import type { AtendimentoConversaAcao, ChatActionAtendimentoConversa, ChatActionRef } from '@shared/assistant'
 import type { AtendimentoMode } from '@shared/atendimento'
-import { ROUTE_PATHS, type WhatsAppNavigationState } from '@shared/routes'
+import { ROUTE_PATHS, settingsPath, WHATSAPP_RITMO_ANCHOR, type WhatsAppNavigationState } from '@shared/routes'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
 import { Segmented } from '../../design/Segmented'
 import { Switch } from '../../design/Switch'
-import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO } from '../atendimento/riscoTextos'
-import { riskLines } from '../atendimento/status'
-import { aceiteAposMudanca, ATENDIMENTO_CONVERSA_COM_MODO, atendimentoConversaPedido, hojeDepoisTexto, minutosDoAtraso, opcoesTexto, podeConfirmar, type AtendimentoEscolha } from './atendimentoCard'
+import { useSettings } from '../../app/settingsStore'
+import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO, riscoLinhas } from '../atendimento/riscoTextos'
+import { aceiteAposMudanca, ATENDIMENTO_CONVERSA_COM_MODO, atendimentoConversaPedido, hojeDepoisTexto, opcoesTexto, podeConfirmar, riscoDoCartao, ritmoLinha, type AtendimentoEscolha } from './atendimentoCard'
 import { CARD, CardError, DismissButton, Outcome } from './ActionCards'
 import { useChat } from './chatStore'
 
@@ -51,13 +51,17 @@ interface AtendimentoModoCamposProps {
 /**
  * Contrato 193 (D15, CA1, CA2): "Modo" com as duas opções do painel, "Apresenta-se como assistente" com a dica do painel, a
  * linha só leitura das opções com "Ajustar no painel da conversa" e, em "Responder sozinho", o aviso do painel e a caixa
- * do aceite. Trocar para Rascunho desmarca a caixa.
+ * do aceite. Trocar para Rascunho desmarca a caixa. Contrato 207 (R10, mockup 06): antes das opções, a linha só leitura
+ * do ritmo que vai valer; com o ritmo padrão, "Mudar o ritmo" só navega até a seção do ritmo nas Configurações (o
+ * cartão não muda o ritmo). O aviso descreve o ritmo que vale (`riscoLinhas`, Decisão 1).
  */
 export function AtendimentoModoCampos({ chatId, escolha, opcoes, disabled, onChange }: AtendimentoModoCamposProps) {
   const ids = useId()
   const abrir = useAbrirConversa(chatId)
   const auto = escolha.modo === 'auto'
-  const linhas = riskLines({ delayMin: String(minutosDoAtraso(opcoes.delayMinSeconds)), delayMax: String(minutosDoAtraso(opcoes.delayMaxSeconds)), typing: opcoes.typing, maxPerHour: String(opcoes.maxPerHour) })
+  const ritmo = useSettings((store) => store.settings.whatsappRitmo)
+  const linhaRitmo = ritmoLinha(opcoes, ritmo)
+  const linhas = riscoLinhas(riscoDoCartao(opcoes, ritmo))
   return (
     <div data-atendimento-card-modo-campos className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
@@ -82,6 +86,17 @@ export function AtendimentoModoCampos({ chatId, escolha, opcoes, disabled, onCha
         </div>
         <p className="text-12 text-text-muted">A primeira resposta do dia começa com “Aqui é o assistente”.</p>
       </div>
+      <p data-atendimento-card-ritmo className="text-12 text-text-muted">
+        {linhaRitmo.texto}
+        {linhaRitmo.link && (
+          <>
+            {' '}·{' '}
+            <Link to={settingsPath('contas', WHATSAPP_RITMO_ANCHOR)} data-action="chat-action-atendimento-ritmo" draggable={false} className={LINK}>
+              Mudar o ritmo
+            </Link>
+          </>
+        )}
+      </p>
       <p data-atendimento-card-opcoes className="text-12 text-text-muted">
         {opcoesTexto(opcoes)} ·{' '}
         <button type="button" data-action="chat-action-atendimento-ajustar" onClick={() => abrir(true)} className={LINK}>
