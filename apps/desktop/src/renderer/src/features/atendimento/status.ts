@@ -236,14 +236,3 @@ export function riscoDoRascunho(
     maxPerHour: Number(draft.maxPerHour.trim()),
   }
 }
-
-/** As linhas da lista do aviso de risco, com os valores do formulário. */
-export function riskLines(draft: Pick<BindingDraft, 'delayMin' | 'delayMax' | 'typing' | 'maxPerHour'>): string[] {
-  const min = Number(draft.delayMin.trim())
-  const max = Number(draft.delayMax.trim())
-  return [
-    min === 0 && max === 0 ? 'responde sem espera;' : `espera de ${min} a ${max} minutos antes de responder;`,
-    ...(draft.typing ? ['mostra “digitando…” antes de enviar;'] : []),
-    `responde no máximo ${Number(draft.maxPerHour.trim())} vezes por hora.`,
-  ]
-}

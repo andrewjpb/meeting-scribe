@@ -386,6 +386,9 @@ describe('contrato 153: instrução, fonte, abrir e canal', () => {
       expect(prompt).toContain('ou da linha "Id da conversa" do arquivo da conversa')
       expect(prompt).toContain('execucoes ou atendimento')
       expect(prompt).not.toMatch(/"tarefa"/)
+      // Contrato 207 (CA6): o ritmo padrão mora nas Configurações e o Assistente não propõe mudar.
+      expect(prompt).toContain('o ritmo padrão (atraso, marcar como lida, mensagens curtas, limites gerais e silêncio) fica em Configurações › Contas › WhatsApp: não proponha mudar.')
+      expect(prompt).not.toContain('ficam no painel da conversa: não proponha mudar.')
     }
   })
 

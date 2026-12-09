@@ -1,18 +1,26 @@
 // Contrato 193 (CA12, mockups 01, 02, 04, 05 e 06): os dois cartões de atendimento do Assistente renderizados com
 // `react-dom/server` (sem DOM nos testes). O "Atendimento da conversa" em `ligar`, `trocar-modo` com "Responder sozinho",
 // `desligar`, feito e com erro; o "Criar agente de atendimento" com "Responder sozinho": a caixa do risco nunca nasce
-// marcada e o botão fica desabilitado sem ela. Nada de estilo inline.
+// marcada e o botão fica desabilitado sem ela. Nada de estilo inline. Contrato 207 (CA1, CA3, CA4, CA5, mockup 06): a
+// linha do ritmo com "Mudar o ritmo" (o clique é o `href` do link levado a um roteador em memória, como o `Link` faz no
+// app), a linha das opções sem o atraso, nenhum controle de ritmo no cartão e a caixa do risco com o ritmo que vale.
 import { renderToStaticMarkup } from 'react-dom/server'
-import { MemoryRouter } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { createMemoryRouter, MemoryRouter } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatAction, ChatActionAtendimentoConversa, ChatActionAtendimentoCriar } from '../../src/shared/assistant'
 import { ATENDIMENTO_BINDING_DEFAULTS } from '../../src/shared/atendimento'
+import { DEFAULT_SETTINGS } from '../../src/shared/settings-defaults'
+import type { WhatsAppRitmoSettings } from '../../src/shared/whatsapp-ritmo'
+import { useSettings } from '../../src/renderer/src/app/settingsStore'
 import { ActionCards } from '../../src/renderer/src/features/chat/ActionCards'
-import { ATENDIMENTO_OPCOES_PADRAO } from '../../src/renderer/src/features/chat/atendimentoCard'
+import { ATENDIMENTO_OPCOES_PADRAO, atendimentoPedido } from '../../src/renderer/src/features/chat/atendimentoCard'
+
+vi.mock('zustand', async (original) => (await import('./zustand-ssr')).withCurrentState(await original()))
 
 const BRUNO = { id: '5511922220000@s.whatsapp.net', name: 'Bruno Lima', phone: '+55 11 92222-0000' }
 const HOJE = { agentId: 'ag1', agentName: 'Acompanhamento Bruno', enabled: true, mode: 'draft' as const, identify: false, pausedUntil: null }
-const OPCOES = `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds / 60} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds / 60} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`
+// Contrato 207: a linha das opções sem o atraso (mockup 06).
+const OPCOES = `Até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} min quando você responde`
 
 const conversa = (patch: Partial<ChatActionAtendimentoConversa> = {}): ChatActionAtendimentoConversa => ({
   id: 'a1',
@@ -190,5 +198,93 @@ describe('renderer: o cartão "Criar agente de atendimento" com o Modo (contrato
     expect(lido).toContain('Conversa com Ana Souza (+55 11 91111-0000) · Responder sozinho')
     expect(out).not.toContain('data-atendimento-card-modo')
     expect(out).not.toContain('style=')
+  })
+})
+
+describe('renderer: o ritmo nos cartões do Assistente (contrato 207)', () => {
+  const invoke = vi.fn()
+  const ritmo = (patch: Partial<WhatsAppRitmoSettings>): void =>
+    useSettings.setState({ settings: { ...DEFAULT_SETTINGS, whatsappRitmo: { ...DEFAULT_SETTINGS.whatsappRitmo, ...patch } }, loaded: true })
+  /** O texto do `<p>` com o atributo. */
+  const textoDe = (out: string, attr: string): string => texto(new RegExp(`<p[^>]*${attr}[^>]*>([\\s\\S]*?)</p>`).exec(out)?.[1] ?? '')
+  /** Os `li` da lista do risco do cartão, em ordem. */
+  const riscoLis = (out: string): string[] => {
+    const lista = /<ul[^>]*data-atendimento-card-risco-lista[^>]*>([\s\S]*?)<\/ul>/.exec(out)?.[1] ?? ''
+    return [...lista.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => texto(m[1] ?? ''))
+  }
+  /** "Criar agente de atendimento" com a conversa marcada e "Responder sozinho" (mockup 06). */
+  const sozinho = (): ChatActionAtendimentoCriar =>
+    criar({ nome: 'Vendas da loja', chat: { id: '5519981234567@s.whatsapp.net', name: 'Marina Alves', phone: '+55 19 98123-4567' }, modo: 'auto' })
+
+  beforeEach(() => {
+    invoke.mockReset()
+    vi.stubGlobal('window', { __scribeApi: { invoke, send: vi.fn(), on: () => () => undefined } })
+    ritmo({ preset: 'natural', markRead: true, split: true })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useSettings.setState({ settings: { ...DEFAULT_SETTINGS } })
+  })
+
+  it('CA1: a linha do ritmo padrão com "Mudar o ritmo", antes da linha das opções com "Ajustar no painel da conversa"', () => {
+    const out = html(sozinho())
+    expect(textoDe(out, 'data-atendimento-card-ritmo')).toBe('Ritmo padrão: responde em 2 a 5 min, em mensagens curtas · Mudar o ritmo')
+    expect(textoDe(out, 'data-atendimento-card-opcoes')).toBe('Até 6 respostas por hora · pausa 60 min quando você responde · Ajustar no painel da conversa')
+    expect(out.indexOf('data-atendimento-card-ritmo')).toBeGreaterThan(-1)
+    expect(out.indexOf('data-atendimento-card-ritmo')).toBeLessThan(out.indexOf('data-atendimento-card-opcoes'))
+    expect(out).toContain('data-action="chat-action-atendimento-ajustar"')
+    expect(out).not.toContain('style=')
+  })
+
+  it('CA3: "Mudar o ritmo" leva a Configurações › Contas, na seção do ritmo, sem gravar nada', async () => {
+    const out = html(sozinho())
+    const link = tag(out, 'data-action="chat-action-atendimento-ritmo"')
+    expect(link.startsWith('<a ')).toBe(true)
+    const href = /href="([^"]*)"/.exec(link)?.[1] ?? ''
+    const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: ['/assistente'] })
+    await router.navigate(href)
+    expect(`${router.state.location.pathname}${router.state.location.hash}`).toBe('/configuracoes/contas#ritmo-whatsapp')
+    router.dispose()
+    expect(invoke.mock.calls).toEqual([])
+  })
+
+  it('CA4: nenhum controle de ritmo no cartão, e o pedido do "Criar agente" não leva ritmo (vale o padrão)', () => {
+    for (const out of [html(sozinho()), html(conversa({ modo: 'auto' }))]) {
+      expect(out).not.toContain('<select')
+      // Os únicos campos do cartão: a caixa da conversa (só no de criar) e a do aceite do risco.
+      const campos = [...out.matchAll(/<input[^>]*>/g)].map((m) => /data-atendimento-card-[\w-]+/.exec(m[0])?.[0] ?? m[0])
+      expect(campos.length).toBeGreaterThan(0)
+      expect(campos.every((campo) => campo === 'data-atendimento-card-bind' || campo === 'data-atendimento-card-risco')).toBe(true)
+      expect(out).not.toMatch(/<input[^>]*data-atendimento-card-(ritmo|atraso|delay|lida|dividir|split|limite|silencio)/)
+      expect(out).not.toMatch(/data-action="[^"]*(atraso|delay|lida|dividir|split|silencio)[^"]*"/)
+    }
+    // O cartão mostra as opções de um atendimento novo (ritmo padrão); o pedido só leva o modo e o aceite, e o main grava
+    // os padrões de `ATENDIMENTO_BINDING_DEFAULTS`.
+    expect(ATENDIMENTO_OPCOES_PADRAO).toEqual({
+      ritmo: 'padrao',
+      delayMinSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds,
+      delayMaxSeconds: ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds,
+      typing: ATENDIMENTO_BINDING_DEFAULTS.typing,
+      maxPerHour: ATENDIMENTO_BINDING_DEFAULTS.maxPerHour,
+      pauseOnMyReplyMinutes: ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes,
+    })
+    expect(atendimentoPedido(sozinho(), null, true, { modo: 'auto', identificar: false, aceite: true })).toEqual({ bind: true, modo: 'auto', identificar: false, aceiteRisco: true })
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('CA5: a caixa do risco com as cinco linhas do ritmo padrão e, com ritmo próprio 45/180, a espera da conversa', () => {
+    expect(riscoLis(html(sozinho()))).toEqual([
+      'espera de 2 a 5 minutos antes de responder;',
+      'marca como lida e “lê” por alguns segundos;',
+      'mostra “digitando…” antes de enviar;',
+      'manda respostas longas em até 3 mensagens curtas;',
+      'responde no máximo 6 vezes por hora.',
+    ])
+    const proprio = html(conversa({ modo: 'auto', opcoes: { ...ATENDIMENTO_OPCOES_PADRAO, ritmo: 'proprio', delayMinSeconds: 45, delayMaxSeconds: 180 } }))
+    expect(riscoLis(proprio)[0]).toBe('espera de 45 segundos a 3 minutos antes de responder;')
+    expect(textoDe(proprio, 'data-atendimento-card-ritmo')).toBe('Ritmo desta conversa: responde em 45 s a 3 min, em mensagens curtas')
+    // Lida e divisão desligadas nas configurações saem da lista.
+    ritmo({ markRead: false, split: false })
+    expect(riscoLis(html(sozinho()))).toEqual(['espera de 2 a 5 minutos antes de responder;', 'mostra “digitando…” antes de enviar;', 'responde no máximo 6 vezes por hora.'])
   })
 })

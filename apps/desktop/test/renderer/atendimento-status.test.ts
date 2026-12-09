@@ -4,7 +4,8 @@ import { ATENDIMENTO_BINDING_DEFAULTS, isWithinHours, type AtendimentoBinding, t
 import { isWithinHours as schedulerIsWithinHours } from '../../src/main/whatsapp/atendimento/scheduler'
 import { DEFAULT_SETTINGS } from '../../src/shared/settings-defaults'
 import { riscoLinhas } from '../../src/renderer/src/features/atendimento/riscoTextos'
-import { agentMessageIds, atendimentoStatus, bindingDraft, bindingInput, bindingProblems, repliesToday, riscoDoRascunho, riskLines, unidadeDe } from '../../src/renderer/src/features/atendimento/status'
+import { agentMessageIds, atendimentoStatus, bindingDraft, bindingInput, bindingProblems, repliesToday, riscoDoRascunho, unidadeDe } from '../../src/renderer/src/features/atendimento/status'
+import * as statusModule from '../../src/renderer/src/features/atendimento/status'
 
 const CHAT = '5511900000001@s.whatsapp.net'
 // Segunda-feira, 23/11/2026, 14:00 (hora local).
@@ -142,9 +143,8 @@ describe('formulário do painel', () => {
     expect(bindingProblems({ ...base, hoursMode: 'pick', start: '25:00' }).hours).toBeDefined()
   })
 
-  it('linhas do aviso de risco', () => {
-    expect(riskLines({ delayMin: '2', delayMax: '5', typing: true, maxPerHour: '6' })).toEqual(['espera de 2 a 5 minutos antes de responder;', 'mostra “digitando…” antes de enviar;', 'responde no máximo 6 vezes por hora.'])
-    expect(riskLines({ delayMin: '0', delayMax: '0', typing: false, maxPerHour: '3' })).toEqual(['responde sem espera;', 'responde no máximo 3 vezes por hora.'])
+  it('contrato 207: as linhas do aviso de risco saíram daqui (o painel e os cartões usam `riscoLinhas`)', () => {
+    expect('riskLines' in statusModule).toBe(false)
   })
 })
 
