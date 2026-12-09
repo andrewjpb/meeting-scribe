@@ -194,3 +194,39 @@ describe('histórico: os motivos novos (contrato 206)', () => {
     ])
   })
 })
+
+describe('histórico: a resposta dividida numa linha só (contrato 220)', () => {
+  const linha = (action: AtendimentoLogEntry['action'], second: number, messageId?: string): AtendimentoLogEntry => ({
+    at: `2026-12-09T10:00:0${second}.000Z`,
+    chatId: ANA,
+    agentId: 'ag-1',
+    action,
+    ...(messageId ? { messageId } : {}),
+  })
+  /** Da mais nova para a mais antiga, como o canal devolve: a `sent` e as duas `sent-part` de uma resposta em 3 partes. */
+  const DIVIDIDA: AtendimentoLogEntry[] = [linha('sent-part', 3, 'env-3'), linha('sent-part', 2, 'env-2'), linha('sent', 1, 'env-1')]
+  const linhas = (out: string): string[] => [...out.matchAll(/<tr[^>]*data-atendimento-log-row="([^"]+)"/g)].map((match) => match[1] ?? '')
+
+  it.each([
+    ['das Automações', null],
+    ['da conversa ("Ver histórico")', ANA],
+  ])('CA7: no histórico %s, sent e sent-part da mesma resposta viram uma linha só, "Respondeu"', (_nome, logChatId) => {
+    useAtendimento.setState({ log: DIVIDIDA, logChatId })
+    const out = renderToStaticMarkup(<AtendimentoLog />)
+    expect(linhas(out)).toEqual(['sent'])
+    const linhaSent = /<tr data-atendimento-log-row="sent"[\s\S]*?<\/tr>/.exec(out)?.[0] ?? ''
+    expect(texto(linhaSent)).toContain('Bia')
+    expect(texto(linhaSent)).toContain('Respondeu')
+    expect(texto(out)).not.toContain('Parte da resposta')
+    expect(out).not.toContain('env-')
+  })
+
+  it('CA7: log antigo, sem sent-part, aparece como antes; só sent-part não vira linha e fica "Nada aconteceu ainda."', () => {
+    useAtendimento.setState({ log: [linha('sent', 1, 'env-1'), linha('paused', 0)] })
+    expect(linhas(renderToStaticMarkup(<AtendimentoLog />))).toEqual(['sent', 'paused'])
+    useAtendimento.setState({ log: [linha('sent-part', 2, 'env-2')] })
+    const out = renderToStaticMarkup(<AtendimentoLog />)
+    expect(linhas(out)).toEqual([])
+    expect(texto(out)).toContain('Nada aconteceu ainda.')
+  })
+})

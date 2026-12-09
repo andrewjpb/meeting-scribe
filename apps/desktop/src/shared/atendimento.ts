@@ -166,7 +166,11 @@ export interface AtendimentoState {
   riskAcceptedAt: string | null
 }
 
-export const ATENDIMENTO_LOG_ACTIONS = ['sent', 'drafted', 'draft-sent', 'draft-discarded', 'handed-off', 'paused', 'cancelled', 'rate-limited', 'out-of-hours', 'failed', 'resumed'] as const
+/**
+ * Contrato 220: `sent-part` guarda o id de cada mensagem curta depois da primeira numa resposta dividida, só para o
+ * balão dela levar a marca do agente. Não é resposta: não conta em limite nem em total e não vira linha na tela.
+ */
+export const ATENDIMENTO_LOG_ACTIONS = ['sent', 'drafted', 'draft-sent', 'draft-discarded', 'handed-off', 'paused', 'cancelled', 'rate-limited', 'out-of-hours', 'failed', 'resumed', 'sent-part'] as const
 export type AtendimentoLogAction = (typeof ATENDIMENTO_LOG_ACTIONS)[number]
 
 /**

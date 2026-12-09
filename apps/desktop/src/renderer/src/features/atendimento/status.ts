@@ -64,10 +64,13 @@ export function repliesToday(log: readonly AtendimentoLogEntry[], chatId: string
   return log.filter((entry) => entry.chatId === chatId && REPLY_ACTIONS.has(entry.action) && sameDay(new Date(entry.at), now)).length
 }
 
-/** Id da mensagem → agente que a enviou, das linhas `sent` e `draft-sent` que têm o id. */
+/** Contrato 220: os balões com a marca do agente; `sent-part` (as mensagens curtas depois da primeira) não conta resposta. */
+const MARKED_ACTIONS: ReadonlySet<AtendimentoLogEntry['action']> = new Set([...REPLY_ACTIONS, 'sent-part'])
+
+/** Id da mensagem → agente que a enviou, das linhas `sent`, `draft-sent` e `sent-part` que têm o id. */
 export function agentMessageIds(log: readonly AtendimentoLogEntry[]): Map<string, string> {
   const ids = new Map<string, string>()
-  for (const entry of log) if (entry.messageId && REPLY_ACTIONS.has(entry.action)) ids.set(entry.messageId, entry.agentId)
+  for (const entry of log) if (entry.messageId && MARKED_ACTIONS.has(entry.action)) ids.set(entry.messageId, entry.agentId)
   return ids
 }
 

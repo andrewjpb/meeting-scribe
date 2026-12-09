@@ -1287,7 +1287,7 @@ describe('ritmo humano da resposta automática (contrato 204)', () => {
     expect(sends).toEqual([25_000, 25_000])
   })
 
-  it('CA6: a resposta dividida conta uma vez: uma linha sent com o id da primeira parte', async () => {
+  it('CA6: a resposta dividida conta uma vez: uma linha sent com o id da primeira parte (e, no 220, sent-part para a outra)', async () => {
     const { h, box } = caso()
     box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
     await h.receive(box.msgs[0] as WhatsAppMessage)
@@ -1295,7 +1295,11 @@ describe('ritmo humano da resposta automática (contrato 204)', () => {
     expect(h.scheduler()?.limitReason(ANA, 1, limites)).toBeNull()
     await h.advance(60_000)
     expect(h.sent).toHaveLength(2)
-    expect(h.history).toEqual([{ at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'env-1' }])
+    // Contrato 220: a segunda parte ganha a linha `sent-part` (só para a marca do balão), sem contar de novo.
+    expect(h.history).toEqual([
+      { at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'env-1' },
+      { at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent-part', messageId: 'env-2' },
+    ])
     expect(h.recorded).toEqual([ANA])
     expect(h.scheduler()?.limitReason(ANA, 1, limites)).toBe('conversa-hora')
   })
@@ -1335,7 +1339,7 @@ describe('ritmo humano da resposta automática (contrato 204)', () => {
     await eco.h.receive(eco.h.mensagem('env-1', { fromMe: true, text: 'Temos sim.' }))
     await eco.h.advance(60_000)
     expect(eco.h.sent.map((item) => item.text)).toEqual(['Temos sim.', 'Entrega em 5 dias.'])
-    expect(eco.h.actions()).toEqual(['sent'])
+    expect(eco.h.actions()).toEqual(['sent', 'sent-part'])
     expect(eco.h.paused).toEqual([])
   })
 
@@ -1595,6 +1599,105 @@ describe('ritmo humano da resposta automática (contrato 204)', () => {
       await h.receive(h.mensagem('m1'))
       expect((h.scheduler()?.pending(ANA)?.dueAt ?? 0) - h.now()).toBe(esperado)
     }
+  })
+})
+
+describe('a marca do agente em cada mensagem curta (contrato 220)', () => {
+  const DUAS = 'Temos sim.\n\nEntrega em 5 dias.'
+  const TRES = 'Temos sim.\n\nEntrega em 5 dias.\n\nO frete é grátis.'
+  /** Até o primeiro envio no Rápido com o sorteio 0: 20 s de atraso, 1,25 s de leitura e 2 s de "digitando…". */
+  const ATE_PRIMEIRA = 20_000 + 1250 + 2000
+
+  function caso(options: Options = {}, binding: Partial<AtendimentoBinding> = {}) {
+    const box: { msgs: WhatsAppMessage[] } = { msgs: [] }
+    const h = harness({ timeScale: 1, ritmo: { preset: 'rapido' }, outcome: { acao: 'responder', texto: DUAS }, messages: () => box.msgs, ...options, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'padrao', ...binding })] })
+    box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+    return { h, box }
+  }
+  const linhas = (h: ReturnType<typeof harness>, action: AtendimentoLogEntry['action']): AtendimentoLogEntry[] => h.history.filter((entry) => entry.action === action)
+
+  it('CA1: resposta em 2 partes: uma sent com o id da 1ª e uma sent-part com o id da 2ª, mesmo agente e conversa', async () => {
+    const { h, box } = caso()
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(MINUTE)
+    expect(h.sent.map((item) => item.text)).toEqual(['Temos sim.', 'Entrega em 5 dias.'])
+    expect(linhas(h, 'sent')).toEqual([{ at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'env-1' }])
+    expect(linhas(h, 'sent-part')).toEqual([{ at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent-part', messageId: 'env-2' }])
+    // A linha de cada parte vem depois do envio dela.
+    expect(Date.parse(linhas(h, 'sent-part')[0]?.at ?? '')).toBe(h.sent[1]?.at)
+  })
+
+  it('CA2: resposta em 3 partes: uma sent e duas sent-part; conta uma vez no limite e em "respostas hoje"', async () => {
+    const { h, box } = caso({ outcome: { acao: 'responder', texto: TRES } })
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(MINUTE)
+    expect(h.sent).toHaveLength(3)
+    expect(h.actions()).toEqual(['sent', 'sent-part', 'sent-part'])
+    expect(h.history.map((entry) => entry.messageId)).toEqual(['env-1', 'env-2', 'env-3'])
+    expect(h.recorded).toEqual([ANA])
+    const limites = { maxPerHour: 30, maxPerDay: 80 }
+    expect(h.scheduler()?.limitReason(ANA, 2, limites)).toBeNull()
+    expect(h.scheduler()?.limitReason(ANA, 1, limites)).toBe('conversa-hora')
+    // "N respostas hoje" (`repliesToday`, do renderer) sobre este mesmo log: `test/renderer/atendimento-status.test.ts`.
+    expect(h.history.filter((entry) => entry.action === 'sent' || entry.action === 'draft-sent')).toHaveLength(1)
+  })
+
+  it('CA3: a 2ª parte falhando não grava sent-part; a conversa passa para a pessoa com failed', async () => {
+    let n = 0
+    const { h, box } = caso({ agentSend: () => Promise.resolve(++n === 1 ? { ok: true as const, id: 'env-1' } : { ok: false as const, error: 'failed' as const }) })
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(MINUTE)
+    expect(n).toBe(2)
+    expect(h.actions()).toEqual(['sent', 'failed'])
+    expect(h.history.at(-1)).toMatchObject({ action: 'failed', reason: 'o envio pelo WhatsApp falhou' })
+    expect(linhas(h, 'sent-part')).toEqual([])
+  })
+
+  it('CA4: corte entre a 1ª e a 2ª parte, pelo contato ou pelo dono, não grava sent-part das partes que não saíram', async () => {
+    let n = 0
+    const pessoa = caso({ outcome: () => ({ acao: 'responder', texto: ++n === 1 ? TRES : 'Chega na sexta.' }) })
+    await pessoa.h.receive(pessoa.box.msgs[0] as WhatsAppMessage)
+    await pessoa.h.advance(ATE_PRIMEIRA)
+    expect(pessoa.h.sent.map((item) => item.text)).toEqual(['Temos sim.'])
+    const m2 = pessoa.h.mensagem('m2', { text: 'E a cor?' })
+    pessoa.box.msgs = [...pessoa.box.msgs, m2]
+    await pessoa.h.receive(m2)
+    await pessoa.h.advance(MINUTE)
+    expect(pessoa.h.sent.map((item) => item.text)).toEqual(['Temos sim.', 'Chega na sexta.'])
+    expect(pessoa.h.actions()).toEqual(['sent', 'cancelled', 'sent'])
+
+    const dono = caso({ outcome: { acao: 'responder', texto: TRES } })
+    await dono.h.receive(dono.box.msgs[0] as WhatsAppMessage)
+    await dono.h.advance(ATE_PRIMEIRA)
+    await dono.h.receive(dono.h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+    await dono.h.advance(MINUTE)
+    expect(dono.h.sent.map((item) => item.text)).toEqual(['Temos sim.'])
+    expect(dono.h.actions()).toEqual(['sent', 'cancelled', 'paused'])
+  })
+
+  it('CA5: resposta de uma mensagem só grava só a sent; o "Enviar" da proposta grava só draft-sent', async () => {
+    const uma = caso({ outcome: { acao: 'responder', texto: 'Temos sim, entrega em 5 dias.' } })
+    await uma.h.receive(uma.box.msgs[0] as WhatsAppMessage)
+    await uma.h.advance(MINUTE)
+    expect(uma.h.sent).toHaveLength(1)
+    expect(uma.h.actions()).toEqual(['sent'])
+
+    const rascunho = caso({}, { mode: 'draft' })
+    await rascunho.h.receive(rascunho.box.msgs[0] as WhatsAppMessage)
+    await rascunho.h.advance(MINUTE)
+    expect(await rascunho.h.service.draftSend(1, { chatId: ANA, text: DUAS, clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    expect(rascunho.h.actions()).toEqual(['drafted', 'draft-sent'])
+  })
+
+  it('CA8: a semente dos limites ao abrir o app conta só as sent, por hora e por dia', async () => {
+    const linha = (action: AtendimentoLogEntry['action'], i: number): AtendimentoLogEntry => ({ at: new Date(START - (i + 1) * 60_000).toISOString(), chatId: ANA, agentId: 'ag-1', action, messageId: `x${i}` })
+    const h = harness({ history: [linha('sent', 0), linha('sent-part', 1), linha('sent-part', 2)] })
+    await h.advance(0)
+    expect(h.scheduler()?.limitReason(ANA, 2, { maxPerHour: 30, maxPerDay: 80 })).toBeNull()
+    expect(h.scheduler()?.limitReason(ANA, 1, { maxPerHour: 30, maxPerDay: 80 })).toBe('conversa-hora')
+    expect(h.scheduler()?.limitReason(ANA, 30, { maxPerHour: 2, maxPerDay: 80 })).toBeNull()
+    expect(h.scheduler()?.limitReason(ANA, 30, { maxPerHour: 30, maxPerDay: 2 })).toBeNull()
+    expect(h.scheduler()?.limitReason(ANA, 30, { maxPerHour: 30, maxPerDay: 1 })).toBe('dia')
   })
 })
 

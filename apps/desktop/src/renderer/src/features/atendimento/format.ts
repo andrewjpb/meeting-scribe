@@ -18,7 +18,15 @@ const ACTION_LABELS: Readonly<Record<AtendimentoLogAction, string>> = {
   'out-of-hours': 'Fora do horário',
   failed: 'Não conseguiu responder',
   resumed: 'Retomado por você',
+  // Contrato 220: a linha nunca chega à tela (`logRows`); o rótulo só completa o mapa.
+  'sent-part': 'Parte da resposta',
 }
+
+/**
+ * Contrato 220: as linhas que o histórico mostra. `sent-part` só guarda o id de uma mensagem curta depois da primeira
+ * (para a marca do balão); a resposta dividida aparece numa linha só, a `sent`.
+ */
+export const logRows = <T extends Pick<AtendimentoLogEntry, 'action'>>(log: readonly T[]): T[] => log.filter((entry) => entry.action !== 'sent-part')
 
 /** "O que fez" de uma linha do histórico. */
 export const logActionLabel = (action: AtendimentoLogAction): string => ACTION_LABELS[action]

@@ -6,7 +6,7 @@ import { Select } from '../../design/Field'
 import { Icon } from '../../design/Icon'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
 import { useAtendimento } from './atendimentoStore'
-import { chatLabel, logActionLabelDe, logDetail, logWhen } from './format'
+import { chatLabel, logActionLabelDe, logDetail, logRows, logWhen } from './format'
 
 const ACTION_ICONS: Readonly<Record<AtendimentoLogAction, LucideIcon>> = {
   sent: Send,
@@ -20,10 +20,12 @@ const ACTION_ICONS: Readonly<Record<AtendimentoLogAction, LucideIcon>> = {
   'out-of-hours': Moon,
   failed: TriangleAlert,
   resumed: Play,
+  'sent-part': Send,
 }
 
 export function AtendimentoLog() {
-  const log = useAtendimento((state) => state.log)
+  // Contrato 220: as linhas `sent-part` não aparecem; a resposta dividida fica na linha `sent`.
+  const log = logRows(useAtendimento((state) => state.log))
   const logChatId = useAtendimento((state) => state.logChatId)
   const agents = useAtendimento((state) => state.state?.agents)
   const bindings = useAtendimento((state) => state.state?.bindings)
