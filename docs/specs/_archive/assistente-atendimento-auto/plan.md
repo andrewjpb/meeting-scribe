@@ -1,5 +1,5 @@
 ---
-status: proposto
+status: arquivado
 feature: assistente-atendimento-auto
 tipo: plan
 data: 2026-12-09

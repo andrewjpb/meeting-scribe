@@ -1,5 +1,6 @@
 ---
-status: aprovada
+status: arquivado
+arquivado_em: 2026-12-09
 feature: assistente-atendimento-auto
 tipo: spec
 data: 2026-12-09
