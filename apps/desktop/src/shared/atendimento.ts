@@ -169,6 +169,29 @@ export interface AtendimentoState {
 export const ATENDIMENTO_LOG_ACTIONS = ['sent', 'drafted', 'draft-sent', 'draft-discarded', 'handed-off', 'paused', 'cancelled', 'rate-limited', 'out-of-hours', 'failed', 'resumed'] as const
 export type AtendimentoLogAction = (typeof ATENDIMENTO_LOG_ACTIONS)[number]
 
+/**
+ * Contrato 204 (D10): por que a resposta automática não saiu e a conversa passou para a pessoa. `rate-limited` leva
+ * `conversa-hora`, `geral-hora` ou `dia`; `out-of-hours` leva `silencio`. Linha antiga, sem motivo, abre igual.
+ */
+export const ATENDIMENTO_MOTIVOS = ['conversa-hora', 'geral-hora', 'dia', 'silencio'] as const
+export type AtendimentoMotivo = (typeof ATENDIMENTO_MOTIVOS)[number]
+
+/** O detalhe da linha no histórico. */
+export const ATENDIMENTO_MOTIVO_DETALHE: Readonly<Record<AtendimentoMotivo, string>> = Object.freeze({
+  'conversa-hora': 'Limite da conversa na hora: passei a conversa para você',
+  'geral-hora': 'Limite geral da hora: passei a conversa para você',
+  dia: 'Limite do dia atingido: passei a conversa para você',
+  silencio: 'Horário de silêncio: passei a conversa para você',
+})
+
+/** O início da notificação: `${aviso}. ${agente} passou a conversa com ${nome} para você.`. */
+export const ATENDIMENTO_MOTIVO_AVISO: Readonly<Record<AtendimentoMotivo, string>> = Object.freeze({
+  'conversa-hora': 'Limite da conversa na hora atingido',
+  'geral-hora': 'Limite geral da hora atingido',
+  dia: 'Limite do dia atingido',
+  silencio: 'Horário de silêncio',
+})
+
 /** Uma linha do histórico. Sem texto de mensagem. */
 export interface AtendimentoLogEntry {
   at: string
@@ -177,6 +200,8 @@ export interface AtendimentoLogEntry {
   action: AtendimentoLogAction
   messageId?: string
   reason?: string
+  /** Contrato 204: o motivo do limite ou do silêncio. */
+  motivo?: AtendimentoMotivo
 }
 
 /**

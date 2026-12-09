@@ -14,6 +14,7 @@ import {
   ATENDIMENTO_MAX_PER_HOUR_MIN,
   ATENDIMENTO_MODELS,
   ATENDIMENTO_MODES,
+  ATENDIMENTO_MOTIVOS,
   ATENDIMENTO_NAME_MAX,
   ATENDIMENTO_NEVER_MAX,
   ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
@@ -151,6 +152,7 @@ export const atendimentoLogEntrySchema = z
     action: z.enum(ATENDIMENTO_LOG_ACTIONS),
     messageId: z.string().min(1).max(200).optional(),
     reason: z.string().max(ATENDIMENTO_REASON_MAX).optional(),
+    motivo: z.enum(ATENDIMENTO_MOTIVOS).optional(),
   })
   .strict()
 

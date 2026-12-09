@@ -9,14 +9,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createVault } from '../src/main/accounts/vault'
 import { memorySafeStorage } from '../src/main/secrets'
 import type { ReplyInput, ReplyOutcome } from '../src/main/whatsapp/atendimento/reply'
+import { typingMs } from '../src/main/whatsapp/atendimento/ritmo'
 import { createAtendimentoScheduler, type AtendimentoScheduler, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
-import { createAtendimentoService, typingDelayMs, type AtendimentoNotice } from '../src/main/whatsapp/atendimento/service'
+import { createAtendimentoService, type AtendimentoNotice } from '../src/main/whatsapp/atendimento/service'
 import { createBridgeClient } from '../src/main/whatsapp/client'
 import { AGENT_PROOF_TTL_MS, createAgentSendAuthority, spendAgentSendProof, type AgentSendAuthority, type AgentSendProof } from '../src/main/whatsapp/send-guard'
 import { createWhatsAppService } from '../src/main/whatsapp/service'
 import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES, type AtendimentoAgent, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../src/shared/atendimento'
 import { INVOKE_CHANNELS, MAIN_EVENT_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 import type { WhatsAppMediaResult, WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult, WhatsAppTranscribeResult } from '../src/shared/whatsapp'
+import { WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../src/shared/whatsapp-ritmo'
 
 const ANA = '5511911110000@s.whatsapp.net'
 const BETO = '5511922220000@s.whatsapp.net'
@@ -70,6 +72,13 @@ const atendimentoDe = (chatId: string, extra: Partial<AtendimentoBinding> = {}):
   ...extra,
 })
 
+/**
+ * Contrato 204: os casos de antes que acompanham o "digitando…" no tempo rodam na escala 1, com o atraso próprio no piso
+ * de 5 s (o 0 de antes) e sem a "lida" (sem a leitura antes de digitar).
+ */
+const PISO_MS = 5000
+const NO_TEMPO = { timeScale: 1, ritmo: { markRead: false } } as const
+
 interface Options {
   bindings?: AtendimentoBinding[]
   outcome?: ReplyOutcome | ((input: ReplyInput) => ReplyOutcome | Promise<ReplyOutcome>)
@@ -83,7 +92,21 @@ interface Options {
   media?: (chatId: string, messageId: string) => Promise<WhatsAppMediaResult>
   transcribe?: (chatId: string, messageId: string, maxBytes: number) => Promise<WhatsAppTranscribeResult>
   savedTranscript?: (chatId: string, messageId: string) => Promise<string | null>
+  /**
+   * Contrato 204: o ritmo das Configurações (um objeto trocável no meio do teste ou uma função). Padrão: o de fábrica.
+   */
+  ritmo?: Partial<WhatsAppRitmoSettings> | (() => Promise<WhatsAppRitmoSettings>)
+  /**
+   * Contrato 204: a escala das esperas. Os casos de antes (atraso 0 e respostas na hora) rodam com 0, que zera também a
+   * leitura, o "digitando…" e a pausa entre partes; os do ritmo passam 1 ou 1/60.
+   */
+  timeScale?: number
+  /** O sorteio (padrão 0). */
+  random?: () => number
 }
+
+/** Uma chamada ao WhatsApp falso, na ordem: lida, presença e envio numa lista só (contrato 204). */
+type Call = { kind: 'markRead'; ids: string[]; at: number } | { kind: 'composing' | 'paused'; at: number } | { kind: 'send'; text: string; at: number }
 
 /** O serviço com tudo falso: relógio e temporizadores controlados, store e histórico em memória, motor e WhatsApp registrando. */
 function harness(options: Options = {}) {
@@ -108,6 +131,10 @@ function harness(options: Options = {}) {
   const recorded: string[] = []
   const incoming: string[] = []
   const lock = { locked: options.locked ?? false }
+  const calls: Call[] = []
+  const issued: string[] = []
+  const authority = createAgentSendAuthority(() => now)
+  const ritmo: WhatsAppRitmoSettings = { ...structuredClone(WHATSAPP_RITMO_DEFAULTS), ...(typeof options.ritmo === 'object' ? options.ritmo : {}) }
   let sentCount = 0
   let schedulerRef: AtendimentoScheduler | null = null
 
@@ -138,11 +165,17 @@ function harness(options: Options = {}) {
         options.agentSend ??
         ((proof, chatId, text) => {
           sent.push({ chatId, text, valid: spendAgentSendProof(proof, chatId), at: now })
+          calls.push({ kind: 'send', text, at: now })
           sentCount++
           return Promise.resolve({ ok: true, id: `env-${sentCount}` })
         }),
       agentPresence: (chatId, value) => {
         presence.push({ chatId, state: value, at: now })
+        calls.push({ kind: value, at: now })
+        return Promise.resolve(true)
+      },
+      agentMarkRead: (_chatId, ids) => {
+        calls.push({ kind: 'markRead', ids: [...ids], at: now })
         return Promise.resolve(true)
       },
       clickSend: (senderId, request, onText) => {
@@ -175,7 +208,12 @@ function harness(options: Options = {}) {
     ...(options.mediaEnabled !== undefined
       ? { mediaEnabled: () => Promise.resolve(typeof options.mediaEnabled === 'function' ? options.mediaEnabled() : options.mediaEnabled === true) }
       : {}),
-    authority: createAgentSendAuthority(() => now),
+    authority: {
+      issue: (chatId) => {
+        issued.push(chatId)
+        return authority.issue(chatId)
+      },
+    },
     reply: (input) => {
       replies.push(input)
       const outcome = options.outcome ?? { acao: 'responder', texto: 'Oi, Ana! Já te respondo.' }
@@ -192,7 +230,9 @@ function harness(options: Options = {}) {
       return id
     },
     clearTimer: (handle) => void timers.delete(handle as number),
-    random: () => 0,
+    random: options.random ?? (() => 0),
+    timeScale: options.timeScale ?? 0,
+    ritmo: typeof options.ritmo === 'function' ? options.ritmo : () => Promise.resolve(structuredClone(ritmo)),
     createScheduler: (deps: SchedulerDeps) => {
       const scheduler = createAtendimentoScheduler(deps)
       schedulerRef = scheduler
@@ -257,6 +297,9 @@ function harness(options: Options = {}) {
     incoming,
     timers,
     lock,
+    calls,
+    issued,
+    ritmo,
     advance,
     mensagem,
     receive,
@@ -291,21 +334,24 @@ describe('serviço do atendimento (contrato 141)', () => {
     expect(h.recorded).toEqual([ANA])
   })
 
-  it('CA3: "digitando" ligado espera 1 s a cada 15 caracteres (2 a 12 s) e encerra; desligado, nenhuma presença', async () => {
-    expect([typingDelayMs('x'.repeat(60)), typingDelayMs('oi'), typingDelayMs('x'.repeat(1000))]).toEqual([4000, 2000, 12_000])
+  it('CA3: "digitando" ligado espera o tempo do texto e encerra; desligado, nenhuma presença', async () => {
+    // Contrato 204: o tempo do "digitando…" passou a ser o `typingMs` (200 ms por caractere, ±25%, de 2 a 45 s).
     const texto = 'x'.repeat(60)
-    const h = harness({ bindings: [atendimentoDe(ANA, { typing: true })], outcome: { acao: 'responder', texto } })
+    const digita = typingMs(texto, () => 0)
+    expect(digita).toBe(9000)
+    const h = harness({ ...NO_TEMPO, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'proprio' })], outcome: { acao: 'responder', texto } })
     await h.receive(h.mensagem('m1'))
-    await h.advance(0)
-    expect(h.presence).toEqual([{ chatId: ANA, state: 'composing', at: START }])
+    await h.advance(PISO_MS)
+    const t0 = START + PISO_MS
+    expect(h.presence).toEqual([{ chatId: ANA, state: 'composing', at: t0 }])
     expect(h.sent).toEqual([])
-    await h.advance(3999)
+    await h.advance(digita - 1)
     expect(h.sent).toEqual([])
     await h.advance(1)
-    expect(h.sent.map((item) => item.at)).toEqual([START + 4000])
+    expect(h.sent.map((item) => item.at)).toEqual([t0 + digita])
     expect(h.presence).toEqual([
-      { chatId: ANA, state: 'composing', at: START },
-      { chatId: ANA, state: 'paused', at: START + 4000 },
+      { chatId: ANA, state: 'composing', at: t0 },
+      { chatId: ANA, state: 'paused', at: t0 + digita },
     ])
 
     const off = harness()
@@ -323,9 +369,9 @@ describe('serviço do atendimento (contrato 141)', () => {
       (state) => void (state.pausedAll = true),
     ]
     for (const muda of mudancas) {
-      const h = harness({ bindings: [atendimentoDe(ANA, { typing: true })] })
+      const h = harness({ ...NO_TEMPO, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'proprio' })] })
       await h.receive(h.mensagem('m1'))
-      await h.advance(0)
+      await h.advance(PISO_MS)
       expect(h.presence.map((item) => item.state)).toEqual(['composing'])
       muda(h.state, h.now())
       await h.advance(12_000)
@@ -455,9 +501,9 @@ describe('serviço do atendimento (contrato 141)', () => {
   })
 
   it('CA9/CA10: resposta minha durante o "digitando" cancela a resposta e pausa', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { typing: true })] })
+    const h = harness({ ...NO_TEMPO, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'proprio' })] })
     await h.receive(h.mensagem('m1'))
-    await h.advance(0)
+    await h.advance(PISO_MS)
     expect(h.presence.map((item) => item.state)).toEqual(['composing'])
     await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Deixa que eu respondo' }))
     await h.advance(12_000)
@@ -777,11 +823,18 @@ describe('serviço do atendimento (contrato 141)', () => {
   })
 
   it('CA21: dispose limpa temporizadores e propostas, e nada é enviado depois', async () => {
-    const h = harness({ bindings: [atendimentoDe(ANA, { typing: true }), atendimentoDe(BETO, { delayMinSeconds: 180, delayMaxSeconds: 180 }), atendimentoDe('5511933330000@s.whatsapp.net', { mode: 'draft' })] })
+    const h = harness({
+      ...NO_TEMPO,
+      bindings: [
+        atendimentoDe(ANA, { typing: true, ritmo: 'proprio' }),
+        atendimentoDe(BETO, { ritmo: 'proprio', delayMinSeconds: 180, delayMaxSeconds: 180 }),
+        atendimentoDe('5511933330000@s.whatsapp.net', { mode: 'draft', ritmo: 'proprio' }),
+      ],
+    })
     await h.receive(h.mensagem('m1'))
     await h.receive(h.mensagem('m2', { chatId: BETO }), 'Beto')
     await h.receive(h.mensagem('m3', { chatId: '5511933330000@s.whatsapp.net' }), 'Caio')
-    await h.advance(0)
+    await h.advance(PISO_MS)
     expect(h.presence.map((item) => item.state)).toEqual(['composing'])
     expect((await h.service.runtime())['5511933330000@s.whatsapp.net']?.draft).not.toBeNull()
     h.service.dispose()
@@ -927,7 +980,8 @@ describe('atendimento lê áudio e imagem (contrato 150)', () => {
     let release: (value: WhatsAppTranscribeResult) => void = () => undefined
     let msgs: WhatsAppMessage[] = []
     const h = harness({
-      bindings: ligado({ typing: true }),
+      ...NO_TEMPO,
+      bindings: ligado({ typing: true, ritmo: 'proprio' }),
       mediaEnabled: true,
       transcribe: () => new Promise((resolve) => (release = resolve)),
       messages: () => msgs,
@@ -945,10 +999,10 @@ describe('atendimento lê áudio e imagem (contrato 150)', () => {
     await h.advance(0)
     expect(h.replies).toHaveLength(1)
     expect(h.presence).toEqual([{ chatId: ANA, state: 'composing', at: back }])
-    await h.advance(typingDelayMs(texto) - 1)
+    await h.advance(typingMs(texto, () => 0) - 1)
     expect(h.sent).toEqual([])
     await h.advance(1)
-    expect(h.sent.map((item) => item.at)).toEqual([back + typingDelayMs(texto)])
+    expect(h.sent.map((item) => item.at)).toEqual([back + typingMs(texto, () => 0)])
     await h.advance(60_000)
     expect(h.sent).toHaveLength(1)
     expect(h.transcribeCalls).toEqual(['m1'])
@@ -1024,9 +1078,10 @@ describe('atendimento lê áudio e imagem (contrato 150)', () => {
   it('devolução 3: desligada durante o "digitando": a releitura antes do envio também passa para o dono', async () => {
     geral.on = true
     let msgs: WhatsAppMessage[] = []
-    const h = harness({ bindings: ligado({ typing: true }), mediaEnabled: () => geral.on, transcribe: transcreve, messages: () => msgs })
+    const h = harness({ ...NO_TEMPO, bindings: ligado({ typing: true, ritmo: 'proprio' }), mediaEnabled: () => geral.on, transcribe: transcreve, messages: () => msgs })
     msgs = [h.mensagem('m1', audio(20))]
-    await recebe(h, msgs[0] as WhatsAppMessage)
+    await h.receive(msgs[0] as WhatsAppMessage)
+    await h.advance(PISO_MS)
     expect(h.presence.map((item) => item.state)).toEqual(['composing'])
     geral.on = false
     await h.advance(60_000)
@@ -1120,6 +1175,426 @@ describe('"Retomar agora" do atendimento pausado (contrato 219)', () => {
     await h.advance(2 * MINUTE)
     expect(h.sent).toHaveLength(1)
     expect(h.actions()).toEqual(['paused', 'resumed', 'sent'])
+  })
+})
+
+describe('ritmo humano da resposta automática (contrato 204)', () => {
+  const MARINA = '5511944440000@s.whatsapp.net'
+  const RESPOSTA = 'Temos sim.\n\nEntrega em 5 dias.'
+  /** O Rápido: 20 a 60 s; com o sorteio 0, a resposta vence em 20 s. */
+  const RAPIDO_MS = 20_000
+  const at = (hour: number, minute: number, day = 23): number => new Date(2026, 10, day, hour, minute).getTime()
+
+  /** A lista `calls` em texto curto, na ordem. */
+  const kinds = (h: ReturnType<typeof harness>): string[] => h.calls.map((call) => (call.kind === 'send' ? `send:${call.text}` : call.kind === 'markRead' ? `markRead:${call.ids.join(',')}` : call.kind))
+  const instantes = (h: ReturnType<typeof harness>): number[] => h.calls.map((call) => call.at)
+
+  /** O caso do CA3: automático, "digitando…" ligado, ritmo padrão Rápido com "lida" e "mensagens curtas" ligados. */
+  function caso(options: Options = {}, binding: Partial<AtendimentoBinding> = {}) {
+    const box: { msgs: WhatsAppMessage[] } = { msgs: [] }
+    const h = harness({ timeScale: 1, ritmo: { preset: 'rapido' }, outcome: { acao: 'responder', texto: RESPOSTA }, messages: () => box.msgs, ...options, bindings: options.bindings ?? [atendimentoDe(ANA, { typing: true, ritmo: 'padrao', ...binding })] })
+    return { h, box }
+  }
+
+  /** `dia` linhas `sent` de hoje entre 1:00 e 9:00 (fora da última hora) e `hora` na última hora, em várias conversas. */
+  const enviosDeHoje = (dia: number, hora = 0, chatId = (i: number) => `55119000${String(i % 9).padStart(5, '0')}@s.whatsapp.net`): AtendimentoLogEntry[] => [
+    ...Array.from({ length: dia }, (_, i) => ({ at: new Date(at(1, 0) + i * 60_000).toISOString(), chatId: chatId(i), agentId: 'ag-1', action: 'sent' as const, messageId: `d${i}` })),
+    ...Array.from({ length: hora }, (_, i) => ({ at: new Date(START - (i + 1) * 30_000).toISOString(), chatId: chatId(i), agentId: 'ag-1', action: 'sent' as const, messageId: `h${i}` })),
+  ]
+
+  it('CA3: lida, leitura, "digitando…" e envio de cada parte, com uma prova por parte', async () => {
+    const { h, box } = caso()
+    box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(RAPIDO_MS - 1)
+    expect(h.calls).toEqual([])
+    await h.advance(60_000)
+    expect(kinds(h)).toEqual(['markRead:m1', 'composing', 'paused', 'send:Temos sim.', 'composing', 'paused', 'send:Entrega em 5 dias.'])
+    const t = instantes(h)
+    expect(t[0]).toBe(START + RAPIDO_MS)
+    expect((t[1] ?? 0) - (t[0] ?? 0)).toBe(1250)
+    const gap = (t[4] ?? 0) - (t[3] ?? 0)
+    expect(gap).toBeGreaterThanOrEqual(1000)
+    expect(gap).toBeLessThanOrEqual(4000)
+    expect(h.issued).toEqual([ANA, ANA])
+    expect(h.sent.map((item) => item.valid)).toEqual([true, true])
+  })
+
+  it('CA4: rascunho, "passar", "falhou", "lida" desligada e grupo não marcam como lido; a lida leva só as pendentes', async () => {
+    const semLida: [string, Options, Partial<AtendimentoBinding>][] = [
+      ['rascunho', {}, { mode: 'draft' }],
+      ['passar', { outcome: { acao: 'passar', motivo: 'pediu desconto' } }, {}],
+      ['falhou', { outcome: { acao: 'falhou', motivo: 'o Claude não respondeu' } }, {}],
+    ]
+    for (const [nome, options, binding] of semLida) {
+      const { h, box } = caso(options, binding)
+      box.msgs = [h.mensagem('m1')]
+      await h.receive(box.msgs[0] as WhatsAppMessage)
+      await h.advance(2 * MINUTE)
+      expect(h.replies, nome).toHaveLength(1)
+      expect(h.calls.filter((call) => call.kind === 'markRead'), nome).toEqual([])
+    }
+    // "Lida" desligada: sem a lida e sem a leitura, o "digitando…" começa no vencimento.
+    const off = caso({ ritmo: { preset: 'rapido', markRead: false } })
+    off.box.msgs = [off.h.mensagem('m1', { text: 'Tem banco?' })]
+    await off.h.receive(off.box.msgs[0] as WhatsAppMessage)
+    await off.h.advance(2 * MINUTE)
+    expect(kinds(off.h)[0]).toBe('composing')
+    expect(off.h.calls[0]?.at).toBe(START + RAPIDO_MS)
+    expect(off.h.calls.some((call) => call.kind === 'markRead')).toBe(false)
+    // Grupo: nada é marcado.
+    const grupo = caso({ bindings: [atendimentoDe(GRUPO, { typing: true })] })
+    await grupo.h.receive(grupo.h.mensagem('g1', { chatId: GRUPO }), 'Grupo')
+    await grupo.h.advance(2 * MINUTE)
+    expect(grupo.h.calls).toEqual([])
+    // Só os ids pendentes: `m0` é antigo, `m1` e `m2` entraram na resposta.
+    const ids = caso()
+    const m0 = ids.h.mensagem('m0', { at: START - 60 * MINUTE })
+    const m1 = ids.h.mensagem('m1')
+    await ids.h.receive(m1)
+    await ids.h.advance(5000)
+    const m2 = ids.h.mensagem('m2')
+    ids.box.msgs = [m0, m1, m2]
+    await ids.h.receive(m2)
+    await ids.h.advance(2 * MINUTE)
+    expect(ids.h.calls[0]).toEqual({ kind: 'markRead', ids: ['m1', 'm2'], at: expect.any(Number) as number })
+  })
+
+  it('CA5: "digitando…" de 25 s reenviado a cada 10 s; desligado, a mesma espera sem presença nenhuma', async () => {
+    const texto = 'x'.repeat(125)
+    expect(typingMs(texto, () => 0.5)).toBe(25_000)
+    const sends: number[] = []
+    for (const typing of [true, false]) {
+      const { h, box } = caso({ random: () => 0.5, outcome: { acao: 'responder', texto }, ritmo: { preset: 'rapido', markRead: false } }, { typing })
+      box.msgs = [h.mensagem('m1')]
+      await h.receive(box.msgs[0] as WhatsAppMessage)
+      const due = h.scheduler()?.pending(ANA)?.dueAt ?? 0
+      await h.advance(2 * MINUTE)
+      if (typing) {
+        expect(h.calls.map((call) => [call.kind, call.at - due])).toEqual([
+          ['composing', 0],
+          ['composing', 10_000],
+          ['composing', 20_000],
+          ['paused', 25_000],
+          ['send', 25_000],
+        ])
+      } else {
+        expect(h.presence).toHaveLength(0)
+        expect(kinds(h)).toEqual([`send:${texto}`])
+      }
+      sends.push((h.sent[0]?.at ?? 0) - due)
+    }
+    expect(sends).toEqual([25_000, 25_000])
+  })
+
+  it('CA6: a resposta dividida conta uma vez: uma linha sent com o id da primeira parte', async () => {
+    const { h, box } = caso()
+    box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    const limites = { maxPerHour: 30, maxPerDay: 80 }
+    expect(h.scheduler()?.limitReason(ANA, 1, limites)).toBeNull()
+    await h.advance(60_000)
+    expect(h.sent).toHaveLength(2)
+    expect(h.history).toEqual([{ at: expect.any(String) as string, chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'env-1' }])
+    expect(h.recorded).toEqual([ANA])
+    expect(h.scheduler()?.limitReason(ANA, 1, limites)).toBe('conversa-hora')
+  })
+
+  it('CA7: a pessoa escrevendo no meio corta o resto e gera resposta nova; resposta minha corta e pausa; o eco não corta', async () => {
+    /** Até o primeiro envio: 20 s de atraso, 1,25 s de leitura e 2 s de "digitando…". */
+    const ATE_PRIMEIRA = RAPIDO_MS + 1250 + 2000
+    let n = 0
+    const pessoa = caso({ outcome: () => ({ acao: 'responder', texto: ++n === 1 ? RESPOSTA : 'Chega na sexta.' }) })
+    pessoa.box.msgs = [pessoa.h.mensagem('m1', { text: 'Tem banco?' })]
+    await pessoa.h.receive(pessoa.box.msgs[0] as WhatsAppMessage)
+    await pessoa.h.advance(ATE_PRIMEIRA)
+    expect(pessoa.h.sent.map((item) => item.text)).toEqual(['Temos sim.'])
+    const m2 = pessoa.h.mensagem('m2', { text: 'E a cor?' })
+    pessoa.box.msgs = [...pessoa.box.msgs, m2]
+    await pessoa.h.receive(m2)
+    expect(pessoa.h.history.at(-1)).toMatchObject({ action: 'cancelled', reason: 'a pessoa escreveu no meio; o resto da resposta não saiu' })
+    expect((await pessoa.h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+    await pessoa.h.advance(60_000)
+    expect(pessoa.h.sent.map((item) => item.text)).toEqual(['Temos sim.', 'Chega na sexta.'])
+    expect(pessoa.h.calls.flatMap((call) => (call.kind === 'markRead' ? [call.ids] : []))).toEqual([['m1'], ['m2']])
+
+    const eu = caso()
+    eu.box.msgs = [eu.h.mensagem('m1', { text: 'Tem banco?' })]
+    await eu.h.receive(eu.box.msgs[0] as WhatsAppMessage)
+    await eu.h.advance(ATE_PRIMEIRA)
+    await eu.h.receive(eu.h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+    await eu.h.advance(60_000)
+    expect(eu.h.sent.map((item) => item.text)).toEqual(['Temos sim.'])
+    expect(eu.h.actions()).toEqual(['sent', 'cancelled', 'paused'])
+    expect(eu.h.paused).toEqual([{ chatId: ANA, iso: new Date(START + ATE_PRIMEIRA + 60 * MINUTE).toISOString() }])
+
+    const eco = caso()
+    eco.box.msgs = [eco.h.mensagem('m1', { text: 'Tem banco?' })]
+    await eco.h.receive(eco.box.msgs[0] as WhatsAppMessage)
+    await eco.h.advance(ATE_PRIMEIRA)
+    await eco.h.receive(eco.h.mensagem('env-1', { fromMe: true, text: 'Temos sim.' }))
+    await eco.h.advance(60_000)
+    expect(eco.h.sent.map((item) => item.text)).toEqual(['Temos sim.', 'Entrega em 5 dias.'])
+    expect(eco.h.actions()).toEqual(['sent'])
+    expect(eco.h.paused).toEqual([])
+  })
+
+  it('CA8: com 80 respostas de hoje no histórico, a primeira mensagem já é barrada pelo limite do dia', async () => {
+    const h = harness({ history: enviosDeHoje(80) })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(MINUTE)
+    expect(h.incoming).toEqual(['m1'])
+    expect(h.sent).toEqual([])
+    expect(h.history.at(-1)).toEqual({ at: new Date(START).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'rate-limited', motivo: 'dia' })
+  })
+
+  it('CA9: os pisos e tetos valem no serviço: 60 por hora, 300 por dia, atraso de 5 s, no máximo 3 partes', async () => {
+    const forcado = { preset: 'personalizado', minSeconds: 1, maxSeconds: 1, maxPerHour: 500, maxPerDay: 9000 } as const
+    const cinco = harness({ ritmo: forcado, timeScale: 1 })
+    await cinco.receive(cinco.mensagem('m1'))
+    expect((cinco.scheduler()?.pending(ANA)?.dueAt ?? 0) - cinco.now()).toBe(5000)
+
+    const novas = async (history: AtendimentoLogEntry[]): Promise<AtendimentoLogEntry[]> => {
+      const h = harness({ ritmo: forcado, history })
+      await h.receive(h.mensagem('m1'))
+      return h.history.slice(history.length)
+    }
+    expect(await novas(enviosDeHoje(0, 59))).toEqual([])
+    expect(await novas(enviosDeHoje(0, 60))).toMatchObject([{ action: 'rate-limited', motivo: 'geral-hora' }])
+    expect(await novas(enviosDeHoje(299))).toEqual([])
+    expect(await novas(enviosDeHoje(300))).toMatchObject([{ action: 'rate-limited', motivo: 'dia' }])
+
+    const cincoParagrafos = ['Um.', 'Dois.', 'Três.', 'Quatro.', 'Cinco.'].join('\n\n')
+    const partes = harness({ ritmo: { ...forcado, split: true }, outcome: { acao: 'responder', texto: cincoParagrafos } })
+    await partes.receive(partes.mensagem('m1'))
+    await partes.advance(MINUTE)
+    expect(partes.sent).toHaveLength(3)
+  })
+
+  it('CA10: limite do dia: nada sai, a linha leva o motivo, a conversa passa e a notificação não leva a mensagem', async () => {
+    const passa = async (options: Options) => {
+      const h = harness({ bindings: [atendimentoDe(MARINA)], ...options })
+      const primeiroAgente = h.state.agents[0]
+      if (primeiroAgente) primeiroAgente.name = 'Vendas da loja'
+      await h.receive(h.mensagem('m1', { chatId: MARINA, text: 'quero o preço' }), 'Marina Alves')
+      return h
+    }
+    const h = await passa({ history: enviosDeHoje(80) })
+    expect(h.scheduler()?.pending(MARINA)).toBeNull()
+    await h.advance(MINUTE)
+    expect(h.sent).toEqual([])
+    expect(h.replies).toEqual([])
+    expect(h.history.at(-1)).toEqual({ at: new Date(START).toISOString(), chatId: MARINA, agentId: 'ag-1', action: 'rate-limited', motivo: 'dia' })
+    expect((await h.service.runtime())[MARINA]?.handedOffAt).not.toBeNull()
+    expect(h.notices).toEqual([{ chatId: MARINA, title: 'Marina Alves', body: 'Limite do dia atingido. Vendas da loja passou a conversa com Marina Alves para você.' }])
+    expect(JSON.stringify(h.notices)).not.toContain('preço')
+
+    const bloqueado = await passa({ history: enviosDeHoje(80), locked: true })
+    expect(bloqueado.notices.map((notice) => notice.title)).toEqual(['Meeting Scribe'])
+
+    const geral = await passa({ history: enviosDeHoje(0, 30) })
+    const conversa = await passa({ history: enviosDeHoje(0, 1, () => MARINA), bindings: [atendimentoDe(MARINA, { maxPerHour: 1 })] })
+    const silencio = await passa({ ritmo: { quiet: { enabled: true, start: '09:00', end: '11:00' } } })
+    expect([geral, conversa, silencio].map((item) => item.notices[0]?.body.split('.')[0])).toEqual(['Limite geral da hora atingido', 'Limite da conversa na hora atingido', 'Horário de silêncio'])
+    expect(silencio.history.at(-1)).toMatchObject({ action: 'out-of-hours', motivo: 'silencio' })
+  })
+
+  it('CA11: uma notificação por conversa e motivo a cada hora; a linha no máximo a cada 10 min', async () => {
+    const h = harness({ bindings: [atendimentoDe(MARINA), atendimentoDe(BETO)], history: enviosDeHoje(80) })
+    const seed = h.history.length
+    const marina = async (id: string) => h.receive(h.mensagem(id, { chatId: MARINA }), 'Marina Alves')
+    await marina('m1')
+    for (const minuto of [5, 20, 59]) {
+      h.setNow(START + minuto * MINUTE)
+      await marina(`m-${minuto}`)
+    }
+    expect(h.notices).toHaveLength(1)
+    expect(h.history.slice(seed).map((entry) => Date.parse(entry.at))).toEqual([START, START + 20 * MINUTE, START + 59 * MINUTE])
+    h.setNow(START + 60 * MINUTE)
+    await marina('m-60')
+    expect(h.notices).toHaveLength(2)
+    await h.receive(h.mensagem('b1', { chatId: BETO }), 'Beto')
+    expect(h.notices).toHaveLength(3)
+    h.ritmo.quiet = { enabled: true, start: '09:00', end: '12:00' }
+    await marina('m-silencio')
+    expect(h.notices).toHaveLength(4)
+    expect(h.notices.at(-1)?.body).toMatch(/^Horário de silêncio\./)
+  })
+
+  it('CA12: silêncio só no "Responder sozinho", na chegada e no vencimento; o horário da conversa continua sem notificação', async () => {
+    const quiet = { enabled: true, start: '22:00', end: '07:00' }
+    const h = harness({ ritmo: { quiet } })
+    h.setNow(at(23, 30))
+    await h.receive(h.mensagem('m1'))
+    expect(h.scheduler()?.pending(ANA)).toBeNull()
+    expect(h.history).toEqual([{ at: new Date(at(23, 30)).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'out-of-hours', motivo: 'silencio' }])
+    expect(h.notices).toHaveLength(1)
+    h.setNow(at(7, 0, 24))
+    await h.receive(h.mensagem('m2'))
+    expect(h.scheduler()?.pending(ANA)).not.toBeNull()
+
+    const rascunho = harness({ ritmo: { quiet }, bindings: [atendimentoDe(ANA, { mode: 'draft' })] })
+    rascunho.setNow(at(23, 30))
+    await rascunho.receive(rascunho.mensagem('m1'))
+    await rascunho.advance(0)
+    expect(rascunho.actions()).toEqual(['drafted'])
+    expect(rascunho.notices).toEqual([])
+
+    const vence = harness({ ritmo: { quiet }, timeScale: 1, bindings: [atendimentoDe(ANA, { ritmo: 'proprio', delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    vence.setNow(at(21, 59))
+    await vence.receive(vence.mensagem('m1'))
+    await vence.advance(3 * MINUTE)
+    expect(vence.replies).toHaveLength(1)
+    expect(vence.calls).toEqual([])
+    expect(vence.history).toEqual([{ at: new Date(at(22, 1)).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'out-of-hours', motivo: 'silencio' }])
+
+    const horario = harness({ bindings: [atendimentoDe(ANA, { hours: { days: [0], start: '08:00', end: '09:00' } })] })
+    await horario.receive(horario.mensagem('m1'))
+    expect(horario.history).toEqual([{ at: new Date(START).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'out-of-hours' }])
+    expect(horario.notices).toEqual([])
+  })
+
+  it('CA14: a proposta enviada com o clique sai inteira, sem lida, presença nem espera; agentSend só no envio das partes', async () => {
+    const texto = `${'a'.repeat(299)}.\n\n${'b'.repeat(299)}.`
+    expect(texto).toHaveLength(602)
+    const h = harness({ timeScale: 1, bindings: [atendimentoDe(ANA, { mode: 'draft', typing: true, ritmo: 'proprio' })], outcome: { acao: 'responder', texto } })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(MINUTE)
+    const antes = h.now()
+    const timers = h.timers.size
+    expect(await h.service.draftSend(1, { chatId: ANA, text: texto, clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    expect(h.clicks.map((click) => click.request.text)).toEqual([texto])
+    expect(h.calls).toEqual([])
+    expect(h.now()).toBe(antes)
+    expect(h.timers.size).toBe(timers)
+    const source = readFileSync(resolve(import.meta.dirname, '../src/main/whatsapp/atendimento/service.ts'), 'utf8')
+    expect(source.match(/\.agentSend\(/g)).toHaveLength(1)
+    const index = source.indexOf('.agentSend(')
+    expect(index).toBeGreaterThan(source.indexOf('for (const [index, part] of parts.entries())'))
+    expect(index).toBeGreaterThan(source.indexOf('async function respond('))
+    expect(index).toBeLessThan(source.indexOf('async function onMine('))
+  })
+
+  it('CA15: bloqueado, a sequência é a mesma e as janelas não são avisadas', async () => {
+    const { h, box } = caso({ locked: true })
+    box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(60_000)
+    expect(kinds(h)).toEqual(['markRead:m1', 'composing', 'paused', 'send:Temos sim.', 'composing', 'paused', 'send:Entrega em 5 dias.'])
+    expect(h.changed).toEqual([])
+  })
+
+  it('CA16: na escala do smoke, as esperas da sequência caem 60 vezes; janelas, notificação e pausa não', async () => {
+    const { h, box } = caso({ timeScale: 1 / 60 })
+    box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+    await h.receive(box.msgs[0] as WhatsAppMessage)
+    await h.advance(5000)
+    const t = instantes(h)
+    expect(t[0]).toBe(START + Math.round(RAPIDO_MS / 60))
+    // Leitura 1.250 → 21; "digitando…" 2.000 → 33; pausa 1.000 → 17; "digitando…" 2.700 → 45.
+    expect(t.slice(1).map((value, i) => value - (t[i] ?? 0))).toEqual([21, 33, 0, 17, 45, 0])
+    // A janela da hora não encolhe: aos 59 min a conversa ainda está no limite de 1.
+    h.setNow(START + 59 * MINUTE)
+    expect(h.scheduler()?.limitReason(ANA, 1, { maxPerHour: 30, maxPerDay: 80 })).toBe('conversa-hora')
+    h.setNow(START + 60 * MINUTE + 1000)
+    expect(h.scheduler()?.limitReason(ANA, 1, { maxPerHour: 30, maxPerDay: 80 })).toBeNull()
+    // A pausa de "Pausar quando eu responder" continua em minutos inteiros.
+    await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Eu sigo daqui' }))
+    expect(h.paused).toEqual([{ chatId: ANA, iso: new Date(h.now() + 60 * MINUTE).toISOString() }])
+
+    // O intervalo de 60 min da notificação também não encolhe.
+    const n = harness({ timeScale: 1 / 60, bindings: [atendimentoDe(MARINA)], history: enviosDeHoje(80) })
+    await n.receive(n.mensagem('m1', { chatId: MARINA }), 'Marina Alves')
+    n.setNow(START + 59 * MINUTE)
+    await n.receive(n.mensagem('m2', { chatId: MARINA }), 'Marina Alves')
+    expect(n.notices).toHaveLength(1)
+    n.setNow(START + 60 * MINUTE)
+    await n.receive(n.mensagem('m3', { chatId: MARINA }), 'Marina Alves')
+    expect(n.notices).toHaveLength(2)
+  })
+
+  /** Devolução 1: a primeira parte fica presa no envio até `release`; as outras saem na hora. */
+  function presoNaPrimeira(options: Options = {}, binding: Partial<AtendimentoBinding> = {}) {
+    const box: { msgs: WhatsAppMessage[]; release: () => void; enviados: string[]; count: number } = { msgs: [], release: () => undefined, enviados: [], count: 0 }
+    let n = 0
+    const h = harness({
+      timeScale: 1,
+      ritmo: { markRead: false, split: true },
+      bindings: [atendimentoDe(ANA, { ritmo: 'proprio', delayMinSeconds: 5, delayMaxSeconds: 5, typing: false, ...binding })],
+      outcome: () => ({ acao: 'responder', texto: ++n === 1 ? 'A.\n\nB.\n\nC.' : 'X.' }),
+      agentSend: async (_proof, _chatId, text) => {
+        const call = ++box.count
+        if (call === 1) await new Promise<void>((done) => (box.release = done))
+        box.enviados.push(text)
+        return { ok: true, id: `env-${call}` }
+      },
+      ...options,
+    })
+    return { h, box }
+  }
+
+  it('devolução 1: a resposta nova que começa com a parte 1 da anterior saindo corta as partes seguintes dela', async () => {
+    const { h, box } = presoNaPrimeira()
+    await h.receive(h.mensagem('m1'))
+    // Vence em 5 s e digita a parte 1 por 2 s; a pessoa escreve antes da parte 1 (m2 vence em 11 s).
+    await h.advance(6000)
+    await h.receive(h.mensagem('m2'))
+    await h.advance(1000)
+    expect(box.count).toBe(1)
+    // 12 s: m2 venceu com a parte 1 ainda saindo.
+    await h.advance(5000)
+    box.release()
+    await h.advance(60_000)
+    expect(box.enviados).toEqual(['A.', 'X.'])
+    expect(h.actions()).toContain('cancelled')
+  })
+
+  it('devolução 1: a pessoa escrevendo com a parte 1 saindo deixa a parte ir e corta as seguintes, com o motivo', async () => {
+    const { h, box } = presoNaPrimeira()
+    await h.receive(h.mensagem('m1'))
+    await h.advance(7000)
+    expect(box.count).toBe(1)
+    await h.receive(h.mensagem('m2'))
+    box.release()
+    // Antes de m2 vencer: só a parte 1 saiu e o resto foi cortado.
+    await h.advance(4000)
+    expect(box.enviados).toEqual(['A.'])
+    expect(h.history.find((entry) => entry.action === 'cancelled')).toMatchObject({ reason: 'a pessoa escreveu no meio; o resto da resposta não saiu' })
+    expect((await h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+    await h.advance(60_000)
+    expect(box.enviados).toEqual(['A.', 'X.'])
+  })
+
+  it('devolução 1: mensagem minha com a parte 1 saindo corta as seguintes mesmo com a pausa em 0, sem "digitando…" depois', async () => {
+    const { h, box } = presoNaPrimeira({}, { typing: true, pauseOnMyReplyMinutes: 0 })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(7000)
+    expect(box.count).toBe(1)
+    await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+    const depois = h.calls.length
+    box.release()
+    await h.advance(60_000)
+    expect(box.enviados).toEqual(['A.'])
+    expect(h.calls.slice(depois)).toEqual([])
+    expect(h.paused).toEqual([])
+    expect(h.actions()).toEqual(['sent', 'cancelled'])
+  })
+
+  it('CA17: depois do "Retomar agora", a mensagem seguinte é agendada com o atraso do ritmo que vale', async () => {
+    const casos: [Partial<AtendimentoBinding>, number][] = [
+      [{ ritmo: 'padrao' }, RAPIDO_MS],
+      [{ ritmo: 'proprio', delayMinSeconds: 7, delayMaxSeconds: 7 }, 7000],
+    ]
+    for (const [binding, esperado] of casos) {
+      const h = harness({ timeScale: 1, ritmo: { preset: 'rapido' }, bindings: [atendimentoDe(ANA, binding)] })
+      await h.receive(h.mensagem('eu-1', { fromMe: true }))
+      expect(primeiro(h.state).pausedUntil).not.toBeNull()
+      expect((await h.service.resume({ chatId: ANA })).ok).toBe(true)
+      expect(primeiro(h.state).pausedUntil).toBeNull()
+      expect(h.actions()).toEqual(['paused', 'resumed'])
+      await h.receive(h.mensagem('m1'))
+      expect((h.scheduler()?.pending(ANA)?.dueAt ?? 0) - h.now()).toBe(esperado)
+    }
   })
 })
 

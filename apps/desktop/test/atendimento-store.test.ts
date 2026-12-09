@@ -11,6 +11,7 @@ import { CHATS_DIR, createFileChatStore } from '../src/main/chat/store'
 import { createAtendimentoLog } from '../src/main/whatsapp/atendimento/log'
 import { createAtendimentoStore } from '../src/main/whatsapp/atendimento/store'
 import { ATENDIMENTO_LOG_MAX, type AtendimentoAgentSaveResult, type AtendimentoBindingSaveResult, type AtendimentoLogEntry, type AtendimentoResult } from '../src/shared/atendimento'
+import { atendimentoLogEntrySchema } from '../src/shared/atendimento-schema'
 import { INVOKE_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 
 const NOW = Date.parse('2026-11-23T15:00:00.000Z')
@@ -252,6 +253,21 @@ describe('histórico do atendimento', () => {
     expect(await log.append({ ...evento(1), action: 'replied' } as unknown as AtendimentoLogEntry)).toBe(false)
     writeFileSync(join(dir, 'atendimento-log.jsonl'), `não é json\n${JSON.stringify(evento(2))}\n`)
     expect(await createAtendimentoLog({ dir }).read()).toEqual([evento(2)])
+  })
+
+  it('contrato 204, CA13: a linha aceita o motivo do limite ou do silêncio; a antiga, sem motivo, abre igual', async () => {
+    const base = { at: new Date(NOW).toISOString(), chatId: CHAT, agentId: 'id-1' }
+    const limite = { ...base, action: 'rate-limited', motivo: 'geral-hora' }
+    const antiga = { ...base, action: 'rate-limited' }
+    expect(atendimentoLogEntrySchema.safeParse(limite).success).toBe(true)
+    expect(atendimentoLogEntrySchema.safeParse(antiga).success).toBe(true)
+    expect(atendimentoLogEntrySchema.safeParse({ ...base, action: 'rate-limited', motivo: 'outro' }).success).toBe(false)
+    const dir = mkdtempSync(join(tmpdir(), 'atendimento-log-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'atendimento-log.jsonl'), `${JSON.stringify(antiga)}\n${JSON.stringify({ ...base, action: 'out-of-hours', motivo: 'silencio' })}\n`)
+    const lidos = await createAtendimentoLog({ dir }).read()
+    expect(lidos).toEqual([antiga, { ...base, action: 'out-of-hours', motivo: 'silencio' }])
+    expect(Object.keys(lidos[0] ?? {})).not.toContain('motivo')
   })
 })
 

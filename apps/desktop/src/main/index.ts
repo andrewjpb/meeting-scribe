@@ -1642,6 +1642,8 @@ function createAppServices(userData: string): AppServices {
       lastMessages: (chatId, max) => whatsapp.lastMessages(chatId, max),
       agentSend: (proof, chatId, text) => whatsapp.agentSend(proof, chatId, text),
       agentPresence: (chatId, state) => whatsapp.agentPresence(chatId, state),
+      // Contrato 204: a "lida" das mensagens que entraram na resposta automática (só o atendimento chama).
+      agentMarkRead: (chatId, ids) => whatsapp.agentMarkRead(chatId, ids),
       clickSend: (senderId, request, onText) => whatsapp.send(senderId, request, onText),
       ownerName: () => whatsapp.status().me?.name ?? null,
       transcript: (chatId, messageId) => whatsapp.savedTranscript(chatId, messageId),
@@ -1674,8 +1676,11 @@ function createAppServices(userData: string): AppServices {
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
     },
     mediaEnabled: assistantMediaEnabled,
-    // Contrato 202 (D13): só no smoke o atraso passa em 1/60 do tempo.
+    // Contrato 202 (D13): só no smoke o atraso passa em 1/60 do tempo (contrato 204: a leitura, o "digitando…" e a
+    // pausa entre partes também).
     timeScale: smoke ? ATENDIMENTO_SMOKE_TIME_SCALE : 1,
+    // Contrato 204: o ritmo padrão das Configurações, lido a cada mensagem e a cada passo.
+    ritmo: async () => (await settings.get()).whatsappRitmo,
     ...devLog,
   })
   atendimentoRef.current = atendimentoService
