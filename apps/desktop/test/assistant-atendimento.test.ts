@@ -457,10 +457,11 @@ describe('contrato 153: instrução, fonte, abrir e canal', () => {
     expect(index).toContain("handle('scribe:chat-action-atendimento', appOrigin, (_event, request) => chatActions.atendimento(request)")
     // O aviso ao serviço é o mesmo dos canais `scribe:atendimento-*`; o das janelas, só com o app desbloqueado e sem conteúdo.
     expect(index).toContain("atendimentoService.stateChanged(state)\n        if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)")
-    // O cartão gravado (feito, com falha) passa no esquema de persistência; um modo no cartão não.
+    // O cartão gravado (feito, com falha) passa no esquema de persistência. Contrato 224 (D11): uma chave desconhecida
+    // (aqui, `mode`) também passa e fica no cartão.
     expect(chatActionSchema.safeParse(card({ status: 'done', agentId: 'ag-1', bound: true, result: ATENDIMENTO_AGENTE_MARCADO_TEXT })).success).toBe(true)
     expect(chatActionSchema.safeParse(card({ status: 'failed', agentId: 'ag-1', error: ATENDIMENTO_MARCAR_FALHOU_TEXT })).success).toBe(true)
-    expect(chatActionSchema.safeParse({ ...card(), mode: 'auto' }).success).toBe(false)
+    expect(chatActionSchema.safeParse({ ...card(), mode: 'auto' }).data).toMatchObject({ mode: 'auto' })
   })
 })
 

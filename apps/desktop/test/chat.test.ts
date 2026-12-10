@@ -18,7 +18,7 @@ import { claudeEnv } from '../src/main/claude-cli/locate'
 import type { ClaudeChild, SpawnClaude, SpawnOptions } from '../src/main/claude-cli/translator'
 import { CHAT_CORPUS_DIR, CHAT_INDEX_FILE, CHAT_SCOPE_DIR, corpusFileName, createChatCorpus, meetingCorpusMarkdown, scopeMeetingIds } from '../src/main/chat/corpus'
 import { CHAT_LEAVE_MS, createChatService, MEDIA_ACTION_REFUSAL } from '../src/main/chat/service'
-import { CHATS_DIR, createFileChatStore } from '../src/main/chat/store'
+import { chatScopeSchema, CHATS_DIR, createFileChatStore } from '../src/main/chat/store'
 import { createFileNotesStore } from '../src/main/meetings/notes'
 import { createMeetingsService } from '../src/main/meetings/service'
 import { createFileMeetingsStore } from '../src/main/meetings/store'
@@ -548,6 +548,38 @@ describe('conversas salvas (CA6)', () => {
     expect(await store.get('copia')).toBeNull()
     expect(await store.get('../a')).toBeNull()
     await expect(store.save({ ...chat('x', null), id: '../fora' })).rejects.toThrow()
+  })
+
+  it('contrato 224 (CA4 e CA11): chave desconhecida nos cartões, na mensagem, no escopo e no topo não some da lista nem da regravação', async () => {
+    const FUTURO = { a: 1 }
+    const quando = at('2026-11-15T10:00:00')
+    const atendimento = { id: 'a1', status: 'proposed', result: null, kind: 'atendimento-agente-criar', nome: 'Atendente', regras: 'r', tom: '', nunca: '', modelo: 'haiku', chat: null, bind: false, avisos: [], atendidaPor: null, agentId: null, bound: false, modo: 'draft', identificar: false, aceiteRiscoEm: null, error: null, futuro: FUTURO }
+    const triagem = { id: 'a2', status: 'proposed', result: null, kind: 'triagem-agente', acao: 'criar', agente: null, tarefa: null, pedido: { instrucoes: null, esperaSeg: null, grupos: null }, permissoes: [], instrucoesPreview: '', avisos: [], error: null, futuro: FUTURO }
+    const pergunta = { role: 'user', text: 'pedido', at: quando, futuro: FUTURO }
+    const resposta = { role: 'assistant', text: 'Proposta', at: quando, actions: [atendimento, triagem] }
+    const gravada = { id: 'fut', meetingId: null, title: 'Do futuro', createdAt: quando, messages: [pergunta, resposta], scope: { kind: 'all', futuro: FUTURO }, model: null, thinkMore: false, futuro: FUTURO }
+    mkdirSync(join(dir, CHATS_DIR), { recursive: true })
+    writeFileSync(join(dir, CHATS_DIR, 'fut.json'), JSON.stringify(gravada))
+    const store = createFileChatStore({ dir })
+    expect((await store.list()).map((item) => item.id)).toEqual(['fut'])
+    const nova = { role: 'user' as const, text: 'mais uma', at: at('2026-11-15T10:05:00') }
+    expect(await store.mutate('fut', (current) => (current ? { ...current, messages: [...current.messages, nova] } : null))).not.toBeNull()
+    const disco = JSON.parse(readFileSync(join(dir, CHATS_DIR, 'fut.json'), 'utf8')) as Omit<typeof gravada, 'messages'> & { messages: Record<string, unknown>[] }
+    expect(disco.futuro).toEqual(FUTURO)
+    expect(disco.scope).toEqual({ kind: 'all', futuro: FUTURO })
+    expect(disco.messages[0]).toEqual(pergunta)
+    expect(disco.messages[1]?.actions).toEqual([atendimento, triagem])
+    expect(disco.messages).toHaveLength(3)
+    // Contrato 224 (adendo 1, CA11): o escopo entregue só com as chaves conhecidas passa no esquema estrito dos canais; a
+    // regravação com o escopo trocado pelo entregue (como no `send` do serviço) mantém a chave no arquivo.
+    const entregue = await store.get('fut')
+    expect(entregue?.scope).toEqual({ kind: 'all' })
+    expect(chatScopeSchema.safeParse({ ...entregue?.scope }).success).toBe(true)
+    expect((await store.mutate('fut', (current) => (current && entregue ? { ...current, scope: entregue.scope } : null)))?.scope).toEqual({ kind: 'all' })
+    expect((JSON.parse(readFileSync(join(dir, CHATS_DIR, 'fut.json'), 'utf8')) as typeof gravada).scope).toEqual({ kind: 'all', futuro: FUTURO })
+    // Valor inválido num campo conhecido do cartão continua ignorando a conversa.
+    writeFileSync(join(dir, CHATS_DIR, 'ruim.json'), JSON.stringify({ ...gravada, id: 'ruim', messages: [pergunta, { ...resposta, actions: [{ ...triagem, acao: 'apagar' }] }] }))
+    expect(await store.get('ruim')).toBeNull()
   })
 })
 

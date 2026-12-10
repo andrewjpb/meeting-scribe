@@ -17,6 +17,7 @@ import { buildReplyPrompt, REPLY_FIXED_RULES } from '../src/main/whatsapp/atendi
 import { createAtendimentoStore } from '../src/main/whatsapp/atendimento/store'
 import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoAgent, type AtendimentoBinding } from '../src/shared/atendimento'
 import { atendimentoAgentTestRequestSchema } from '../src/shared/atendimento-schema'
+import { agentInputSchema } from '../src/shared/automations-schema'
 import { AGENT_TEMPLATE_IDS_ATENDIMENTO, AGENT_TEMPLATE_IDS_AUTOMACOES, AGENT_TONE_MAX, TRIAGEM_TEMPLATE, type AgentInput } from '../src/shared/automations'
 import { CHARACTERS } from '../src/shared/personagens'
 
@@ -472,5 +473,52 @@ describe('o espelho do agents.json (contrato 222, CA1 e CA11)', () => {
     } finally {
       aviso.mockRestore()
     }
+  })
+})
+
+describe('chave desconhecida no agents.json (contrato 224, CA1, CA2 e CA6)', () => {
+  const FUTURO = { a: 1 }
+  const doFuturo = { ...agente031, futuro: FUTURO, scope: { ...agente031.scope, futuro: FUTURO }, output: { ...agente031.output, futuro: FUTURO } }
+  const lidoDe = (lista: Record<string, unknown>[]): Record<string, unknown> | undefined => lista.find((agent) => agent.id === 'ag-antigo')
+
+  it('CA1: o agente com a chave no topo, no escopo e na saída aparece; salvar outro mantém as três no arquivo e no espelho', async () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, AGENTS_FILE), JSON.stringify({ version: 1, agents: [doFuturo] }))
+    expect((await agentsStore(dir).list()).map((agent) => agent.id)).toEqual(['ag-antigo'])
+    expect((await agentsStore(dir).save({ ...pedidoValido, name: 'Outro' })).ok).toBe(true)
+    expect(agentsNoDisco(dir).map((agent) => agent.id)).toEqual(['ag-antigo', 'ag-1'])
+    expect(lidoDe(agentsNoDisco(dir))).toEqual(doFuturo)
+    const espelho = JSON.parse(readFileSync(join(dir, AGENTS_ESPELHO_FILE), 'utf8')) as { agents: Record<string, unknown>[] }
+    expect(lidoDe(espelho.agents)).toEqual(doFuturo)
+  })
+
+  it('CA2 e CA9 (adendo 1): o agente listado sai sem as chaves e vira pedido válido; editado, fica na lista; o outro guarda as três', async () => {
+    const dir = tempDir()
+    const intocado = { ...doFuturo, id: 'ag-2', name: 'Intocado' }
+    writeFileSync(join(dir, AGENTS_FILE), JSON.stringify({ version: 1, agents: [doFuturo, intocado] }))
+    const store = agentsStore(dir)
+    const listado = (await store.list()).find((agent) => agent.id === 'ag-antigo')
+    if (!listado) throw new Error('o agente não foi listado')
+    expect(listado).toEqual(agente031)
+    expect(await store.get('ag-antigo')).toEqual(agente031)
+    // O que a tela faz para editar (`toInput`), duplicar e testar: o agente listado sem as datas.
+    const { createdAt: _createdAt, updatedAt: _updatedAt, ...pedido } = listado
+    expect(agentInputSchema.safeParse({ ...pedido }).success).toBe(true)
+    expect(agentInputSchema.safeParse({ ...pedido, id: null, name: 'Cópia' }).success).toBe(true)
+    expect((await store.save({ ...pedido, description: 'Editado.' })).ok).toBe(true)
+    expect((await agentsStore(dir).list()).map((agent) => [agent.id, agent.description])).toEqual([
+      ['ag-antigo', 'Editado.'],
+      ['ag-2', agente031.description],
+    ])
+    expect(agentsNoDisco(dir).find((agent) => agent.id === 'ag-2')).toEqual(intocado)
+    const espelho = JSON.parse(readFileSync(join(dir, AGENTS_ESPELHO_FILE), 'utf8')) as { agents: Record<string, unknown>[] }
+    expect(espelho.agents.find((agent) => agent.id === 'ag-2')).toEqual(intocado)
+  })
+
+  it('CA6: valor inválido num campo conhecido continua tirando o agente da lista', async () => {
+    const dir = tempDir()
+    const agents = [{ ...doFuturo, model: 'gpt-9' }, { ...agente031, id: 'ag-2', name: 'Outro', scope: { kind: 'nenhum' } }, { ...agente031, id: 'ag-3', name: 'Terceiro' }]
+    writeFileSync(join(dir, AGENTS_FILE), JSON.stringify({ version: 1, agents }))
+    expect((await agentsStore(dir).list()).map((agent) => agent.id)).toEqual(['ag-3'])
   })
 })

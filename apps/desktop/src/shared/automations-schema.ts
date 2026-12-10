@@ -65,6 +65,11 @@ export const agentOutputSchema = z
   })
   .strict()
 
+// Contrato 224 (D11): no arquivo, o escopo e a saída guardam a chave que uma versão mais nova gravou; o formulário e as
+// tarefas continuam com os estritos.
+const agentScopeFileSchema = agentScopeSchema.passthrough()
+const agentOutputFileSchema = agentOutputSchema.passthrough()
+
 const agentFields = {
   name: z.string().trim().min(1).max(AGENT_NAME_MAX).refine(oneLine),
   description: z.string().trim().max(AGENT_DESCRIPTION_MAX),
@@ -92,9 +97,26 @@ const agentFields = {
 
 export const agentInputSchema = z.object({ id: automationIdSchema.nullable(), ...agentFields }).strict()
 // Contrato 210: no arquivo, um id fora da lista ou um Jeito inválido tira só o campo, nunca o agente (adendo 2).
-export const agentSchema = z
+/** O agente do arquivo sem chave a mais: a base do `agentSchema` e a forma conferida contra o tipo `Agent`. */
+const agentStrictSchema = z
   .object({ id: automationIdSchema, ...agentFields, character: agentFields.character.catch(undefined), fromTemplate: agentFields.fromTemplate.catch(undefined), tone: agentFields.tone.catch(undefined), createdAt: isoDate, updatedAt: isoDate })
   .strict()
+// Contrato 224 (D11): chave desconhecida (de uma versão mais nova) não derruba o agente e volta ao arquivo na regravação.
+export const agentSchema = agentStrictSchema.extend({ scope: agentScopeFileSchema, output: agentOutputFileSchema }).passthrough()
+
+/** As chaves de `objeto` que estão em `shape`. */
+const soConhecidas = <T extends object>(objeto: T, shape: object): T => Object.fromEntries(Object.entries(objeto).filter(([chave]) => Object.hasOwn(shape, chave))) as T
+
+/**
+ * Contrato 224 (adendo 1): o agente lido do arquivo como o store entrega ao app, só com as chaves que esta versão conhece
+ * (no topo, no escopo e na saída). A chave desconhecida fica no store, para a regravação; fora dele, um pedido feito a
+ * partir do agente listado (editar, duplicar, testar) bateria no `agentInputSchema`, que a recusa.
+ */
+export const agenteConhecido = (agent: Agent): Agent => ({
+  ...soConhecidas(agent, agentStrictSchema.shape),
+  scope: soConhecidas(agent.scope, agentScopeSchema.shape),
+  output: soConhecidas(agent.output, agentOutputSchema.shape),
+})
 
 const timeSchema = z.string().regex(TIME_PATTERN)
 
@@ -252,7 +274,7 @@ export const runSchema = z
 
 // O tipo escrito à mão e o que o esquema produz têm que ser o mesmo.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
-const agentMatches: Same<z.infer<typeof agentSchema>, Agent> = true
+const agentMatches: Same<z.infer<typeof agentStrictSchema>, Agent> = true
 const agentInputMatches: Same<z.infer<typeof agentInputSchema>, AgentInput> = true
 const taskMatches: Same<z.infer<typeof taskSchema>, ScheduledTask> = true
 const taskInputMatches: Same<z.infer<typeof taskInputSchema>, TaskInput> = true

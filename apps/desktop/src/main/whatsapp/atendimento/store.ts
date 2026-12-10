@@ -21,6 +21,7 @@ import {
   type AtendimentoState,
 } from '../../../shared/atendimento'
 import {
+  atendimentoAgenteConhecido,
   atendimentoAgentInputSchema,
   atendimentoBindingInputSchema,
   atendimentoChatIdSchema,
@@ -28,6 +29,7 @@ import {
   atendimentoFileSchema,
   atendimentoIdRequestSchema,
   atendimentoPauseAllRequestSchema,
+  atendimentoVinculoConhecido,
 } from '../../../shared/atendimento-schema'
 
 export interface AtendimentoStore {
@@ -62,6 +64,15 @@ const nameKey = (name: string): string => name.trim().toLocaleLowerCase('pt-BR')
 
 const falha = (error: AtendimentoError): AtendimentoFailure => ({ ok: false, error })
 
+/** As chaves do topo do `atendimento.json` que esta versão grava. */
+const CHAVES_DO_ARQUIVO = new Set(['version', 'agents', 'bindings', 'pausedAll', 'riskAcceptedAt'])
+
+/**
+ * Contrato 224 (adendo 1): o estado como sai do store, com agentes e vínculos só com as chaves conhecidas. O cache guarda
+ * o que veio do arquivo, e a chave desconhecida volta a ele nos itens que a mutação não trocou.
+ */
+const entregue = (state: AtendimentoState): AtendimentoState => ({ ...state, agents: state.agents.map(atendimentoAgenteConhecido), bindings: state.bindings.map(atendimentoVinculoConhecido) })
+
 const vazio = (): AtendimentoState => ({ agents: [], bindings: [], pausedAll: false, riskAcceptedAt: null })
 
 type Passo<T> = { ok: true; value: T } | AtendimentoFailure
@@ -70,6 +81,8 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
   const file = join(dir, ATENDIMENTO_FILE)
   let queue: Promise<unknown> = Promise.resolve()
   let cache: AtendimentoState | null = null
+  /** Contrato 224 (D11): as chaves do topo do arquivo que esta versão não conhece; voltam ao arquivo em cada gravação. */
+  let desconhecidas: Record<string, unknown> = {}
 
   const serial = <T>(task: () => Promise<T>): Promise<T> => {
     const run = queue.then(task, task)
@@ -81,7 +94,7 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
   async function write(state: AtendimentoState): Promise<void> {
     await mkdir(dir, { recursive: true })
     const temp = `${file}.tmp-${process.pid}-${randomUUID()}`
-    await writeFile(temp, `${JSON.stringify({ version: ATENDIMENTO_VERSION, ...state }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    await writeFile(temp, `${JSON.stringify({ ...desconhecidas, version: ATENDIMENTO_VERSION, ...state }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     await rename(temp, file)
     cache = state
   }
@@ -109,6 +122,7 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
     if (content.success) {
       const { agents, bindings, pausedAll, riskAcceptedAt } = content.data
       cache = { agents, bindings, pausedAll, riskAcceptedAt }
+      desconhecidas = Object.fromEntries(Object.entries(content.data).filter(([key]) => !CHAVES_DO_ARQUIVO.has(key)))
       return cache
     }
     // Nunca sobrescrever o inválido: sem o `rename`, a leitura falha e nada é gravado por cima.
@@ -126,13 +140,13 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
       const result = fn(draft, stamp())
       if (!result.ok) return result
       await write(draft)
-      const out = structuredClone({ value: result.value, state: draft })
+      const out = structuredClone({ value: result.value, state: entregue(draft) })
       return { ok: true, value: out.value, state: out.state }
     })
   }
 
   return {
-    state: () => serial(async () => structuredClone(await load())),
+    state: () => serial(async () => structuredClone(entregue(await load()))),
 
     saveAgent: async (input) => {
       const parsed = atendimentoAgentInputSchema.safeParse(input)

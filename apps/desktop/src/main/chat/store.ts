@@ -142,40 +142,61 @@ export const chatMetaSchema = z.object({
   consulted: z.array(meetingIdSchema).max(CHAT_STEPS_MAX),
 })
 
-export const chatScopeSchema = z
-  .object({
-    kind: z.enum(CHAT_SCOPE_KINDS),
-    meetingIds: z.array(meetingIdSchema).max(CHAT_SCOPE_MEETINGS_MAX).optional(),
-    // Contrato 24: conversas do WhatsApp no escopo, em qualquer tipo.
-    whatsappChats: z.array(z.string().regex(WHATSAPP_CHAT_ID_PATTERN)).max(WHATSAPP_SCOPE_CHATS_MAX).optional(),
-    whatsappDays: z
-      .number()
-      .int()
-      .refine((days) => (WHATSAPP_SCOPE_DAYS as readonly number[]).includes(days))
-      .optional(),
-    // Contrato 25: o modo do WhatsApp e as fontes desligadas.
-    whatsappMode: z.enum(CHAT_WHATSAPP_MODES).optional(),
-    sources: z.partialRecord(z.enum(CHAT_SOURCE_KINDS), z.boolean()).optional(),
-    // Contrato 21: os servidores MCP desligados nesta conversa.
-    mcpOff: z
-      .array(z.string().regex(/^(app:[\w-]{1,64}|cli:[^\n]{1,200})$/))
-      .max(MCP_SERVERS_MAX * 2)
-      .optional(),
-  })
-  .strict()
-  // Só "Reuniões escolhidas" leva a lista; as conversas do WhatsApp vão em qualquer escopo. "Só estas conversas"
-  // sem nenhuma escolhida guarda o modo; com conversas, o modo fica implícito (como no contrato 24). Das fontes,
-  // só as desligadas ficam (contrato 76: da Redes, que começa desligada, só o `true`).
-  .transform((scope): ChatScope => {
-    const base: ChatScope = scope.kind === 'meetings' ? { kind: scope.kind, meetingIds: [...new Set(scope.meetingIds ?? [])] } : { kind: scope.kind }
-    const chats = [...new Set(scope.whatsappChats ?? [])]
-    const mode = chatWhatsAppModeOf({ whatsappMode: scope.whatsappMode, whatsappChats: chats })
-    const days = scope.whatsappDays ?? WHATSAPP_DEFAULT_SCOPE_DAYS
-    const whatsapp: Partial<ChatScope> = mode === 'recent' ? {} : chats.length ? { whatsappChats: chats, whatsappDays: days } : { whatsappMode: 'chosen', whatsappDays: days }
-    const sources = chatSourcesToKeep(scope.sources)
-    const mcpOff = [...new Set(scope.mcpOff ?? [])]
-    return { ...base, ...whatsapp, ...(Object.keys(sources).length ? { sources } : {}), ...(mcpOff.length ? { mcpOff } : {}) }
-  })
+const chatScopeFields = {
+  kind: z.enum(CHAT_SCOPE_KINDS),
+  meetingIds: z.array(meetingIdSchema).max(CHAT_SCOPE_MEETINGS_MAX).optional(),
+  // Contrato 24: conversas do WhatsApp no escopo, em qualquer tipo.
+  whatsappChats: z.array(z.string().regex(WHATSAPP_CHAT_ID_PATTERN)).max(WHATSAPP_SCOPE_CHATS_MAX).optional(),
+  whatsappDays: z
+    .number()
+    .int()
+    .refine((days) => (WHATSAPP_SCOPE_DAYS as readonly number[]).includes(days))
+    .optional(),
+  // Contrato 25: o modo do WhatsApp e as fontes desligadas.
+  whatsappMode: z.enum(CHAT_WHATSAPP_MODES).optional(),
+  sources: z.partialRecord(z.enum(CHAT_SOURCE_KINDS), z.boolean()).optional(),
+  // Contrato 21: os servidores MCP desligados nesta conversa.
+  mcpOff: z
+    .array(z.string().regex(/^(app:[\w-]{1,64}|cli:[^\n]{1,200})$/))
+    .max(MCP_SERVERS_MAX * 2)
+    .optional(),
+}
+
+// Só "Reuniões escolhidas" leva a lista; as conversas do WhatsApp vão em qualquer escopo. "Só estas conversas"
+// sem nenhuma escolhida guarda o modo; com conversas, o modo fica implícito (como no contrato 24). Das fontes,
+// só as desligadas ficam (contrato 76: da Redes, que começa desligada, só o `true`).
+function normalizedScope(scope: z.infer<z.ZodObject<typeof chatScopeFields>>): ChatScope {
+  const base: ChatScope = scope.kind === 'meetings' ? { kind: scope.kind, meetingIds: [...new Set(scope.meetingIds ?? [])] } : { kind: scope.kind }
+  const chats = [...new Set(scope.whatsappChats ?? [])]
+  const mode = chatWhatsAppModeOf({ whatsappMode: scope.whatsappMode, whatsappChats: chats })
+  const days = scope.whatsappDays ?? WHATSAPP_DEFAULT_SCOPE_DAYS
+  const whatsapp: Partial<ChatScope> = mode === 'recent' ? {} : chats.length ? { whatsappChats: chats, whatsappDays: days } : { whatsappMode: 'chosen', whatsappDays: days }
+  const sources = chatSourcesToKeep(scope.sources)
+  const mcpOff = [...new Set(scope.mcpOff ?? [])]
+  return { ...base, ...whatsapp, ...(Object.keys(sources).length ? { sources } : {}), ...(mcpOff.length ? { mcpOff } : {}) }
+}
+
+/** O escopo pedido pelos canais: estrito. */
+export const chatScopeSchema = z.object(chatScopeFields).strict().transform(normalizedScope)
+
+/** Contrato 224 (D11): o escopo gravado na conversa; a chave de uma versão mais nova passa e volta ao arquivo. */
+const chatScopeFileSchema = z
+  .object(chatScopeFields)
+  .passthrough()
+  .transform((scope) => ({ ...unknownScopeKeys(scope), ...normalizedScope(scope) }))
+
+/** As chaves do escopo que esta versão não conhece. */
+function unknownScopeKeys(scope: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(scope).filter(([key]) => !Object.hasOwn(chatScopeFields, key)))
+}
+
+/**
+ * Contrato 224 (adendo 1): a conversa como sai do store, com o escopo só com as chaves conhecidas (o app devolve o escopo ao
+ * `chatScopeSchema`, que é estrito). A chave desconhecida do escopo volta ao arquivo na regravação (`mutate`).
+ */
+function delivered(chat: Chat): Chat {
+  return { ...chat, scope: Object.fromEntries(Object.entries(chat.scope).filter(([key]) => Object.hasOwn(chatScopeFields, key))) as ChatScope }
+}
 
 const actionBase = {
   id: z.string().regex(/^[\w-]{1,40}$/),
@@ -257,7 +278,10 @@ const attachmentInfoSchema = z
   })
   .strict()
 
-/** Ação proposta gravada com a resposta (contrato 25), já validada e com o que o app leu (nomes, número). */
+/**
+ * Ação proposta gravada com a resposta (contrato 25), já validada e com o que o app leu (nomes, número). Contrato 224
+ * (D11): o cartão aceita a chave de uma versão mais nova e a guarda; os objetos dentro dele continuam estritos.
+ */
 export const chatActionSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -273,7 +297,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       // Contrato 127.
       tarefaId: tarefaCardId.nullable().optional(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('whatsapp-resposta'),
@@ -284,7 +308,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       group: z.boolean(),
       text: z.string().max(WHATSAPP_SEND_TEXT_MAX),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 128 (R29, D15): o cartão `tarefa` passou a `agendamento`; o gravado antes ainda lê, já com o nome novo.
   z
     .object({
@@ -296,7 +320,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       message: z.string().max(CHAT_TEXT_MAX),
       schedule: scheduleSchema,
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('abrir'),
@@ -305,7 +329,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       target: z.string().max(200).nullable(),
       label: z.string().max(300),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 45: os cartões de email, com o que o app leu do cache quando a resposta terminou.
   z
     .object({
@@ -331,7 +355,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
         .min(1)
         .max(EMAIL_CARD_ITEMS_MAX),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('email-resposta'),
@@ -349,7 +373,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       attachments: z.array(emailReplyAttachment).max(EMAIL_REPLY_ATTACHMENTS_MAX).default([]),
       missing: z.array(z.string().max(EMAIL_REPLY_MISSING_TEXT_MAX)).max(EMAIL_REPLY_MISSING_MAX).default([]),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 56: o lote que o Assistente moveu (o cartão lê o resto do `batches.json`).
   z
     .object({
@@ -359,7 +383,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       accountId: emailAccountId,
       account: z.string().max(320),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 78: o evento no Calendário do Mac e os cartões de alterar e apagar um lembrete.
   z
     .object({
@@ -392,7 +416,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       access: z.enum(['full', 'not-determined', 'denied', 'unavailable']),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('lembrete-editar'),
@@ -404,7 +428,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       at: isoDate.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('lembrete-apagar'),
@@ -414,7 +438,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       at: isoDate,
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 76: o rascunho para o Instagram (a conta lida do app; o rascunho criado, depois do clique).
   z
     .object({
@@ -426,7 +450,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       at: isoDate.nullable(),
       publicationId: z.string().regex(PUBLICATION_ID_PATTERN).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 117: o funil de vendas (os ids, as etapas e os nomes lidos do funil do app).
   z
     .object({
@@ -443,7 +467,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       oportunidadeId: funilCardId.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('oportunidade-mover'),
@@ -456,7 +480,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       nota: z.string().max(FUNIL_CARD_NOTA_MAX).nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('oportunidade-proximo-passo'),
@@ -471,7 +495,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
         .nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('contato-criar'),
@@ -486,7 +510,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       contatoId: funilCardId.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 127: as tarefas (os nomes e os títulos lidos do app).
   z
     .object({
@@ -505,7 +529,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       tarefaId: tarefaCardId.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('tarefa-concluir'),
@@ -514,7 +538,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       titulo: z.string().max(TAREFA_TITULO_MAX),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('tarefa-adiar'),
@@ -525,7 +549,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       prazo: funilCardDia,
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 163: a triagem do WhatsApp (o agente e a tarefa lidos das Automações; a conversa e a etiqueta, do app).
   z
     .object({
@@ -552,7 +576,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       personagemSugerido: z.boolean().optional(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('triagem-etiqueta'),
@@ -568,7 +592,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       avisos: z.array(z.literal('conversa-nao-encontrada')).max(1),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 176: o arquivo de uma mensagem do WhatsApp (sem caminho: só o nome e a pasta onde foi salvo, com `~`).
   z
     .object({
@@ -584,7 +608,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       savedFolderLabel: z.string().max(WHATSAPP_FILE_FOLDER_LABEL_MAX).nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 187: os boards (os widgets já com ids; o editar, com o que sai e o que entra).
   z
     .object({
@@ -596,7 +620,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       boardId: boardCardId.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   z
     .object({
       kind: z.literal('board-editar'),
@@ -612,7 +636,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
         .max(PROPOSTA_WIDGETS_MAX),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 153: o agente de atendimento (a conversa lida do app; o agente criado, depois do clique).
   z
     .object({
@@ -641,7 +665,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       personagemSugerido: z.boolean().optional(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 192 (D8): o atendimento de uma conversa (a conversa, o "Hoje" e o agente lidos do app).
   z
     .object({
@@ -681,7 +705,7 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       aceiteRiscoEm: isoDate.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
   // Contrato 199 (D12): o PDF atrás de um link (o endereço já normalizado; o anexo, depois do clique).
   z
     .object({
@@ -693,9 +717,10 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       attachment: attachmentInfoSchema.nullable(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
-    .strict(),
+    .passthrough(),
 ])
 
+// Contrato 224 (D11): a mensagem e a conversa guardam a chave de uma versão mais nova (antes ela se perdia na regravação).
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   text: z.string().max(CHAT_TEXT_MAX),
@@ -709,7 +734,7 @@ const messageSchema = z.object({
   model: z.enum(CHAT_MODELS).optional(),
   actions: z.array(chatActionSchema).max(ACTIONS_PER_MESSAGE_MAX).optional(),
   attachments: z.array(attachmentInfoSchema).max(CHAT_ATTACHMENTS_PER_QUESTION_MAX).optional().catch(undefined),
-})
+}).passthrough()
 
 export const chatSchema = z.object({
   id: chatIdSchema,
@@ -718,11 +743,11 @@ export const chatSchema = z.object({
   createdAt: isoDate,
   messages: z.array(messageSchema).max(CHAT_MESSAGES_MAX),
   // Contrato 15 não tinha escopo nem modelo: "Todas as reuniões" e o modelo das Configurações.
-  scope: chatScopeSchema.default({ kind: 'all' }),
+  scope: chatScopeFileSchema.default({ kind: 'all' }),
   model: z.enum(CHAT_MODELS).nullable().default(null),
   // Contrato 17: "Pensar mais" desligado nas conversas que não tinham o campo.
   thinkMore: z.boolean().default(false),
-})
+}).passthrough()
 
 export interface ChatStore {
   /** Todas as conversas válidas, da mais recente (última mensagem) para a mais antiga. */
@@ -825,7 +850,8 @@ export function createFileChatStore({ dir }: { dir: string }): ChatStore {
     get: (id) =>
       serial(async () => {
         const file = pathOf(id)
-        return file ? read(file, id) : null
+        const chat = file ? await read(file, id) : null
+        return chat ? delivered(chat) : null
       }),
     presence: (id) =>
       serial(async () => {
@@ -837,16 +863,18 @@ export function createFileChatStore({ dir }: { dir: string }): ChatStore {
         )
       }),
 
-    save: (input) => serial(() => write(input)),
+    save: (input) => serial(async () => delivered(await write(input))),
 
     mutate: (id, fn) =>
       serial(async () => {
         const file = pathOf(id)
         if (!file) return null
-        const next = fn(await read(file, id))
+        const current = await read(file, id)
+        const next = fn(current && delivered(current))
         if (!next) return null
         if (next.id !== id) throw new Error('id de conversa trocado')
-        return write(next)
+        // Contrato 224 (adendo 1): a chave desconhecida do escopo gravado volta junto, mesmo com o escopo trocado.
+        return delivered(await write(current ? { ...next, scope: { ...unknownScopeKeys(current.scope), ...next.scope } } : next))
       }),
 
     remove: (id) =>
