@@ -22,6 +22,10 @@
 // pausa. Os limites por hora e por dia (semeados do histórico) e o horário de silêncio são conferidos na chegada e de
 // novo antes da primeira parte; barrada, a conversa passa para a pessoa com o motivo e uma notificação por conversa e
 // motivo a cada hora. O ritmo é lido das Configurações a cada mensagem e a cada passo, sempre por `ritmoEfetivo`.
+//
+// Contrato 233: com o acompanhamento (contrato 231) injetado, o serviço o avisa de cada chegada, resposta, proposta,
+// passagem, falha, cancelamento, barreira, pulo, saída minha e ligação. Os avisos nunca são esperados, nunca lançam para
+// cá e nada do que o serviço decide depende deles; sem o acompanhamento, o serviço é o de antes. Nenhum leva texto.
 import {
   ATENDIMENTO_BINDING_DEFAULTS,
   ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS,
@@ -42,6 +46,7 @@ import {
   type AtendimentoMotivo,
   type AtendimentoResult,
   type AtendimentoRuntime,
+  type AtendimentoSemResposta,
   type AtendimentoState,
 } from '../../../shared/atendimento'
 import { atendimentoAgentTestRequestSchema, atendimentoChatRequestSchema, atendimentoDraftSendRequestSchema } from '../../../shared/atendimento-schema'
@@ -51,10 +56,11 @@ import type { OneShotImage } from '../../acp/summary'
 import { sniffMedia } from '../../chat/media-files'
 import { oneLine, savedTranscripts, TRANSCRIPT_LINE_MAX } from '../export'
 import type { AgentSendAuthority, AgentSendProof } from '../send-guard'
+import type { createAcompanhamento } from './acompanhamento'
 import type { AtendimentoLog } from './log'
 import { mediaHandoffReason, type ReplyInput, type ReplyMessage, type ReplyOutcome } from './reply'
 import { gapMs, LIMIT_NOTICE_INTERVAL_MS, readDelayMs, splitReply, TYPING_REFRESH_MS, typingMs } from './ritmo'
-import { createAtendimentoScheduler, type AtendimentoScheduler, type SchedulerDeps } from './scheduler'
+import { createAtendimentoScheduler, type AtendimentoScheduler, type IncomingResult, type SchedulerDeps } from './scheduler'
 import type { AtendimentoStore } from './store'
 
 /** Mensagens da conversa no pedido ao motor. */
@@ -67,6 +73,14 @@ export const SKIP_LOG_INTERVAL_MS = 10 * 60_000
 const SENT_IDS_MAX = 500
 /** N5: a linha `cancelled` quando a pessoa escreve entre as partes da resposta. */
 export const CUT_BY_CONTACT_REASON = 'a pessoa escreveu no meio; o resto da resposta não saiu'
+/** Contrato 233: a mensagem do contato barrada pela idade vira o aviso "antiga" se tiver no máximo isto. */
+export const ANTIGA_MAX_AGE_MS = 7 * 24 * 60 * 60_000
+
+/** O acompanhamento dos atendimentos (contrato 231). */
+type Acompanhamento = ReturnType<typeof createAcompanhamento>
+
+/** Contrato 233: o barramento do limite ou do silêncio como o acompanhamento o descreve. */
+const barradoPor = (motivo: AtendimentoMotivo): { motivo: 'limite' | 'fora-do-horario'; limite: AtendimentoMotivo } => ({ motivo: motivo === 'silencio' ? 'fora-do-horario' : 'limite', limite: motivo })
 
 /** O que o serviço usa do WhatsApp; no app, o serviço do contrato 24. */
 export interface AtendimentoWhatsApp {
@@ -131,6 +145,8 @@ export interface AtendimentoServiceDeps {
   ritmo: () => Promise<WhatsAppRitmoSettings>
   /** Contrato 150: a função de mídia das Configurações (`assistant.media`), lida na hora. Sem ela, desligada. */
   mediaEnabled?: () => Promise<boolean>
+  /** Contrato 233: o acompanhamento que grava os atendimentos; só recebe avisos. Sem ele, o serviço é o de antes. */
+  acompanhamento?: ReturnType<typeof createAcompanhamento>
   log?: (message: string) => void
 }
 
@@ -245,8 +261,113 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   const lastSkipLog = new Map<string, number>()
   /** Contrato 204: a última notificação de limite ou silêncio, por conversa e motivo. */
   const lastLimitNotice = new Map<string, number>()
+  /** Contrato 233: o `pausedUntil` que o `onMine` pôs neste processo, por conversa ("dono respondeu" x "pausada"). */
+  const pausaDoDono = new Map<string, string>()
+  /**
+   * Contrato 233: o `ligadoEm` de cada vínculo no último estado visto (`null` até o primeiro), para avisar a ligação. Só
+   * com o acompanhamento.
+   */
+  let ligados: Map<string, string | undefined> | null = null
 
   const iso = (at: number): string => new Date(at).toISOString()
+
+  /**
+   * Contrato 233: um aviso ao acompanhamento. Nunca esperado, e nem o lançamento nem a rejeição dele chegam ao serviço.
+   */
+  const avisar = (aviso: (acompanhamento: Acompanhamento) => unknown): void => {
+    const acompanhamento = deps.acompanhamento
+    if (!acompanhamento) return
+    try {
+      const resultado = aviso(acompanhamento)
+      if (resultado instanceof Promise) resultado.catch(() => undefined)
+    } catch {
+      // O aviso nunca muda o que o serviço faz.
+    }
+  }
+
+  /** Contrato 233: a sequência que espera resposta na conversa, segundo o acompanhamento; qualquer erro é "nenhuma". */
+  const esperando = (chatId: string): { desde: string; mensagens: number } | undefined => {
+    const acompanhamento = deps.acompanhamento
+    if (!acompanhamento) return undefined
+    let valor: unknown
+    try {
+      valor = acompanhamento.aguardando(chatId)
+    } catch {
+      return undefined
+    }
+    if (valor instanceof Promise) {
+      valor.catch(() => undefined)
+      return undefined
+    }
+    if (typeof valor !== 'object' || valor === null) return undefined
+    const { desde, mensagens } = valor as { desde?: unknown; mensagens?: unknown }
+    return typeof desde === 'string' && typeof mensagens === 'number' ? { desde, mensagens } : undefined
+  }
+
+  /** Contrato 233: a mensagem como o acompanhamento a vê (só id e hora). */
+  const mensagemDe = (message: WhatsAppMessage): { id: string; at: number } => ({ id: message.id, at: message.at })
+
+  /**
+   * Contrato 233: por que a mensagem recusada pelo agendador fica sem resposta. Em pausa, `dono-respondeu` só se a pausa
+   * em vigor é a que o `onMine` pôs neste processo; qualquer outra é `pausada`.
+   */
+  function puloDe(result: Exclude<IncomingResult, { status: 'scheduled' }>, binding: AtendimentoBinding): { motivo: AtendimentoSemResposta; ate?: string; limite?: AtendimentoMotivo } | null {
+    switch (result.reason) {
+      case 'disabled':
+        return { motivo: 'desligado' }
+      case 'paused-all':
+        return { motivo: 'pausa-geral' }
+      case 'paused': {
+        const ate = binding.pausedUntil ?? undefined
+        return { motivo: ate !== undefined && pausaDoDono.get(binding.chatId) === ate ? 'dono-respondeu' : 'pausada', ...(ate === undefined ? {} : { ate }) }
+      }
+      case 'out-of-hours':
+        return { motivo: 'fora-do-horario' }
+      case 'rate-limited':
+        return { motivo: 'limite', limite: result.limit }
+      default:
+        return null
+    }
+  }
+
+  /** Contrato 233: guarda o `ligadoEm` de cada vínculo do estado e devolve os vínculos ligados cujo `ligadoEm` mudou. */
+  function verLigados(state: AtendimentoState): AtendimentoBinding[] {
+    const anteriores = ligados
+    ligados = new Map(state.bindings.map((binding) => [binding.chatId, binding.ligadoEm]))
+    if (!anteriores) return []
+    return state.bindings.filter((binding) => binding.enabled && binding.ligadoEm !== undefined && binding.ligadoEm !== anteriores.get(binding.chatId))
+  }
+
+  /** Contrato 233: o atendimento ligado agora; as últimas mensagens da conversa, só com id, hora e quem mandou. */
+  async function avisarLigou(chatId: string, agentId: string): Promise<void> {
+    if (!deps.acompanhamento) return
+    try {
+      const messages = (await deps.whatsapp.lastMessages(chatId, HISTORY_MAX)).slice(-HISTORY_MAX)
+      if (disposed) return
+      const ultimas = messages.map((message) => ({ id: message.id, at: message.at, fromMe: message.fromMe }))
+      avisar((acompanhamento) => acompanhamento.ligou(chatId, agentId, ultimas))
+    } catch {
+      // Sem as mensagens, sem aviso.
+    }
+  }
+
+  /**
+   * Contrato 233: a mensagem do contato barrada pela idade. Com vínculo ligado em `ligadoEm`, posterior a ele e de no
+   * máximo 7 dias, vira o aviso "antiga". Nada mais acontece com ela.
+   */
+  async function avisarAntiga(message: WhatsAppMessage): Promise<void> {
+    try {
+      const binding = (await deps.store.state()).bindings.find((known) => known.chatId === message.chatId)
+      if (disposed || !binding?.ligadoEm) return
+      if (!(message.at > Date.parse(binding.ligadoEm)) || now() - message.at > ANTIGA_MAX_AGE_MS) return
+      avisar((acompanhamento) => acompanhamento.pulou(message.chatId, binding.agentId, mensagemDe(message), { motivo: 'antiga' }))
+    } catch {
+      // Sem o estado, sem aviso.
+    }
+  }
+
+  /** Contrato 233: a mensagem minha é eco de um envio do atendimento? Sem consumir nada (a mensagem barrada pela idade). */
+  const pareceEco = (message: WhatsAppMessage): boolean => sentIds.has(message.id) || (sending.get(message.chatId)?.some((known) => !known.echoed && known.texts.has(message.text.trim())) ?? false)
 
   const emit = (chatId: string): void => {
     if (disposed || deps.locked()) return
@@ -316,6 +437,13 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     .read()
     .then((entries) => scheduler.seed(entries.filter((entry) => entry.action === 'sent').map((entry) => ({ chatId: entry.chatId, at: Date.parse(entry.at) }))))
     .catch(() => log('[atendimento] não deu para ler o histórico para os limites'))
+
+  /** Contrato 233: o primeiro estado visto ao iniciar não liga nada; com o acompanhamento, é lido aqui. */
+  if (deps.acompanhamento)
+    void deps.store.state().then(
+      (state) => void (ligados ?? verLigados(state)),
+      () => undefined,
+    )
 
   /** O ritmo das Configurações agora, com os pisos e tetos de N2; se não der para ler, o padrão. */
   async function ritmoAgora(): Promise<WhatsAppRitmoSettings> {
@@ -399,6 +527,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     run.controller.abort()
     runs.delete(chatId)
     void append(chatId, run.agentId, 'cancelled', { reason: CUT_BY_CONTACT_REASON })
+    avisar((acompanhamento) => acompanhamento.cortou(chatId, 'contato'))
   }
 
   /** O atendimento ainda vale agora (ligado, sem pausa, agente existente), ou `null`. */
@@ -432,6 +561,15 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     deps.notify({ chatId, title: locked ? deps.appName() : name, body: `${agent.name} passou a conversa com ${name} para você` })
     log(`[atendimento] conversa passada para o dono (${action})`)
     emit(chatId)
+  }
+
+  /**
+   * Contrato 233: o `handOff` com o aviso ao acompanhamento antes (para o aviso às janelas já sair sem o "esperando"):
+   * `passou` com o motivo (e o tema, quando veio do modelo) ou `falhou` com o motivo.
+   */
+  function handOffAvisado(chatId: string, agent: AtendimentoAgent, action: 'handed-off' | 'failed', reason: string, tema?: string): void {
+    avisar((acompanhamento) => (action === 'handed-off' ? acompanhamento.passou(chatId, { detalhe: reason, ...(tema === undefined ? {} : { tema }) }) : acompanhamento.falhou(chatId, { detalhe: reason })))
+    handOff(chatId, agent, action, reason)
   }
 
   /**
@@ -554,6 +692,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       if (stopped()) return
       if (!ready) {
         if (run.agentId) void append(chatId, run.agentId, 'cancelled')
+        avisar((acompanhamento) => acompanhamento.cancelou(chatId))
         return
       }
       const { agent, binding } = ready
@@ -566,7 +705,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         const transcripts = await savedTranscripts(messages, transcript ? { get: transcript } : undefined)
         history = messages.map((message) => toReplyMessage(message, transcripts))
       } catch {
-        if (!stopped()) handOff(chatId, agent, 'failed', 'não deu para ler a conversa')
+        if (!stopped()) handOffAvisado(chatId, agent, 'failed', 'não deu para ler a conversa')
         return
       }
       const firstReplyToday = !(await repliedToday(chatId, agent.id))
@@ -581,11 +720,11 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         try {
           prepared = await prepareMedia(chatId, messages, history, run.pendingIds, signal)
         } catch {
-          if (!stopped()) handOff(chatId, agent, 'handed-off', 'não deu para preparar a mídia')
+          if (!stopped()) handOffAvisado(chatId, agent, 'handed-off', 'não deu para preparar a mídia')
           return
         }
         if (stopped() || !prepared) return
-        if (!prepared.ok) return handOff(chatId, agent, 'handed-off', prepared.motivo)
+        if (!prepared.ok) return handOffAvisado(chatId, agent, 'handed-off', prepared.motivo)
         history = prepared.history
         media = { images: prepared.images }
       }
@@ -602,17 +741,22 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       }
       const outcome = await deps.reply(input, signal).catch((): ReplyOutcome => ({ acao: 'falhou', motivo: 'a chamada ao Claude falhou' }))
       if (stopped()) return
-      if (outcome.acao === 'passar') return handOff(chatId, agent, 'handed-off', outcome.motivo)
-      if (outcome.acao === 'falhou') return handOff(chatId, agent, 'failed', outcome.motivo)
+      if (outcome.acao === 'passar') return handOffAvisado(chatId, agent, 'handed-off', outcome.motivo, outcome.tema)
+      if (outcome.acao === 'falhou') return handOffAvisado(chatId, agent, 'failed', outcome.motivo)
+      const { tema } = outcome
 
       // O modo pode ter mudado enquanto o motor pensava: vale o de agora.
       const latest = await current(chatId)
       if (stopped()) return
-      if (!latest) return void append(chatId, agent.id, 'cancelled')
+      if (!latest) {
+        avisar((acompanhamento) => acompanhamento.cancelou(chatId))
+        return void append(chatId, agent.id, 'cancelled')
+      }
       // Contrato 150: a leitura de mídia desligada enquanto o motor pensava: a resposta que a usou não sai.
-      if (media && !(await mediaOn(latest.binding))) return stopped() ? undefined : handOff(chatId, latest.agent, 'handed-off', MEDIA_OFF_REASON)
+      if (media && !(await mediaOn(latest.binding))) return stopped() ? undefined : handOffAvisado(chatId, latest.agent, 'handed-off', MEDIA_OFF_REASON)
       if (latest.binding.mode === 'draft') {
         drafts.set(chatId, { text: outcome.texto, at: iso(now()), agentId: latest.agent.id })
+        avisar((acompanhamento) => acompanhamento.propos(chatId, tema === undefined ? {} : { tema }))
         void append(chatId, latest.agent.id, 'drafted')
         log('[atendimento] proposta pronta')
         emit(chatId)
@@ -622,7 +766,10 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const settings = await ritmoAgora()
       if (stopped()) return
       const barred = barrier(chatId, latest.binding, settings)
-      if (barred) return await limitHandOff(chatId, latest.agent, barred)
+      if (barred) {
+        avisar((acompanhamento) => acompanhamento.barrou(chatId, barradoPor(barred)))
+        return await limitHandOff(chatId, latest.agent, barred)
+      }
       // Passos 2 e 3: lida (só as mensagens que entraram na resposta) e a leitura; sem `markRead`, nenhuma das duas.
       if (settings.markRead) {
         await deps.whatsapp.agentMarkRead?.(chatId, run.pendingIds).catch(() => false)
@@ -637,7 +784,11 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       let typingOn = latest.binding.typing
       for (const [index, part] of parts.entries()) {
         if (index > 0) {
-          if (run.cut) return void append(chatId, agent.id, 'cancelled', run.cut === 'contato' ? { reason: CUT_BY_CONTACT_REASON } : {})
+          if (run.cut) {
+            const por = run.cut
+            if (por !== 'nova') avisar((acompanhamento) => acompanhamento.cortou(chatId, por))
+            return void append(chatId, agent.id, 'cancelled', run.cut === 'contato' ? { reason: CUT_BY_CONTACT_REASON } : {})
+          }
           await wait(scaled(gapMs(random)), signal)
           if (stopped()) return
         }
@@ -646,17 +797,27 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         // Antes de cada parte, relê: desligado, pausado, trocado para rascunho ou "Pausar todos" no meio cancela.
         const last = await current(chatId)
         if (stopped()) return
-        if (!last || last.binding.mode !== 'auto') return void append(chatId, agent.id, 'cancelled')
-        if (media && !(await mediaOn(last.binding))) return stopped() ? undefined : handOff(chatId, last.agent, 'handed-off', MEDIA_OFF_REASON)
+        if (!last || last.binding.mode !== 'auto') {
+          if (index === 0) avisar((acompanhamento) => acompanhamento.cancelou(chatId))
+          return void append(chatId, agent.id, 'cancelled')
+        }
+        if (media && !(await mediaOn(last.binding))) return stopped() ? undefined : handOffAvisado(chatId, last.agent, 'handed-off', MEDIA_OFF_REASON)
         typingOn = last.binding.typing
         if (index === 0) {
           const late = barrier(chatId, last.binding, await ritmoAgora())
           if (stopped()) return
-          if (late) return await limitHandOff(chatId, last.agent, late)
+          if (late) {
+            avisar((acompanhamento) => acompanhamento.barrou(chatId, barradoPor(late)))
+            return await limitHandOff(chatId, last.agent, late)
+          }
         }
         // A prova vale 30 s e uma vez: uma nova imediatamente antes de cada parte.
         const proof = deps.authority.issue(chatId)
-        if (!proof) return void append(chatId, last.agent.id, 'failed', { reason: 'conversa sem envio do agente' })
+        if (!proof) {
+          const detalhe = 'conversa sem envio do agente'
+          if (index === 0) avisar((acompanhamento) => acompanhamento.falhou(chatId, { detalhe }))
+          return void append(chatId, last.agent.id, 'failed', { reason: detalhe })
+        }
         run.phase = 'sending'
         const pending = beginSend(chatId, part)
         let result: WhatsAppSendResult
@@ -668,12 +829,15 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         }
         run.phase = 'between'
         if (!result.ok) {
-          if (!disposed) handOff(chatId, last.agent, 'failed', 'o envio pelo WhatsApp falhou')
+          // Contrato 233: a falha depois da primeira parte não vira aviso (a resposta já saiu).
+          if (!disposed && index === 0) handOffAvisado(chatId, last.agent, 'failed', 'o envio pelo WhatsApp falhou')
+          else if (!disposed) handOff(chatId, last.agent, 'failed', 'o envio pelo WhatsApp falhou')
           return
         }
         // A primeira parte conta a resposta: uma linha `sent` com o id dela, e o contador uma vez.
         if (index === 0) {
           scheduler.recordSent(chatId)
+          avisar((acompanhamento) => acompanhamento.respondeu(chatId, tema === undefined ? {} : { tema }))
           void append(chatId, last.agent.id, 'sent', { messageId: result.id })
           log('[atendimento] resposta enviada pelo agente')
         } else {
@@ -699,13 +863,22 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     // Uma parte saindo não se cancela, mas as seguintes não saem, com ou sem a pausa de "Pausar quando eu responder".
     const run = runs.get(chatId)
     if (run?.phase === 'sending') run.cut ??= 'dono'
-    cancelChat(chatId)
+    // Contrato 233: entre as partes, o cancelamento é o corte da resposta que já começou a sair.
+    const entrePartes = run?.phase === 'between'
+    if (cancelChat(chatId)) {
+      if (entrePartes) avisar((acompanhamento) => acompanhamento.cortou(chatId, 'dono'))
+      avisar((acompanhamento) => acompanhamento.cancelou(chatId, 'dono'))
+    }
+    avisar((acompanhamento) => acompanhamento.saiu(chatId, message.at))
     drafts.delete(chatId)
     handedOff.delete(chatId)
     const minutes = binding.pauseOnMyReplyMinutes
     if (minutes > 0) {
       const until = iso(now() + minutes * 60_000)
-      if (await deps.store.setPausedUntil(chatId, until).catch(() => false)) void append(chatId, binding.agentId, 'paused')
+      if (await deps.store.setPausedUntil(chatId, until).catch(() => false)) {
+        pausaDoDono.set(chatId, until)
+        void append(chatId, binding.agentId, 'paused')
+      }
     }
     emit(chatId)
   }
@@ -715,7 +888,15 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       try {
         if (disposed) return
         // Reconexão do SSE: mensagem de antes do serviço começar, ou velha, não gera resposta.
-        if (message.at < startedAt || now() - message.at > INCOMING_MAX_AGE_MS) return
+        if (message.at < startedAt || now() - message.at > INCOMING_MAX_AGE_MS) {
+          // Contrato 233: só avisos, sem esperar. A do contato pode ser "antiga"; a minha (que não é eco) encerra os
+          // abertos, sem ler o estado: o vínculo é o do último estado visto.
+          if (deps.acompanhamento && !isGroupChat(message.chatId)) {
+            if (!message.fromMe) void avisarAntiga(message)
+            else if (ligados?.has(message.chatId) && !pareceEco(message)) avisar((acompanhamento) => acompanhamento.saiu(message.chatId, message.at))
+          }
+          return
+        }
         const chatId = message.chatId
         if (isGroupChat(chatId)) return
         const state = await deps.store.state()
@@ -733,7 +914,10 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         const agent = state.agents.find((known) => known.id === binding.agentId) ?? { id: binding.agentId, name: 'O agente' }
         // D9: o silêncio vale só no "Responder sozinho", para a conversa que responderia agora.
         const live = binding.enabled && !state.pausedAll && !(binding.pausedUntil && Date.parse(binding.pausedUntil) > now()) && isWithinHours(binding.hours, new Date(now()))
-        if (auto && live && isQuietAt(settings.quiet, new Date(now()))) return await limitHandOff(chatId, agent, 'silencio')
+        if (auto && live && isQuietAt(settings.quiet, new Date(now()))) {
+          avisar((acompanhamento) => acompanhamento.pulou(chatId, binding.agentId, mensagemDe(message), { motivo: 'fora-do-horario', limite: 'silencio' }))
+          return await limitHandOff(chatId, agent, 'silencio')
+        }
         const result = scheduler.onIncoming({
           chatId,
           messageId: message.id,
@@ -744,9 +928,12 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         })
         if (result.status === 'scheduled') {
           pendingAgent.set(chatId, binding.agentId)
+          avisar((acompanhamento) => acompanhamento.chegou(chatId, binding.agentId, mensagemDe(message)))
           emit(chatId)
           return
         }
+        const pulo = puloDe(result, binding)
+        if (pulo) avisar((acompanhamento) => acompanhamento.pulou(chatId, binding.agentId, mensagemDe(message), pulo))
         if (result.reason === 'rate-limited') return await limitHandOff(chatId, agent, result.limit)
         // O horário da própria conversa continua como antes: a linha sem motivo e sem notificação.
         if (result.reason !== 'out-of-hours' || !skipLog(chatId)) return
@@ -768,12 +955,20 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         const stale = (agentId: string | undefined): boolean => agentId !== undefined && agentId !== '' && agentId !== owner
         const run = runs.get(chatId)
         const cancelled = (owner === null || stale(pendingAgent.get(chatId)) || stale(run?.agentId)) && cancelChat(chatId)
+        if (cancelled) avisar((acompanhamento) => acompanhamento.cancelou(chatId))
         const dropped = (owner === null || stale(drafts.get(chatId)?.agentId)) && drafts.delete(chatId)
         const released = (owner === null || stale(handedOff.get(chatId)?.agentId)) && handedOff.delete(chatId)
         if (cancelled || dropped || released) emit(chatId)
       }
       // "Pausar todos": toda pendência sai (uma linha por conversa); as propostas ficam para a pessoa decidir.
-      if (state.pausedAll) for (const chatId of new Set([...pendingAgent.keys(), ...runs.keys()])) if (cancelChat(chatId)) emit(chatId)
+      if (state.pausedAll)
+        for (const chatId of new Set([...pendingAgent.keys(), ...runs.keys()]))
+          if (cancelChat(chatId)) {
+            avisar((acompanhamento) => acompanhamento.cancelou(chatId))
+            emit(chatId)
+          }
+      // Contrato 233: o vínculo ligado agora (o `ligadoEm` mudou) leva as mensagens que já estavam sem resposta.
+      if (deps.acompanhamento) for (const binding of verLigados(state)) void avisarLigou(binding.chatId, binding.agentId)
     },
 
     async runtime() {
@@ -781,7 +976,9 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const out: AtendimentoRuntime = {}
       for (const { chatId } of state.bindings) {
         const pending = scheduler.pending(chatId)
-        out[chatId] = { dueAt: pending ? iso(pending.dueAt) : null, draft: drafts.get(chatId) ?? null, handedOffAt: handedOff.get(chatId)?.at ?? null }
+        // Contrato 233: o "esperando" só existe na memória do acompanhamento; sem ele, o campo não aparece.
+        const aguardando = esperando(chatId)
+        out[chatId] = { dueAt: pending ? iso(pending.dueAt) : null, draft: drafts.get(chatId) ?? null, handedOffAt: handedOff.get(chatId)?.at ?? null, ...(aguardando ? { aguardando } : {}) }
       }
       return out
     },
@@ -828,6 +1025,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       if (!result.ok) return result
       if (drafts.get(chatId) === draft) drafts.delete(chatId)
       await append(chatId, draft.agentId, 'draft-sent', { messageId: result.id })
+      avisar((acompanhamento) => acompanhamento.propostaEnviada(chatId))
       emit(chatId)
       return result
     },
@@ -840,6 +1038,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       if (!draft) return { ok: false, error: 'not-found' }
       drafts.delete(chatId)
       await append(chatId, draft.agentId, 'draft-discarded')
+      avisar((acompanhamento) => acompanhamento.propostaDescartada(chatId))
       emit(chatId)
       return { ok: true }
     },

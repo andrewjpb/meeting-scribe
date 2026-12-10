@@ -207,7 +207,7 @@ describe('o personagem no WhatsApp (contrato 214)', () => {
 })
 
 describe('o personagem no painel do atendimento (contrato 214)', () => {
-  const painel = (): string => visto(routed(<AtendimentoPanel chat={CHAT} log={[]} onClose={() => undefined} />))
+  const painel = (): string => visto(routed(<AtendimentoPanel chat={CHAT} onClose={() => undefined} />))
 
   it('CA3: o agente "Capi" escolhido tem o rosto de 24 antes do select; um agente sem personagem, o quadrado com Bot', () => {
     const out = painel()

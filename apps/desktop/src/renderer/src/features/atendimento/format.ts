@@ -1,45 +1,13 @@
-// Textos da aba "Atendimento" das Automações (contrato 142): o que cada linha do histórico diz, quando aconteceu, em
-// quantas conversas um agente atua, o nome da cópia de um agente e o rótulo de uma conversa. Tudo puro, testado em
-// `test/renderer/atendimento-format.test.ts`.
-import { ATENDIMENTO_MOTIVO_DETALHE, ATENDIMENTO_NAME_MAX, type AtendimentoBinding, type AtendimentoLogAction, type AtendimentoLogEntry, type AtendimentoModel } from '@shared/atendimento'
+// Textos da aba "Atendimento" das Automações (contrato 142): quando aconteceu, em quantas conversas um agente atua, o
+// nome da cópia de um agente e o rótulo de uma conversa. Contrato 235: as decisões do histórico com uma linha por
+// atendimento (filtros, vazio, corte e o clique que abre a conversa). Tudo puro, testado em
+// `test/renderer/atendimento-format.test.ts` e `test/renderer/atendimento-historico.test.tsx`.
+import { ATENDIMENTO_DESFECHOS, ATENDIMENTO_NAME_MAX, type AtendimentoBinding, type AtendimentoListado, type AtendimentoModel } from '@shared/atendimento'
+import { rotuloDesfecho } from '@shared/atendimento-texto'
+import { ROUTE_PATHS, type WhatsAppNavigationState } from '@shared/routes'
 import type { WhatsAppChat } from '@shared/whatsapp'
 
 export const ATENDIMENTO_MODEL_LABELS: Readonly<Record<AtendimentoModel, string>> = { haiku: 'Haiku', sonnet: 'Sonnet' }
-
-const ACTION_LABELS: Readonly<Record<AtendimentoLogAction, string>> = {
-  sent: 'Respondeu',
-  drafted: 'Propôs',
-  'draft-sent': 'Você enviou a proposta',
-  'draft-discarded': 'Você descartou a proposta',
-  'handed-off': 'Passou para você',
-  paused: 'Pausou',
-  cancelled: 'Cancelou a resposta',
-  'rate-limited': 'Limite atingido',
-  'out-of-hours': 'Fora do horário',
-  failed: 'Não conseguiu responder',
-  resumed: 'Retomado por você',
-  // Contrato 220: a linha nunca chega à tela (`logRows`); o rótulo só completa o mapa.
-  'sent-part': 'Parte da resposta',
-}
-
-/**
- * Contrato 220: as linhas que o histórico mostra. `sent-part` só guarda o id de uma mensagem curta depois da primeira
- * (para a marca do balão); a resposta dividida aparece numa linha só, a `sent`.
- */
-export const logRows = <T extends Pick<AtendimentoLogEntry, 'action'>>(log: readonly T[]): T[] => log.filter((entry) => entry.action !== 'sent-part')
-
-/** "O que fez" de uma linha do histórico. */
-export const logActionLabel = (action: AtendimentoLogAction): string => ACTION_LABELS[action]
-
-/**
- * Contrato 206 (Decisão 4 do plan `whatsapp-ritmo`): "O que fez" de uma linha inteira. A linha `out-of-hours` do horário
- * de silêncio ganha rótulo próprio; a ação gravada continua `out-of-hours`.
- */
-export const logActionLabelDe = (entry: Pick<AtendimentoLogEntry, 'action' | 'motivo'>): string =>
-  entry.action === 'out-of-hours' && entry.motivo === 'silencio' ? 'Horário de silêncio' : logActionLabel(entry.action)
-
-/** "Detalhe": o texto do `motivo` (contrato 206), senão o motivo gravado, ou nada. O id da mensagem nunca aparece. */
-export const logDetail = (entry: AtendimentoLogEntry): string => (entry.motivo ? ATENDIMENTO_MOTIVO_DETALHE[entry.motivo] : (entry.reason ?? ''))
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 const startOfDay = (date: Date): number => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
@@ -80,3 +48,49 @@ export function chatLabel(chatId: string, chats: readonly Pick<WhatsAppChat, 'id
   const name = chats.find((chat) => chat.id === chatId)?.name.trim()
   return name || (chatId.split('@')[0] ?? chatId)
 }
+
+/** Contrato 235: os filtros do histórico que contam como filtro (o período sempre existe e não conta). */
+export const temFiltro = (filtros: { chatId?: string | undefined; agentId?: string | undefined; desfecho?: string | undefined }): boolean =>
+  filtros.chatId !== undefined || filtros.agentId !== undefined || filtros.desfecho !== undefined
+
+/** Por que a tabela está vazia: `nenhum` sem filtro nenhum (nem o período trocado), `filtros` com algum; `null` com linhas. */
+export function vazioDoHistorico(total: number, filtros: { chatId?: string | undefined; agentId?: string | undefined; desfecho?: string | undefined; periodo: string }): 'nenhum' | 'filtros' | null {
+  if (total > 0) return null
+  return temFiltro(filtros) || filtros.periodo !== '7d' ? 'filtros' : 'nenhum'
+}
+
+/** "Mostrando os 200 mais recentes de 340."; `null` quando a lista traz todos. */
+export const textoCorte = (mostrados: number, total: number): string | null => (total > mostrados ? `Mostrando os ${mostrados} mais recentes de ${total}.` : null)
+
+type Opcao = { value: string; label: string }
+
+/** "Todas as pessoas" e as conversas com vínculo, com atendimento na lista ou filtradas, pelo nome. */
+export function opcoesPessoas(
+  chatIds: { vinculos: readonly string[]; atendimentos: readonly string[]; filtrada?: string | undefined },
+  chats: readonly Pick<WhatsAppChat, 'id' | 'name'>[],
+): Opcao[] {
+  const ids = [...new Set([...chatIds.vinculos, ...chatIds.atendimentos, ...(chatIds.filtrada ? [chatIds.filtrada] : [])])]
+  const pessoas = ids.map((chatId) => ({ value: chatId, label: chatLabel(chatId, chats) })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'))
+  return [{ value: '', label: 'Todas as pessoas' }, ...pessoas]
+}
+
+/** "Todos os agentes" e os agentes de atendimento, na ordem da lista. */
+export const opcoesAgentes = (agents: readonly { id: string; name: string }[]): Opcao[] => [{ value: '', label: 'Todos os agentes' }, ...agents.map((agent) => ({ value: agent.id, label: agent.name }))]
+
+/** "Todos os desfechos" e os seis. */
+export const opcoesDesfechos = (): Opcao[] => [{ value: '', label: 'Todos os desfechos' }, ...ATENDIMENTO_DESFECHOS.map((desfecho) => ({ value: desfecho, label: rotuloDesfecho(desfecho) }))]
+
+/** O período no segmentado do histórico ("Tudo" não aparece). */
+export const PERIODOS_DO_HISTORICO = [
+  { value: 'hoje', label: 'Hoje' },
+  { value: '7d', label: '7 dias' },
+  { value: '30d', label: '30 dias' },
+] as const
+
+/** Para onde o clique numa linha leva: a conversa, rolada até a mensagem. Sem `abrirEm`, a linha não abre. */
+export function destinoDaLinha(a: Pick<AtendimentoListado, 'chatId' | 'abrirEm'>): { to: string; state: WhatsAppNavigationState } | null {
+  return a.abrirEm ? { to: ROUTE_PATHS.whatsapp, state: { chatId: a.chatId, messageId: a.abrirEm } } : null
+}
+
+/** A tecla que abre a linha pelo teclado. */
+export const teclaAbreALinha = (key: string): boolean => key === 'Enter'
