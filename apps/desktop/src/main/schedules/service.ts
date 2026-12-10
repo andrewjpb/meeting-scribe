@@ -72,6 +72,7 @@ import {
   type TaskSaveResult,
   type TaskToggleResult,
 } from '../../shared/automations'
+import type { CharacterId } from '../../shared/personagens'
 import { TRIAGEM_AGENT_NAME } from '../../shared/triagem'
 import { agentInputSchema, automationIdSchema, taskInputSchema } from '../../shared/automations-schema'
 import { emailsLabel, TASK_EMAIL_MAX_PER_RUN_MAX, type RunEmail, type TaskEmailInput, type TaskEmailPermission } from '../../shared/task-email'
@@ -187,8 +188,11 @@ export interface AutomationsService {
   triagemAtiva(): Promise<{ task: ScheduledTask; agent: Agent } | null>
   /** Contrato 161: a tarefa da triagem (a ligada, senão a primeira) e o motivo de não estar ativa. */
   triagemSituacao(): Promise<TriagemSituacao>
-  /** Contrato 161: o agente e a tarefa do modelo pronto, reaproveitando os que já existem (idempotente). */
-  criarTriagemDoModelo(): Promise<TriagemCriarResult>
+  /**
+   * Contrato 161: o agente e a tarefa do modelo pronto, reaproveitando os que já existem (idempotente). Contrato 215: o
+   * agente novo nasce com `character` (padrão: o da triagem; `null` = sem personagem).
+   */
+  criarTriagemDoModelo(character?: CharacterId | null): Promise<TriagemCriarResult>
   /** Contrato 161: uma execução feita fora da fila (a triagem) entra no histórico e avisa a aba Execuções. */
   salvarExecucaoExterna(run: AutomationRun): Promise<void>
   /** Contrato 161: execuções de hoje com o gatilho (sem as puladas e sem as que têm o erro `exceptError`). */
@@ -987,12 +991,13 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
       return task && agent && motivo === null ? { task, agent } : null
     },
 
-    async criarTriagemDoModelo() {
+    async criarTriagemDoModelo(character = 'triagem') {
       const chave = (name: string): string => name.trim().toLocaleLowerCase('pt-BR')
       let agent = (await deps.agents.list()).find((known) => chave(known.name) === chave(TRIAGEM_AGENT_NAME)) ?? null
       if (!agent) {
-        // Contrato 210 (R2): a triagem nova nasce com o tamanduá; o modelo em si fica sem personagem.
-        const created = await deps.agents.save({ ...TRIAGEM_TEMPLATE, character: 'triagem', id: null })
+        // Contrato 210 (R2): a triagem nova nasce com o tamanduá; o modelo em si fica sem personagem. Contrato 215: com o
+        // personagem do cartão; o agente reaproveitado pelo nome (acima) fica como está.
+        const created = await deps.agents.save({ ...TRIAGEM_TEMPLATE, character, id: null })
         if (!created.ok) return { ok: false, error: `Não foi possível criar o agente (${created.error}).` }
         agent = created.agent
       }

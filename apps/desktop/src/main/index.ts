@@ -2438,7 +2438,7 @@ function createAppServices(userData: string): AppServices {
         const { agent, task, motivo } = await automations.triagemSituacao()
         return { agent, task, motivo }
       },
-      createFromTemplate: () => triagem.createFromTemplate(),
+      createFromTemplate: (character) => triagem.createFromTemplate(character),
       saveAgent: (input) => automations.saveAgent(input),
       saveTask: (input) => automations.saveTask(input),
       toggleTask: (input) => automations.toggleTask(input),

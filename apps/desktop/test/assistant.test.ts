@@ -31,6 +31,7 @@ import { semearLembrete } from './fixtures/lembrete-legado'
 import { etapasPadrao } from '../src/shared/funil-logic'
 import { CHATS_DIR, chatScopeSchema, createFileChatStore } from '../src/main/chat/store'
 import { assistantSystemPrompt, chatStepOf, isMediaReadStep, MEDIA_MATERIAL_RULE } from '../src/main/claude-cli/chat'
+import { CHARACTERS } from '../src/shared/personagens'
 import { createFolderTools } from '../src/main/chat/folder-tools'
 import { toolsInstructions } from '../src/main/chat/tools'
 import type { ClaudeChild, SpawnClaude, SpawnOptions } from '../src/main/claude-cli/translator'
@@ -1841,5 +1842,22 @@ describe('contrato 199 (CA9): o PDF por link na instrução e no histórico', ()
     expect(history).toContain('- baixar o PDF de ex.com: falhou: Não é um PDF.')
     expect(history).toContain('- baixar o PDF de ex.com: descartado')
     expect(history).not.toContain('segredo')
+  })
+})
+
+describe('contrato 215 (CA6): o personagem na instrução do Assistente', () => {
+  it('os dois blocos que criam agente ganham o "personagem" com os 18 do catálogo, e o exemplo propõe a onça', () => {
+    for (const prompt of [assistantSystemPrompt('all'), assistantSystemPrompt('all', 'cli')]) {
+      expect(prompt).toContain('"personagem" (opcional: o id de um personagem do app:')
+      expect(prompt).toContain('o personagem é só a aparência do agente dentro do app')
+      // Nos dois blocos: o da triagem (só em criar) e o do atendimento.
+      expect(prompt.split('"personagem" (opcional: o id de um personagem do app:')).toHaveLength(3)
+      expect(prompt).toContain('"grupos" (opcional: true para triar também os grupos) e, só em criar, "personagem" (opcional:')
+      expect(prompt).toContain('"identificar": false, "personagem": "vendas"}')
+      // A lista sai do catálogo em tempo de execução: as 18 chaves, com o bicho e o papel.
+      expect(CHARACTERS).toHaveLength(18)
+      for (const character of CHARACTERS) expect(prompt).toContain(`${character.id} (${character.bicho}, ${character.papel})`)
+      expect(prompt).toContain('pessoas (Mico-leão-dourado, Pessoas), viagens (Anta, Viagens) ou geral (Bem-te-vi, Geral); escolha o que combina com o papel;')
+    }
   })
 })
