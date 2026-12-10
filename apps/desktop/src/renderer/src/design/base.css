@@ -333,6 +333,16 @@
     animation: route-enter 240ms var(--ease-out);
   }
 
+  /*
+   * Contrato 230: a mensagem pedida pela navegação ganha, por 3 s, uma faixa de realce atrás do balão, na largura
+   * inteira da conversa (os 20 px de cada lado são o `px-5` da lista). Sem animação: entra e sai de uma vez.
+   */
+  [data-whatsapp-message-foco] {
+    margin-inline: -20px;
+    padding: 6px 20px;
+    background: var(--hl);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .wa-pending-shimmer::after {
       display: none;

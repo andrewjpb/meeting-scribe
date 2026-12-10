@@ -39,7 +39,7 @@ import { createTypingSignal, quotedBlock, quoteFor, reactionToSend, typingLabel,
 import { visibleMessages, visiblePending, type PendingSend } from './pending'
 import { TriagemTabs } from './TriagemTabs'
 import { useTriagem } from './triagemStore'
-import { useWhatsApp } from './whatsappStore'
+import { irParaMensagem, pedidoDeFocoVigente, useWhatsApp } from './whatsappStore'
 
 const SEND_ERRORS: Record<'click' | 'state' | 'invalid' | 'failed', string> = {
   click: 'A mensagem só sai com o seu clique em "Enviar". Clique de novo.',
@@ -164,6 +164,8 @@ interface MessageItemProps {
   onQuote: (messageId: string) => void
   /** Contrato 143: a mensagem minha que o agente de atendimento enviou leva o nome dele junto da hora. */
   agentName?: string | undefined
+  /** Contrato 230: a mensagem pedida pela navegação, realçada por 3 s (uma faixa atrás do balão, em `base.css`). */
+  realce: boolean
 }
 
 const ACTION_BUTTON_CLASS =
@@ -190,7 +192,7 @@ function MessageActions({ message, picking, onReply, onPick }: Pick<MessageItemP
  * uma sequência do mesmo autor. Contrato 34: a citação em cima do texto (clicar rola até a citada, se carregada), as
  * reações embaixo do balão e, no hover, "Responder" e "Reagir" (os 6 emojis fixos; tocar na sua de novo tira).
  */
-function MessageItem({ message, first, group, photo, swapped, loaded, picking, onReply, onPick, onReact, onQuote, agentName }: MessageItemProps) {
+function MessageItem({ message, first, group, photo, swapped, loaded, picking, onReply, onPick, onReact, onQuote, agentName, realce }: MessageItemProps) {
   const mine = message.fromMe
   const author = mine ? 'Você' : message.author
   const quote = quotedBlock(message, loaded)
@@ -199,6 +201,7 @@ function MessageItem({ message, first, group, photo, swapped, loaded, picking, o
     <li
       data-whatsapp-message={message.id}
       data-from-me={mine ? 'true' : 'false'}
+      {...(realce ? { 'data-whatsapp-message-foco': '' } : {})}
       className={`group flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-3 first:mt-0' : 'mt-1'}`}
     >
       {!mine && (
@@ -339,14 +342,23 @@ interface ConversationProps {
   onAtendimento: (open: boolean) => void
   /** Id da mensagem → nome do agente que a enviou (do histórico do atendimento desta conversa). */
   agentNames: ReadonlyMap<string, string>
+  /** Contrato 230: a navegação pediu a conversa nesta mensagem (vale só ao montar). */
+  focusMessageId?: string | undefined
+  /** O pedido foi usado: não volta a valer ao reabrir a conversa. */
+  onFocusTaken: () => void
 }
 
 /** O botão de painel do cabeçalho ("Atendimento", "Detalhes"). */
 const PANEL_BUTTON_CLASS =
   'no-drag inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong px-2 text-12 font-medium text-title transition-colors duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-bg-sunken'
 
+/** Contrato 34: a linha da mensagem na lista, se ela estiver carregada. */
+function messageElement(list: HTMLElement | null, messageId: string): HTMLElement | undefined {
+  return [...(list?.querySelectorAll<HTMLElement>('[data-whatsapp-message]') ?? [])].find((el) => el.dataset['whatsappMessage'] === messageId)
+}
+
 /** A conversa aberta: mensagens (mais antigas ao rolar para cima), o campo, "Enviar" e "Rascunho com o Claude". */
-function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOpen, onAtendimento, agentNames }: ConversationProps) {
+function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOpen, onAtendimento, agentNames, focusMessageId, onFocusTaken }: ConversationProps) {
   const messages = useWhatsApp((state) => state.messages[chat.id])
   const pendingAll = useWhatsApp((state) => state.pending[chat.id])
   const swapped = useWhatsApp((state) => state.swapped)
@@ -380,6 +392,11 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
   const list = useRef<HTMLDivElement | null>(null)
   const atBottom = useRef(true)
   const olderFrom = useRef<number | null>(null)
+  // Contrato 230: o pedido da navegação (só o da montagem) e a mensagem realçada agora nesta conversa.
+  const [focusAsked] = useState(focusMessageId)
+  const focusDone = useRef(false)
+  const realce = useWhatsApp((state) => (state.foco?.chatId === chat.id ? state.foco.messageId : null))
+  const loadedOnce = messages !== undefined
   // Contrato 39: a prévia do anexo (só na memória desta tela), a recusa e a sobreposição "Solte para anexar".
   const [previewState, setPreview] = useState<AttachPreview | null>(null)
   const preview = previewFor(previewState, chat.id)
@@ -400,6 +417,16 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
   useEffect(() => {
     void useWhatsApp.getState().open(chat.id)
   }, [chat.id])
+
+  // Contrato 230: com as mensagens à mão, busca a pedida nas páginas antigas (uma vez só); trocar de conversa ou navegar
+  // de novo desmonta esta e tira o realce dela.
+  useEffect(() => {
+    if (!focusAsked || !loadedOnce || focusDone.current) return
+    focusDone.current = true
+    onFocusTaken()
+    void irParaMensagem(chat.id, focusAsked, () => mounted.current)
+  }, [focusAsked, loadedOnce, chat.id, onFocusTaken])
+  useEffect(() => () => useWhatsApp.getState().soltarRealce(chat.id), [chat.id])
 
   // Contrato 175: o que já foi salvo desta conversa (só nome e pasta com `~`), um pedido ao abrir; sem resposta, nada muda.
   useEffect(() => {
@@ -486,6 +513,15 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
       olderFrom.current = null
     } else if (atBottom.current) el.scrollTop = el.scrollHeight
   }, [messages, pendingAll])
+
+  // Contrato 230: a mensagem realçada (já na lista) fica à vista; depois, a conversa não volta sozinha para ela.
+  useLayoutEffect(() => {
+    if (!realce) return
+    const target = messageElement(list.current, realce)
+    if (!target) return
+    atBottom.current = false
+    target.scrollIntoView({ block: 'center' })
+  }, [realce])
 
   const onScroll = (event: UIEvent<HTMLDivElement>): void => {
     const el = event.currentTarget
@@ -605,7 +641,7 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
    * segundo plano não pinta, e o que importa é a mensagem ficar à vista).
    */
   const scrollToMessage = (messageId: string): void => {
-    const target = [...(list.current?.querySelectorAll<HTMLElement>('[data-whatsapp-message]') ?? [])].find((el) => el.dataset['whatsappMessage'] === messageId)
+    const target = messageElement(list.current, messageId)
     if (!target) return
     atBottom.current = false
     target.scrollIntoView({ block: 'center' })
@@ -788,6 +824,7 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
                 onReact={react}
                 onQuote={scrollToMessage}
                 agentName={message.fromMe ? agentNames.get(message.id) : undefined}
+                realce={realce === message.id}
               />
             ))}
             {pending.map((item) => (
@@ -1091,6 +1128,11 @@ function OpenDetails({ chat, onClose }: { chat: WhatsAppChat; onClose: () => voi
   return <DetailsPanel chat={chat} messages={messages} onClose={onClose} />
 }
 
+/** Contrato 230: a navegação com conversa e mensagem. */
+function focusRequest(asked: WhatsAppNavigationState | null): { chatId: string; messageId: string } | null {
+  return asked?.chatId && asked.messageId ? { chatId: asked.chatId, messageId: asked.messageId } : null
+}
+
 /**
  * Tela "WhatsApp" (contrato 24, CA3; três colunas no contrato 32: conversas, a conversa aberta e os Detalhes): conversas à esquerda (busca, não lidas, grupos marcados) e a conversa aberta.
  * Mensagens novas chegam pelo `/events` do serviço. Só aparece na barra lateral com o serviço instalado.
@@ -1108,12 +1150,16 @@ export function WhatsAppScreen() {
   const [aba, setAba] = useState<TriagemAba>(asked?.aba ?? 'todas')
   // Contrato 193 (D17): "Ajustar no painel da conversa" do Assistente abre a conversa com o painel do atendimento aberto.
   const [atendimentoOpen, setAtendimentoOpen] = useState(asked?.atendimento === true)
+  // Contrato 230: a mensagem pedida na navegação, até a conversa usar o pedido (reabrir a conversa não o repete); trocar
+  // de conversa antes disso descarta o pedido.
+  const [focusAsked, setFocusAsked] = useState(() => focusRequest(asked))
   if (seenKey !== location.key) {
     setSeenKey(location.key)
+    setFocusAsked(focusRequest(asked))
     if (asked?.chatId) setSelected(asked.chatId)
     if (asked?.aba) setAba(asked.aba)
     if (asked?.atendimento) setAtendimentoOpen(true)
-  }
+  } else if (focusAsked && !pedidoDeFocoVigente(focusAsked, selected)) setFocusAsked(null)
   const etiquetas = useTriagem((state) => state.etiquetas)
   const triagemStatus = useTriagem((state) => state.status)
   const [query, setQuery] = useState('')
@@ -1188,6 +1234,7 @@ export function WhatsAppScreen() {
   const hasBinding = useAtendimento((state) => Boolean(open && state.state?.bindings.some((binding) => binding.chatId === open.id)))
   const chatLog = useAtendimentoChatLog(openIndividual ? open.id : null, hasBinding)
   const agents = useAtendimento((state) => state.state?.agents)
+  const takeFocus = (): void => setFocusAsked(null)
   const agentNames = new Map([...agentMessageIds(chatLog)].map(([messageId, agentId]) => [messageId, agents?.find((agent) => agent.id === agentId)?.name ?? 'Agente']))
 
   return (
@@ -1281,6 +1328,8 @@ export function WhatsAppScreen() {
                 atendimentoOpen={atendimentoShown}
                 onAtendimento={openAtendimento}
                 agentNames={agentNames}
+                focusMessageId={focusAsked?.chatId === open.id ? focusAsked.messageId : undefined}
+                onFocusTaken={takeFocus}
               />
               {detailsOpen && <OpenDetails key={open.id} chat={open} onClose={() => setDetailsOpen(false)} />}
               {atendimentoShown && <AtendimentoPanel chat={open} log={chatLog} onClose={() => setAtendimentoOpen(false)} />}

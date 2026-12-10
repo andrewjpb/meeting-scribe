@@ -60,6 +60,8 @@ export interface WhatsAppNavigationState {
   aba?: TriagemAba
   /** Contrato 193 (D17): a conversa abre com o painel do atendimento aberto ("Ajustar no painel da conversa"). */
   atendimento?: true
+  /** Contrato 230: a conversa abre rolada até esta mensagem, realçada por 3 s (não achando, abre no fim). */
+  messageId?: string
 }
 
 /** Pastas do email na URL (contrato 43): "Caixa de Entrada" e "Enviados". */
