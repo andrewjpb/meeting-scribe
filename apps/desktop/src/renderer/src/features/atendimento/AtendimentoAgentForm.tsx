@@ -1,6 +1,7 @@
 // Formulário do agente de atendimento (contrato 142): nome, regras, tom, modelo e "Nunca diga ou prometa", e "Testar",
 // que pergunta ao agente como está no formulário (sem salvar) o que ele faria com uma mensagem de exemplo. O teste não
-// envia nada e não entra no histórico.
+// envia nada e não entra no histórico. Contrato 213: o seletor "Personagem" no topo; escolher, num agente novo, preenche
+// o nome e o tom sugeridos só se vazios. `character` e `fromTemplate` vão no salvar e no "Testar" como vieram.
 import { ArrowLeft, Bot, Play, TriangleAlert, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import {
@@ -14,12 +15,14 @@ import {
   type AtendimentoDecision,
   type AtendimentoModel,
 } from '@shared/atendimento'
+import { CHARACTER_DEFAULT } from '@shared/personagens'
 import { Button } from '../../design/Button'
 import { TextField } from '../../design/Field'
 import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
 import { Segmented } from '../../design/Segmented'
 import { AREA_CLASS, FormField } from '../agents/parts'
+import { escolherPersonagem, SeletorPersonagem } from '../agents/SeletorPersonagem'
 import { QUIET_BUTTON } from '../chat/ChatMessages'
 import { useAtendimento } from './atendimentoStore'
 import { ATENDIMENTO_MODEL_LABELS } from './format'
@@ -30,8 +33,12 @@ const MODEL_OPTIONS = ATENDIMENTO_MODELS.map((model) => ({ value: model, label: 
 const NOTHING_SENT = 'Nada é enviado. O teste não entra no histórico.'
 
 export function blankAtendimentoAgent(): AtendimentoAgentInput {
-  return { id: null, name: '', instructions: '', tone: '', never: '', model: 'haiku' }
+  return { id: null, name: '', instructions: '', tone: '', never: '', model: 'haiku', character: CHARACTER_DEFAULT.atendimento }
 }
+
+/** O pedido de salvar: o agente do formulário com o nome aparado; `character` e `fromTemplate` vão como estão. */
+export const salvarAgenteAtendimento = (agent: AtendimentoAgentInput): ReturnType<ReturnType<typeof useAtendimento.getState>['saveAgent']> =>
+  useAtendimento.getState().saveAgent({ ...agent, name: agent.name.trim() })
 
 /** Campo de várias linhas com o contador "N/máximo" à direita do rótulo. */
 function CountedField({ label, htmlFor, count, max, hint, children }: { label: string; htmlFor: string; count: number; max: number; hint: string; children: ReactNode }) {
@@ -70,7 +77,7 @@ export function AtendimentoAgentForm({ initial, onClose }: { initial: Atendiment
   const save = async (): Promise<void> => {
     setSaving(true)
     setFailure(null)
-    const result = await useAtendimento.getState().saveAgent({ ...agent, name: agent.name.trim() })
+    const result = await salvarAgenteAtendimento(agent)
     setSaving(false)
     if (!result.ok) setFailure(result.reason)
     else onClose()
@@ -95,6 +102,13 @@ export function AtendimentoAgentForm({ initial, onClose }: { initial: Atendiment
         </button>
         <h2 className="text-15 font-bold text-title">{initial.id ? 'Editar agente de atendimento' : 'Novo agente de atendimento'}</h2>
       </div>
+
+      <SeletorPersonagem
+        value={agent.character ?? null}
+        labelId="atendimento-agent-character"
+        hint="Num agente novo, o personagem preenche o nome e o tom sugeridos. O que você já escreveu não muda."
+        onChange={(character) => setAgent((current) => escolherPersonagem(current, character))}
+      />
 
       <FormField label="Nome" htmlFor="atendimento-agent-name">
         <TextField id="atendimento-agent-name" value={agent.name} onChange={(name) => patch({ name })} maxLength={ATENDIMENTO_NAME_MAX} placeholder="Ex.: Recados da Ana" />
