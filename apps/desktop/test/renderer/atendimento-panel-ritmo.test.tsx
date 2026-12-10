@@ -34,7 +34,7 @@ const ritmo = (patch: Partial<WhatsAppRitmoSettings>): void => useSettings.setSt
 const html = (): string =>
   renderToStaticMarkup(
     <MemoryRouter>
-      <AtendimentoPanel chat={CHAT} log={[]} onClose={() => undefined} />
+      <AtendimentoPanel chat={CHAT} onClose={() => undefined} />
     </MemoryRouter>,
   )
 /** O texto que a pessoa lê, sem as marcas. */

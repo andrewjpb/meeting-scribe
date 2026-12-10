@@ -1332,7 +1332,7 @@ export function WhatsAppScreen() {
                 onFocusTaken={takeFocus}
               />
               {detailsOpen && <OpenDetails key={open.id} chat={open} onClose={() => setDetailsOpen(false)} />}
-              {atendimentoShown && <AtendimentoPanel chat={open} log={chatLog} onClose={() => setAtendimentoOpen(false)} />}
+              {atendimentoShown && <AtendimentoPanel chat={open} onClose={() => setAtendimentoOpen(false)} />}
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center p-8">
