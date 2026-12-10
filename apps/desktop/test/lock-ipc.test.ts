@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EMAIL_PRELOAD_ONLY_EVENTS,
   INVOKE_CHANNELS,
+  MAIN_EVENT_CHANNELS,
   PRELOAD_ONLY_EVENTS,
   RECORDING_SESSION_CHANNELS,
   REDES_PRELOAD_ONLY_EVENTS,
@@ -442,6 +443,18 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     locked = false
     await expect(invoke('scribe:atendimento-resume')).resolves.toBe('resposta')
     expect(calls).toEqual(['scribe:atendimento-resume'])
+  })
+
+  it('contrato 211 (CA6): o estado ao vivo dos agentes é recusado bloqueado, antes do handler; o aviso está declarado', async () => {
+    locked = true
+    expect(INVOKE_CHANNELS).toContain('scribe:agents-live')
+    expect(WHEN_LOCKED['scribe:agents-live']).toBe('refused')
+    expect(MAIN_EVENT_CHANNELS).toContain('scribe:agents-live-changed')
+    await expect(invoke('scribe:agents-live')).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:agents-live')).resolves.toBe('resposta')
+    expect(calls).toEqual(['scribe:agents-live'])
   })
 
   it('contrato 202 (CA7): gravar o ritmo do WhatsApp é recusado bloqueado, antes do handler (nada é gravado)', async () => {

@@ -193,6 +193,11 @@ export interface AutomationsService {
   salvarExecucaoExterna(run: AutomationRun): Promise<void>
   /** Contrato 161: execuções de hoje com o gatilho (sem as puladas e sem as que têm o erro `exceptError`). */
   hojeTrigger(trigger: RunTrigger, exceptError?: string): Promise<number>
+  /**
+   * Contrato 211 (D7): as execuções rodando agora que entram no histórico (sem o "Testar agora"), com o agente e o
+   * início. Só leitura, para o estado ao vivo dos agentes.
+   */
+  rodando(): { runId: string; agentId: string; startedAt: string }[]
   /** Teste e smoke: espera a fila e as execuções em curso terminarem. */
   settled(): Promise<void>
   dispose(): void
@@ -252,6 +257,8 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
   const timers = deps.timers ?? defaultTimers
   const queue: Job[] = []
   const running = new Map<string, Job>()
+  /** Contrato 211: o início de cada execução em `running`. */
+  const runningSince = new Map<string, number>()
   /** Tarefas na fila ou rodando: a próxima vez delas vira `skipped`. */
   const busyTasks = new Set<string>()
   const pendingMeetings: PendingMeeting[] = []
@@ -379,6 +386,7 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
 
   async function execute(job: Job): Promise<void> {
     const started = now()
+    runningSince.set(job.runId, started)
     const prompt = `${promptHeader(started, job.timeZone)}\n\n${job.message.trim()}`
     const base: AutomationRun = {
       id: job.runId,
@@ -438,6 +446,7 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
       deps.log?.(`[automações] não foi possível gravar a execução: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       running.delete(job.runId)
+      runningSince.delete(job.runId)
       if (job.task) busyTasks.delete(job.task.id)
       if (!disposed) deps.onEvent({ type: 'done', runId: job.runId, run })
       pump()
@@ -968,6 +977,8 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
     },
 
     snapshot: () => last,
+
+    rodando: () => [...running.values()].filter((job) => job.persist).map((job) => ({ runId: job.runId, agentId: job.agent.id, startedAt: iso(runningSince.get(job.runId) ?? now()) })),
 
     triagemSituacao,
 
