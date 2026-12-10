@@ -162,7 +162,8 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
       const result = await mutate<null>((draft, at) => {
         if (!draft.agents.some((agent) => agent.id === id)) return falha('not-found')
         draft.agents = draft.agents.filter((agent) => agent.id !== id)
-        draft.bindings = draft.bindings.map((binding) => (binding.agentId === id && binding.enabled ? { ...binding, enabled: false, updatedAt: at } : binding))
+        // Contrato 221 (D3): o atendimento desligado não guarda pausa; ligado de novo, começa sem ela.
+        draft.bindings = draft.bindings.map((binding) => (binding.agentId === id && binding.enabled ? { ...binding, enabled: false, pausedUntil: null, updatedAt: at } : binding))
         return { ok: true, value: null }
       })
       return result.ok ? { ok: true, state: result.state } : result
@@ -177,8 +178,9 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
         if (!draft.agents.some((agent) => agent.id === fields.agentId)) return falha('agent-not-found')
         if (fields.mode === 'auto' && fields.enabled && draft.riskAcceptedAt === null) return falha('risk-required')
         const current = draft.bindings.find((binding) => binding.chatId === fields.chatId)
-        // A pausa é do próprio atendimento (`setPausedUntil`): salvar o painel não a desfaz.
-        const binding: AtendimentoBinding = { ...fields, pausedUntil: current?.pausedUntil ?? null, updatedAt: at }
+        // A pausa é do próprio atendimento (`setPausedUntil`): salvar o painel ligado não a desfaz, nem trocando o agente.
+        // Contrato 221 (D3): desligado, a pausa sai.
+        const binding: AtendimentoBinding = { ...fields, pausedUntil: fields.enabled ? (current?.pausedUntil ?? null) : null, updatedAt: at }
         draft.bindings = current ? draft.bindings.map((known) => (known.chatId === fields.chatId ? binding : known)) : [...draft.bindings, binding]
         return { ok: true, value: binding }
       })

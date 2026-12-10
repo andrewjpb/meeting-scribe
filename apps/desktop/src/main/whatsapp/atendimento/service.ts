@@ -231,7 +231,8 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   const pendingAgent = new Map<string, string>()
   const runs = new Map<string, Run>()
   const drafts = new Map<string, AtendimentoDraft>()
-  const handedOff = new Map<string, string>()
+  /** Contrato 221 (D1): a passagem guarda o agente que passou; vale só enquanto a conversa continua com ele. */
+  const handedOff = new Map<string, { at: string; agentId: string }>()
   /** O nome da conversa visto na última mensagem dela. */
   const names = new Map<string, string>()
   /**
@@ -352,7 +353,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   async function limitHandOff(chatId: string, agent: Pick<AtendimentoAgent, 'id' | 'name'>, motivo: AtendimentoMotivo): Promise<void> {
     const action = motivo === 'silencio' ? 'out-of-hours' : 'rate-limited'
     const logged = skipLog(`${chatId}\n${motivo}`) ? append(chatId, agent.id, action, { motivo }) : Promise.resolve()
-    handedOff.set(chatId, iso(now()))
+    handedOff.set(chatId, { at: iso(now()), agentId: agent.id })
     const key = `${chatId}\n${motivo}`
     const previous = lastLimitNotice.get(key)
     if (previous === undefined || now() - previous >= LIMIT_NOTICE_INTERVAL_MS) {
@@ -411,17 +412,20 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     return agent ? { binding, agent } : null
   }
 
-  /** O dia local de hoje já teve resposta (automática ou da proposta) nesta conversa? */
-  async function repliedToday(chatId: string): Promise<boolean> {
+  /**
+   * O dia local de hoje já teve resposta (automática ou da proposta) deste agente nesta conversa? Contrato 221 (D4): a
+   * resposta de outro agente, que atendia a conversa antes, não conta.
+   */
+  async function repliedToday(chatId: string, agentId: string): Promise<boolean> {
     const today = new Date(now()).toDateString()
     const entries = await deps.history.read().catch(() => [])
-    return entries.some((entry) => entry.chatId === chatId && (entry.action === 'sent' || entry.action === 'draft-sent') && new Date(entry.at).toDateString() === today)
+    return entries.some((entry) => entry.chatId === chatId && entry.agentId === agentId && (entry.action === 'sent' || entry.action === 'draft-sent') && new Date(entry.at).toDateString() === today)
   }
 
   /** O agente passou a conversa (ou falhou): histórico, notificação local e a marca no runtime. */
   function handOff(chatId: string, agent: AtendimentoAgent, action: 'handed-off' | 'failed', reason: string): void {
     void append(chatId, agent.id, action, { reason })
-    handedOff.set(chatId, iso(now()))
+    handedOff.set(chatId, { at: iso(now()), agentId: agent.id })
     const name = names.get(chatId)?.trim() || chatId.split('@')[0] || 'um contato'
     const locked = deps.locked()
     // O motivo pode citar a conversa: nunca vai na notificação. Bloqueado, o título é o nome do app (como `notify.ts`).
@@ -565,7 +569,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         if (!stopped()) handOff(chatId, agent, 'failed', 'não deu para ler a conversa')
         return
       }
-      const firstReplyToday = !(await repliedToday(chatId))
+      const firstReplyToday = !(await repliedToday(chatId, agent.id))
       if (stopped()) return
       // Contrato 150: mídia pendente com a opção da conversa e a função de mídia ligadas é preparada aqui; desligada, o
       // motor passa a conversa como sempre, sem download nem transcrição.
@@ -706,12 +710,6 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     emit(chatId)
   }
 
-  function discard(chatId: string): void {
-    const cancelled = cancelChat(chatId)
-    const dropped = drafts.delete(chatId)
-    if (cancelled || dropped) emit(chatId)
-  }
-
   return {
     async onMessage(message, chatName) {
       try {
@@ -760,10 +758,19 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
 
     stateChanged(state) {
       if (disposed) return
-      const chats = new Set([...pendingAgent.keys(), ...runs.keys(), ...drafts.keys()])
+      // Contrato 221 (D2): passagem, pendência, execução e proposta valem só para o agente que hoje atende a conversa.
+      // Vínculo apagado, desligado ou com agente inexistente descarta tudo; agente trocado descarta o que era do outro.
+      const chats = new Set([...pendingAgent.keys(), ...runs.keys(), ...drafts.keys(), ...handedOff.keys()])
       for (const chatId of chats) {
         const binding = state.bindings.find((known) => known.chatId === chatId)
-        if (!binding?.enabled || !state.agents.some((agent) => agent.id === binding.agentId)) discard(chatId)
+        const owner = binding?.enabled && state.agents.some((agent) => agent.id === binding.agentId) ? binding.agentId : null
+        /** O item é de outro agente (ou de nenhum que valha); execução ainda sem agente não conta como troca. */
+        const stale = (agentId: string | undefined): boolean => agentId !== undefined && agentId !== '' && agentId !== owner
+        const run = runs.get(chatId)
+        const cancelled = (owner === null || stale(pendingAgent.get(chatId)) || stale(run?.agentId)) && cancelChat(chatId)
+        const dropped = (owner === null || stale(drafts.get(chatId)?.agentId)) && drafts.delete(chatId)
+        const released = (owner === null || stale(handedOff.get(chatId)?.agentId)) && handedOff.delete(chatId)
+        if (cancelled || dropped || released) emit(chatId)
       }
       // "Pausar todos": toda pendência sai (uma linha por conversa); as propostas ficam para a pessoa decidir.
       if (state.pausedAll) for (const chatId of new Set([...pendingAgent.keys(), ...runs.keys()])) if (cancelChat(chatId)) emit(chatId)
@@ -774,7 +781,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       const out: AtendimentoRuntime = {}
       for (const { chatId } of state.bindings) {
         const pending = scheduler.pending(chatId)
-        out[chatId] = { dueAt: pending ? iso(pending.dueAt) : null, draft: drafts.get(chatId) ?? null, handedOffAt: handedOff.get(chatId) ?? null }
+        out[chatId] = { dueAt: pending ? iso(pending.dueAt) : null, draft: drafts.get(chatId) ?? null, handedOffAt: handedOff.get(chatId)?.at ?? null }
       }
       return out
     },

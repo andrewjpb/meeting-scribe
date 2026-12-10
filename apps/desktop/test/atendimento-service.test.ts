@@ -1701,6 +1701,102 @@ describe('a marca do agente em cada mensagem curta (contrato 220)', () => {
   })
 })
 
+describe('a passagem e os estados da conversa acompanham o vínculo (contrato 221)', () => {
+  const GUI = agente({ id: 'ag-2', name: 'Gui' })
+  const SILENCIO = { quiet: { enabled: true, start: '09:00', end: '11:00' } } as const
+
+  /** A conversa da Ana passada para a pessoa pelo horário de silêncio (a passagem por limite). */
+  async function passadaPorLimite(binding: Partial<AtendimentoBinding> = {}) {
+    const h = harness({ ritmo: SILENCIO, bindings: [atendimentoDe(ANA, binding)] })
+    h.state.agents.push(structuredClone(GUI))
+    await h.receive(h.mensagem('m1'))
+    expect(h.history.at(-1)).toMatchObject({ action: 'out-of-hours', motivo: 'silencio', agentId: 'ag-1' })
+    expect((await h.service.runtime())[ANA]?.handedOffAt).toBe(new Date(START).toISOString())
+    return h
+  }
+
+  it('CA1: o agente excluído leva a passagem embora e a tela é avisada', async () => {
+    const h = await passadaPorLimite()
+    const avisos = h.changed.length
+    // O que `deleteAgent` grava: o agente sai e o vínculo dele fica desligado.
+    h.state.agents = h.state.agents.filter((agent) => agent.id !== 'ag-1')
+    h.state.bindings = h.state.bindings.map((binding) => ({ ...binding, enabled: false, pausedUntil: null }))
+    h.service.stateChanged(structuredClone(h.state))
+    expect((await h.service.runtime())[ANA]?.handedOffAt).toBeNull()
+    expect(h.changed.slice(avisos)).toEqual([ANA])
+  })
+
+  it('CA2: o vínculo apagado leva a passagem embora (ligado de novo, a conversa não aparece passada)', async () => {
+    const h = await passadaPorLimite()
+    h.state.bindings = []
+    h.service.stateChanged(structuredClone(h.state))
+    expect((await h.service.runtime())[ANA]).toBeUndefined()
+    h.state.bindings = [atendimentoDe(ANA)]
+    expect((await h.service.runtime())[ANA]?.handedOffAt).toBeNull()
+  })
+
+  it('CA3: o vínculo passa para outro agente: passagem, proposta e pendência do anterior saem; a pausa fica', async () => {
+    let n = 0
+    const outcome = (): ReplyOutcome => (++n === 1 ? { acao: 'passar', motivo: 'pediu desconto' } : { acao: 'responder', texto: 'Proposta da Bia' })
+    const h = harness({ bindings: [atendimentoDe(ANA, { mode: 'draft', delayMinSeconds: 120, delayMaxSeconds: 120 })], outcome })
+    h.state.agents.push(structuredClone(GUI))
+    await h.receive(h.mensagem('m1'))
+    await h.advance(2 * MINUTE)
+    await h.receive(h.mensagem('m2'))
+    await h.advance(2 * MINUTE)
+    await h.receive(h.mensagem('m3'))
+    const pausa = new Date(h.now() + 30 * MINUTE).toISOString()
+    primeiro(h.state).pausedUntil = pausa
+    const antes = (await h.service.runtime())[ANA]
+    expect(antes?.handedOffAt).not.toBeNull()
+    expect(antes?.draft?.agentId).toBe('ag-1')
+    expect(antes?.dueAt).not.toBeNull()
+    const avisos = h.changed.length
+    // O que `saveBinding` grava ao trocar o agente com o vínculo ligado: a pausa fica.
+    h.state.bindings = [{ ...primeiro(h.state), agentId: 'ag-2' }]
+    h.service.stateChanged(structuredClone(h.state))
+    expect((await h.service.runtime())[ANA]).toEqual({ dueAt: null, draft: null, handedOffAt: null })
+    expect(h.scheduler()?.pending(ANA)).toBeNull()
+    expect(primeiro(h.state).pausedUntil).toBe(pausa)
+    expect(h.paused).toEqual([])
+    expect(h.changed.slice(avisos)).toEqual([ANA])
+    expect(h.history.at(-1)).toMatchObject({ action: 'cancelled', agentId: 'ag-1' })
+  })
+
+  it('CA4: salvar o vínculo com o mesmo agente e outro modo mantém a passagem com a mesma hora, sem aviso', async () => {
+    const h = await passadaPorLimite()
+    const em = (await h.service.runtime())[ANA]?.handedOffAt
+    await h.advance(5 * MINUTE)
+    const avisos = h.changed.length
+    h.state.bindings = [{ ...primeiro(h.state), mode: 'draft' }]
+    h.service.stateChanged(structuredClone(h.state))
+    expect((await h.service.runtime())[ANA]?.handedOffAt).toBe(em)
+    expect(h.changed.length).toBe(avisos)
+  })
+
+  it('CA5: o vínculo desligado leva a passagem embora', async () => {
+    const h = await passadaPorLimite()
+    h.state.bindings = [{ ...primeiro(h.state), enabled: false, pausedUntil: null }]
+    h.service.stateChanged(structuredClone(h.state))
+    expect((await h.service.runtime())[ANA]?.handedOffAt).toBeNull()
+  })
+
+  it('CA7: a resposta de hoje de outro agente não conta como a primeira do dia do agente atual', async () => {
+    const respostaDaBia: AtendimentoLogEntry[] = [{ at: new Date(START - MINUTE).toISOString(), chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'bia-1' }]
+    const gui = harness({ bindings: [atendimentoDe(ANA, { agentId: 'ag-2' })], history: respostaDaBia })
+    gui.state.agents.push(structuredClone(GUI))
+    await gui.receive(gui.mensagem('m1'))
+    await gui.advance(0)
+    expect(gui.replies[0]?.agent.id).toBe('ag-2')
+    expect(gui.replies[0]?.firstReplyToday).toBe(true)
+    // Sem troca de agente, a resposta da Bia continua contando para ela.
+    const bia = harness({ history: respostaDaBia })
+    await bia.receive(bia.mensagem('m1'))
+    await bia.advance(0)
+    expect(bia.replies[0]?.firstReplyToday).toBe(false)
+  })
+})
+
 const dirs: string[] = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })

@@ -207,6 +207,22 @@ describe('fatos() do atendimento (CA4)', () => {
     m.log.push(linha(BETO, 'capi', 'out-of-hours', sp(9, 10, 25), { motivo: 'silencio' }))
     expect((await fatosDe(m)).atendimento[0]?.hoje.passadas).toBe(2)
   })
+
+  it('contrato 221, CA8: vínculo desligado não entra nas passadas; o motivo é o da passagem do agente atual', async () => {
+    const m = mundo()
+    m.state.agents.push({ id: 'gui', name: 'Gui', instructions: '', tone: '', never: '', model: 'haiku', createdAt: iso(AGORA), updatedAt: iso(AGORA) })
+    m.state.bindings = [atendimentoDe(ANA, 'capi', { enabled: false })]
+    m.runtime = { [ANA]: { dueAt: null, draft: null, handedOffAt: iso(sp(9, 10, 50)) } }
+    m.log = [linha(ANA, 'capi', 'handed-off', sp(9, 10, 50), { reason: 'pediu pagamento' })]
+    expect((await fatosDe(m)).atendimento[0]?.passadas).toEqual([])
+    // A conversa passou do Capi para o Gui; a linha mais nova é a do Capi, mas o motivo mostrado é o do Gui.
+    m.state.bindings = [atendimentoDe(ANA, 'gui')]
+    m.runtime = { [ANA]: { dueAt: null, draft: null, handedOffAt: iso(sp(9, 10, 40)) } }
+    m.log = [linha(ANA, 'gui', 'rate-limited', sp(9, 10, 40), { motivo: 'dia' }), linha(ANA, 'capi', 'handed-off', sp(9, 10, 50), { reason: 'pediu pagamento' })]
+    const [capi, gui] = (await fatosDe(m)).atendimento
+    expect(capi?.passadas).toEqual([])
+    expect(gui?.passadas).toEqual([{ chatId: ANA, em: iso(sp(9, 10, 40)), motivo: ATENDIMENTO_MOTIVO_DETALHE.dia }])
+  })
 })
 
 describe('avisar() (CA5)', () => {

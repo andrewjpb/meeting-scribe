@@ -275,7 +275,7 @@ describe('contrato 192: o clique no cartão da conversa', () => {
     await desligar.card(conversa({ acao: 'desligar' }))
     expect((await desligar.actions.atendimento(ref())).ok).toBe(true)
     expect(desligar.calls.acceptRisk).toBe(0)
-    expect((await store.state()).bindings[0]).toMatchObject({ ...resto, agentId: b, mode: 'auto', identify: true, enabled: false })
+    expect((await store.state()).bindings[0]).toMatchObject({ ...resto, pausedUntil: null, agentId: b, mode: 'auto', identify: true, enabled: false })
     expect(await desligar.cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_DESLIGADO_TEXT })
 
     // Religado por fora (o painel), para pausar.

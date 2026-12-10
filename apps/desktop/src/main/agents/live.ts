@@ -99,10 +99,12 @@ export function createAgentesAoVivo(deps: AgentesAoVivoDeps): AgentesAoVivoServi
     const pausas = ligadas.map((binding) => (binding.pausedUntil ? Date.parse(binding.pausedUntil) : Number.NaN)).filter((until) => until > at)
     const ativas = ligadas.length - pausas.length
     const passadas: FatosAtendimento['passadas'] = []
-    for (const binding of bindings) {
+    // Contrato 221 (D5): só as conversas ligadas a este agente, e o motivo da última passagem dele (não a de quem
+    // atendia a conversa antes).
+    for (const binding of ligadas) {
       const em = runtime[binding.chatId]?.handedOffAt
       if (!em) continue
-      const line = log.findLast((entry) => entry.chatId === binding.chatId && passagem(entry))
+      const line = log.findLast((entry) => entry.chatId === binding.chatId && entry.agentId === agentId && passagem(entry))
       passadas.push({ chatId: binding.chatId, em, motivo: line?.motivo ? ATENDIMENTO_MOTIVO_DETALHE[line.motivo] : (line?.reason ?? null) })
     }
     passadas.sort((a, b) => Date.parse(b.em) - Date.parse(a.em))

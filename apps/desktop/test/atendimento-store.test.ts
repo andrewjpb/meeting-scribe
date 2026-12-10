@@ -469,3 +469,43 @@ describe('store do atendimento: atraso em segundos e migração da versão 1 (co
     expect((lida?.messages[1]?.actions?.[0] as { opcoes?: unknown } | undefined)?.opcoes).toEqual({ ritmo: 'proprio', delayMinSeconds: 60, delayMaxSeconds: 180, typing: true, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
   })
 })
+
+describe('store do atendimento: a pausa acompanha o vínculo (contrato 221)', () => {
+  const ATE = '2026-11-23T16:00:00.000Z'
+  const gravado = (file: string, chatId: string): Record<string, unknown> | undefined => (JSON.parse(readFileSync(file, 'utf8')) as { bindings: Record<string, unknown>[] }).bindings.find((item) => item.chatId === chatId)
+
+  it('CA3: trocar o agente com o vínculo ligado mantém a pausa', async () => {
+    const { store, file } = setup()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const { agent: outro } = agentOk(await store.saveAgent(agente('Vendas')))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id }))
+    expect(await store.setPausedUntil(CHAT, ATE)).toBe(true)
+    const { binding } = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: outro.id }))
+    expect(binding).toMatchObject({ agentId: outro.id, enabled: true, pausedUntil: ATE })
+    expect(gravado(file, CHAT)).toMatchObject({ agentId: outro.id, pausedUntil: ATE })
+  })
+
+  it('CA5: salvar o vínculo desligado grava a pausa em null; ligado de novo, começa sem ela', async () => {
+    const { store, file } = setup()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id }))
+    expect(await store.setPausedUntil(CHAT, ATE)).toBe(true)
+    expect(bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: false })).binding.pausedUntil).toBeNull()
+    expect(gravado(file, CHAT)).toMatchObject({ enabled: false, pausedUntil: null })
+    expect(bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true })).binding.pausedUntil).toBeNull()
+  })
+
+  it('CA6: excluir o agente desliga os dois vínculos dele e tira a pausa de ambos', async () => {
+    const { store, file } = setup()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id }))
+    bindingOk(await store.saveBinding({ chatId: OUTRO, agentId: agent.id }))
+    expect(await store.setPausedUntil(OUTRO, ATE)).toBe(true)
+    const { state } = ok(await store.deleteAgent({ id: agent.id }))
+    expect(state.bindings.map((item) => ({ enabled: item.enabled, pausedUntil: item.pausedUntil }))).toEqual([
+      { enabled: false, pausedUntil: null },
+      { enabled: false, pausedUntil: null },
+    ])
+    expect([gravado(file, CHAT), gravado(file, OUTRO)].map((item) => item?.pausedUntil)).toEqual([null, null])
+  })
+})
