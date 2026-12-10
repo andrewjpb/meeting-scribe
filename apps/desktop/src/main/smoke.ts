@@ -147,6 +147,13 @@
 // tempo do serviço falso, a resposta cortada quando a pessoa escreve no meio, o limite do dia e o silêncio com a notificação
 // e o motivo no histórico, o cartão do Assistente com a linha do ritmo e a proposta do Rascunho que sai inteira no clique.
 // Termina sem agente nem atendimento e com o ritmo padrão.
+//
+// Contrato 217: logo depois do ritmo, os agentes com personagem (`personagemChecks`): o marcador da instalação que já existia,
+// os dois formulários com o seletor e o Jeito, o cartão ao vivo da aba Atendimento mudando pelos avisos do main (ligado,
+// respondendo, pausado e passou para você, cada troca em até 2 s), o rosto no WhatsApp, em Execuções e em Agendamentos, a aba
+// Agentes nos dois temas, o Assistente que propõe o personagem, a galeria "Agentes prontos" e, por último, a instalação nova
+// pelo gancho do contrato 216. Termina com os agentes, os agendamentos e o marcador de antes. Depois do bloqueio, os três
+// canais novos recusados (`personagemBloqueioCheck`).
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -158,7 +165,9 @@ import { DRIVE_ROOT_FOLDER_NAME } from '../shared/accounts'
 import { WHATSAPP_EXPORT_PREFIX, WHATSAPP_FIXED_WARNING, WHATSAPP_PAIR_HINT, WHATSAPP_RISK_CHECKBOX, WHATSAPP_RISK_TEXT, WHATSAPP_RISK_TITLE } from '../shared/whatsapp'
 import { INSIGHTS_MOOD_NOTE } from '../shared/whatsapp-insights'
 import { ASSEMBLYAI_DASHBOARD_URL } from '../shared/assemblyai'
-import { formatRunAt, type AgentsList, type AutomationRun, type AutomationRunListItem, type ScheduledTask, type TaskInput, type TaskSaveResult } from '../shared/automations'
+import { formatRunAt, type Agent, type AgentInput, type AgentsList, type AutomationRun, type AutomationRunListItem, type ScheduledTask, type TaskInput, type TaskSaveResult } from '../shared/automations'
+import type { AgentesAoVivo } from '../shared/agentes-ao-vivo'
+import { characterById, type CharacterId } from '../shared/personagens'
 import { TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG, type Etiqueta, type EtiquetaPatch } from '../shared/triagem'
 import { INVOKE_CHANNELS, WHEN_LOCKED, type CspViolation } from '../shared/ipc'
 // 73: comentários
@@ -229,13 +238,14 @@ import { MEETINGS_FILE } from './meetings/store'
 import { originOf } from './security'
 import type { WhatsAppService } from './whatsapp/service'
 import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
-import type { AtendimentoStore } from './whatsapp/atendimento/store'
+import { createAtendimentoStore, type AtendimentoStore } from './whatsapp/atendimento/store'
 import type { AtendimentoBinding, AtendimentoBindingInput, AtendimentoLogEntry } from '../shared/atendimento'
 import { ATENDIMENTO_BINDING_DEFAULTS, atendimentoBindingInputDe } from '../shared/atendimento'
 import { ritmoDeAte, ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_AVISO, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../shared/whatsapp-ritmo'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
-import { AGENTS_FILE } from './agents/store'
+import { AGENTS_FILE, createFileAgentsStore } from './agents/store'
+import { AGENTES_PRONTOS_VERSION, gravarMarcador, iniciarAgentesProntos, semearAgentesProntos } from './agents/semear'
 import type { TrayController } from './tray/menu'
 import { calendarWindow, type CalendarService } from './calendar/service'
 import { INSTAGRAM_VAULT_FILE, type RedesService } from './redes/service'
@@ -270,7 +280,7 @@ import { CLAUDE_CONNECTOR_AUTHORIZE_HINT, CLAUDE_CONNECTOR_NEXT_QUESTION, CLAUDE
 import { NAVEGADOR_COMANDOS_PATH, NAVEGADOR_HEADER, NAVEGADOR_PORTS, type NavegadorServer } from './navegador/server'
 import { MEETINGS_DIR } from './meetings/transcripts'
 import { SETTINGS_VERSION } from './settings/schema'
-import { SMOKE_EMAIL_ADDRESS, SMOKE_EMAIL_ARCHIVE_FOLDER, SMOKE_EMAIL_ARCHIVED, SMOKE_EMAIL_ATTACHMENT, SMOKE_EMAIL_PASSWORD, SMOKE_EMAIL_WRONG_PASSWORD } from './email/fake-email'
+import { datasDeHoje, SMOKE_EMAIL_ADDRESS, SMOKE_EMAIL_ARCHIVE_FOLDER, SMOKE_EMAIL_ARCHIVED, SMOKE_EMAIL_ATTACHMENT, SMOKE_EMAIL_PASSWORD, SMOKE_EMAIL_WRONG_PASSWORD } from './email/fake-email'
 import type { EmailDashboardView } from '../shared/email-dashboard'
 import { leakedLines, numericDetail } from './smoke-privacy'
 import { CLAUDE_DISALLOWED_TOOLS, CLAUDE_READ_TOOLS, CLAUDE_WEB_TOOLS } from './acp/profiles/claude'
@@ -311,7 +321,8 @@ import { AVISO_BLOQUEADO_TEXTO } from './tarefas/lembretes'
 // 60 s.
 // Contrato 12 (agendas): uns 25 s.
 // Contrato 43 (email): uns 25 s.
-const TIMEOUT_MS = 1_200_000 // 20 min: o funil (contratos 112 a 117) acrescentou cinco blocos de checks e 26 prints
+// Contrato 217 (agentes com personagem): uns 3 min a mais, com o roteiro inteiro passando dos 15 min.
+const TIMEOUT_MS = 1_500_000 // 25 min: o funil (contratos 112 a 117) acrescentou cinco blocos de checks e 26 prints
 const THEMES = ['light', 'dark'] as const
 /** Telas fotografadas em cada tema, na ordem do roteiro de `runSmoke`. */
 const SCREENS = [
@@ -12502,8 +12513,14 @@ async function withLevelChats(ctx: SmokeContext, run: () => Promise<void>): Prom
   if (existsSync(dir)) renameSync(dir, kept)
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
+    // Adendos 1 e 2 do contrato 217 (A2, B2): as duas de "Hoje" ficam no dia local mesmo logo depois da meia-noite, na
+    // mesma ordem e com datas distintas (a conta do email falso, `datasDeHoje`); a de 24 h continua em "Ontem".
+    const now = Date.now()
+    const hoje = LEVEL_CHATS.filter((entry) => entry.agoMs < 24 * 60 * 60_000)
+    const datasHoje = datasDeHoje(now, hoje.map((entry) => entry.agoMs / 60_000))
     for (const entry of LEVEL_CHATS) {
-      const at = new Date(Date.now() - entry.agoMs).toISOString()
+      const index = hoje.indexOf(entry)
+      const at = new Date(index >= 0 ? (datasHoje[index] ?? now - entry.agoMs) : now - entry.agoMs).toISOString()
       const messages = base.messages.slice(0, 2).map(({ actions: _actions, ...message }) => ({ ...message, at }))
       const chat = { ...base, id: entry.id, title: entry.title, createdAt: at, scope: { kind: 'all' }, messages }
       writeFileSync(join(dir, `${entry.id}.json`), `${JSON.stringify(chat, null, 2)}\n`, { mode: 0o600 })
@@ -19916,6 +19933,1053 @@ async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
   }
 }
 
+/** Contrato 217 (D18): os passos do grupo `personagem`, na ordem do roteiro; o `bloqueio` roda depois do bloqueio do app. */
+const PERSONAGEM_CHECKS = [
+  'boot',
+  'formAtendimento',
+  'aoVivo',
+  'whatsapp',
+  'formAutomacoes',
+  'antigo',
+  'agentes',
+  'execucoes',
+  'assistente',
+  'galeria',
+  'instalacaoNova',
+  'imagens',
+  'limpo',
+  'semEstilo',
+  'bloqueio',
+] as const
+/** Contrato 217: as regras da agente de vendas (as do quadro 06). */
+const PERSONAGEM_REGRAS = 'Responder dúvidas de preço, prazo e frete da loja. Passar para mim pedido de desconto, troca ou reclamação.'
+const PERSONAGEM_NUNCA = 'Desconto, prazo de entrega que não esteja na tabela ou troca sem nota.'
+/** Contrato 217: a mensagem que faz o `claude` falso demorar a responder (o "Respondendo" fica na tela uns segundos). */
+const PERSONAGEM_DEVAGAR = 'SMOKE-PERSONAGEM-DEVAGAR a mesa ainda tem?'
+/** Contrato 217: as respostas minhas do roteiro (a pausa e a última mensagem de cada conversa). */
+const PERSONAGEM_TEXTOS = { limpa: 'Oi, tudo certo por aqui.', pausa: 'Já vi, depois te respondo.', fimAna: 'Combinado, obrigado pela paciência.', fimBruno: 'Certo, falo com você depois.' } as const
+/** Contrato 217: os pedidos ao agente ACP falso (as regras novas do `assistantAnswer`) e a do Jeito no sistema. */
+const PERSONAGEM_PEDIDO_VENDAS = 'Crie um agente para responder as dúvidas de vendas da loja no WhatsApp'
+const PERSONAGEM_PEDIDO_DRAGAO = 'Crie um agente de atendimento com um bicho que não existe'
+const PERSONAGEM_PEDIDO_TRIAGEM = 'Crie o agente de triagem'
+const PERSONAGEM_PEDIDO_LIGAR = 'Ligue o agente Jaci Loja na conversa do Bruno em rascunho'
+const PERSONAGEM_JEITO = 'SMOKE-JEITO como você escreve?'
+/** Contrato 217 (CA9): nada disto pode aparecer no detalhe dos checks (nome de conversa, telefone, texto de mensagem). */
+const PERSONAGEM_PROIBIDOS = ['Ana', 'Bruno', 'Souza', 'Lima', '@s.whatsapp.net', '5511', 'SMOKE-PERSONAGEM', PERSONAGEM_REGRAS, PERSONAGEM_NUNCA, ...Object.values(PERSONAGEM_TEXTOS)]
+/** Contrato 217 (passo 13): as partes novas que não podem ter estilo em linha. */
+const PERSONAGEM_STYLED = `document.querySelectorAll('[data-agent-card] [style], [data-atendimento-agent] [style], [data-seletor-personagem] [style], [data-agente-pronto] [style], [data-agentes-prontos-faixa] [style], [data-personagem-cartao] [style]').length`
+/** Contrato 217 (passo 10): as imagens de personagem da tela (as à vista conferidas no tamanho) e os pedidos de imagem. */
+const personagemImagens = (origin: string): string => `(() => {
+  const imgs = [...document.querySelectorAll('img[data-agent-avatar]')]
+  const visiveis = imgs.filter((img) => { const r = img.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth })
+  return {
+    imagens: imgs.length,
+    visiveis: visiveis.length,
+    foraDaOrigem: imgs.filter((img) => !img.src.startsWith(${JSON.stringify(`${origin}/`)})).length,
+    tamanhoErrado: visiveis.filter((img) => img.naturalWidth !== (Number(img.getAttribute('width')) <= 24 ? 72 : 192)).length,
+    pedidosDeFora: performance.getEntriesByType('resource').filter((entry) => entry.initiatorType === 'img' && !entry.name.startsWith(${JSON.stringify(`${origin}/`)})).length,
+  }
+})()`
+const PERSONAGEM_IMAGENS_PRONTAS = `[...document.querySelectorAll('img[data-agent-avatar]')].filter((img) => { const r = img.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight }).every((img) => img.complete && img.naturalWidth > 0)`
+type PersonagemAuditoria = { imagens: number; visiveis: number; foraDaOrigem: number; tamanhoErrado: number; pedidosDeFora: number }
+
+/** "HH:MM" local de um instante ISO (como o cartão escreve "Pausado até HH:MM"). */
+function personagemHora(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+/** Contrato 217: um agente de Automações pelo canal, com o personagem e o jeito sugeridos (o resto como o formulário novo). */
+function personagemAgente(name: string, character: CharacterId, description: string): AgentInput {
+  return {
+    id: null,
+    name,
+    description,
+    icon: 'bot',
+    color: 'blue',
+    instructions: 'Responda o que foi pedido, em poucas linhas.',
+    profile: 'claude',
+    model: 'haiku',
+    thinkMore: false,
+    scope: { kind: 'none' },
+    web: false,
+    funil: false,
+    tarefas: false,
+    mcpServers: [],
+    output: { kind: 'chat' },
+    character,
+    tone: characterById(character).jeito,
+  }
+}
+
+/** Contrato 217: o pedido de salvar de novo um agente que existia (o mesmo conteúdo, id novo). */
+function personagemDeNovo(agent: Agent): AgentInput {
+  const { createdAt: _created, updatedAt: _updated, id: _id, ...fields } = agent
+  return { ...fields, id: null }
+}
+
+/** Contrato 217: o pedido de salvar de novo um agendamento que existia, com o agente de agora. */
+function personagemTarefaDeNovo(task: ScheduledTask, agentId: string): TaskInput {
+  const email = task.email ? { accountId: task.email.accountId, allow: task.email.allow, maxPerRun: task.email.maxPerRun } : null
+  return {
+    id: null,
+    name: task.name,
+    agentId,
+    message: task.message,
+    schedule: task.schedule,
+    timezone: task.timezone,
+    enabled: task.enabled,
+    runOnce: task.runOnce,
+    runOnceAction: task.runOnceAction,
+    timeoutS: task.timeoutS,
+    notify: task.notify,
+    output: task.output,
+    email,
+  }
+}
+
+/**
+ * Contrato 217 (agentes-personagem, D18), depois do último grupo do atendimento (`ritmoChecks`, que termina sem agente nem
+ * atendimento) e antes dos anexos e do bloqueio, numa janela que troca de tema no lugar, com o WhatsApp falso, o `claude`
+ * falso pela linha de comando (atendimento) e o agente ACP falso (Automações e Assistente):
+ * - `boot`: o marcador `agentes-prontos.json` diz instalação que já existia, sem faixa; nenhum dos seis prontos nos stores;
+ * - `formAtendimento`: o seletor pelo teclado até a onça (quadro 03, print), o cartão "Jaci Loja" parado;
+ * - `aoVivo`: numa segunda janela com a aba Atendimento, "Ligado", "Respondendo", "Ligado", "Pausado até HH:MM" e "Passou
+ *   para você" pelos avisos do main, cada troca medida em até 2 s depois de o fato aparecer no `scribe:agents-live`; os
+ *   três estados juntos (quadro 09, print) e a aba (quadro 02, print);
+ * - `whatsapp`: o rosto no selo, ao lado da etiqueta e no painel (quadro 05, print), nenhum na bolha;
+ * - `formAutomacoes`: a coruja, o Jeito com os atalhos e o contador, "Ícone e cor" fechado fora do Tab (quadro 04, print),
+ *   a sugestão que acompanha a troca e o `<jeito_do_agente>` no "Pedir agora";
+ * - `antigo`, `agentes` (quadros 01 e 08, prints claro e escuro), `execucoes` (quadro 07, dois prints, "Ver em Execuções"
+ *   pelo teclado), `assistente` (quadro 06, print; o id fora do catálogo vira a capivara; o cartão "Atendimento da
+ *   conversa" numa janela que nunca abriu o WhatsApp; a triagem que não troca o personagem de quem já existe);
+ * - `galeria` (quadros 10 e 11, prints), `instalacaoNova` (quadro 12, print), por último: a pura numa pasta à parte e a da
+ *   tela pelo gancho `ctx.prontos.simularInstalacaoNova()`;
+ * - `imagens`, `limpo` e `semEstilo`: as imagens da origem do app nos tamanhos certos, o estado de antes devolvido (agentes,
+ *   agendamentos, marcador `existente`, transporte e a última mensagem de cada conversa minha) e nenhum estilo em linha.
+ * Os `detail` só com números e booleanos.
+ */
+async function personagemChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[], cspViolations: readonly CspViolation[]): Promise<void> {
+  const startedAt = Date.now()
+  const cspBefore = cspViolations.length
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  // Adendo 2 (B3): o `themeSource` de antes do grupo volta no fim.
+  const themeSourceBefore = nativeTheme.themeSource
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  if (themeBefore !== 'system') await api('scribe:settings-update', { theme: 'system' })
+  await api('scribe:settings-update', { claudeTransport: 'cli' })
+  const step = async (name: (typeof PERSONAGEM_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  const sides: BrowserWindow[] = []
+  /** Os estilos em linha e as imagens de cada print (o `semEstilo` e o `imagens`). */
+  const styled: number[] = []
+  const auditorias: PersonagemAuditoria[] = []
+  const shot = async (name: string, alvo: BrowserWindow = win): Promise<void> => {
+    const target = alvo.webContents
+    await evaluate(target, `document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    await settle(target)
+    await waitFor(target, PERSONAGEM_IMAGENS_PRONTAS, 5000)
+    styled.push(await evaluate<number>(target, PERSONAGEM_STYLED))
+    auditorias.push(await evaluate<PersonagemAuditoria>(target, personagemImagens(ctx.appOrigin)))
+    shots.push(await capture(alvo, ctx.outDir, name))
+  }
+  const abrirAba = async (target: WebContents, aba: 'agentes' | 'tarefas' | 'execucoes' | 'atendimento'): Promise<boolean> => {
+    await clickNav(target, 'automacoes')
+    await waitFor(target, `${routeIs('automacoes')} && document.querySelector('#automations-tab-${aba}')`, 8000)
+    await clickSelector(target, `#automations-tab-${aba}`)
+    const painel = aba === 'agentes' ? '[data-agents-tab]' : aba === 'atendimento' ? '[data-atendimento-tab]' : `[data-automations-tab="${aba}"]`
+    return waitFor(target, `document.querySelector('[data-automations-tab="${aba}"]') && document.querySelector('${painel}')`, 8000)
+  }
+  /** Sai da aba e volta (a aba desmonta e monta de novo, lendo a faixa e os fatos outra vez). */
+  const remontar = async (target: WebContents, aba: 'agentes' | 'atendimento'): Promise<boolean> => {
+    await abrirAba(target, 'execucoes')
+    return abrirAba(target, aba)
+  }
+  const openChat = async (chatId: string): Promise<boolean> => {
+    await clickNav(contents, 'whatsapp')
+    await waitFor(contents, `${routeIs('whatsapp')} && document.querySelectorAll('[data-whatsapp-chat]').length === 3`, 8000)
+    await clickSelector(contents, `[data-whatsapp-chat="${chatId}"]`)
+    return waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${chatId}"] [data-whatsapp-message]')`, 8000)
+  }
+  const closePanel = async (): Promise<boolean> => {
+    if (await invoke<boolean>(`Boolean(document.querySelector('[data-wa-atendimento]'))`)) await clickSelector(contents, '[data-action="whatsapp-atendimento-close"]')
+    return waitFor(contents, `!document.querySelector('[data-wa-atendimento]')`)
+  }
+  const teclas = async (target: WebContents, keyCode: string, modifiers: ('shift')[] = []): Promise<void> => {
+    target.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    if (keyCode === 'Space' || keyCode === 'Return') target.sendInputEvent({ type: 'char', keyCode, modifiers })
+    target.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+    await wait(80)
+  }
+  const focado = (target: WebContents, atributo: string): Promise<string> => evaluate<string>(target, `document.activeElement?.getAttribute(${JSON.stringify(atributo)}) ?? ''`)
+  const agentes = async (): Promise<Agent[]> => (await api<AgentsList>('scribe:agents-list')).agents
+  const tarefas = (): Promise<ScheduledTask[]> => api<ScheduledTask[]>('scribe:tasks-list')
+  const fatos = (): Promise<AgentesAoVivo> => api<AgentesAoVivo>('scribe:agents-live')
+  /**
+   * Na janela `target`, mede quanto a tela leva para mostrar `tela` depois de os fatos do main (`f`, de `scribe:agents-live`)
+   * mostrarem `fato`. A tela antes do fato conta como 0 (o aviso chegou antes da próxima leitura).
+   */
+  const medir = (target: WebContents, fato: string, tela: string, ms = 30_000): Promise<{ visto: boolean; ms: number }> =>
+    evaluate(
+      target,
+      `(async () => {
+        const fim = performance.now() + ${ms}
+        let tFato = null
+        let tTela = null
+        while (performance.now() < fim) {
+          const f = await window.__scribeApi.invoke('scribe:agents-live').catch(() => null)
+          if (tFato === null && f && (${fato})) tFato = performance.now()
+          if (tTela === null && (${tela})) tTela = performance.now()
+          if (tFato !== null && tTela !== null) return { visto: true, ms: Math.max(0, Math.round(tTela - tFato)) }
+          await new Promise((resolve) => setTimeout(resolve, 40))
+        }
+        return { visto: false, ms: -1 }
+      })()`,
+    )
+  const agentsAntes = await agentes()
+  const tasksAntes = (await tarefas()).filter((task) => task.agentId !== '')
+  const atendimentoAntes = await ctx.atendimento.state()
+  /** Os agentes de Automações, agendamentos e conversas do Assistente que o roteiro criou (saem no `limpo`). */
+  const criados = { tarefas: [] as string[], conversas: [] as string[] }
+  let jaci = ''
+  let gui = ''
+  let capi = ''
+  let cora = ''
+  let tito = ''
+  /** A triagem: o agente de antes (se havia) para voltar como estava. */
+  let triagemAntes: Agent | null = null
+  const runsAntes = readRunFiles(ctx.userDataDir).length
+  const tempos: Record<string, number> = {}
+
+  try {
+    await step('boot', async () => {
+      const marcador = ctx.prontos.marcador() as { instalacao?: string; faixaAberta?: boolean } | null
+      const prontos = ['Beto', 'Bia', 'Tuca', 'Capi', 'Jaci', 'Gui']
+      const automacoes = agentsAntes.filter((agent) => prontos.includes(agent.name) || agent.fromTemplate !== undefined).length
+      const atendimento = atendimentoAntes.agents.filter((agent) => prontos.includes(agent.name) || agent.fromTemplate !== undefined).length
+      const abaAgentes = await abrirAba(contents, 'agentes')
+      const semFaixaAgentes = abaAgentes && !(await invoke<boolean>(`Boolean(document.querySelector('[data-agentes-prontos-faixa]'))`))
+      const abaAtendimento = await abrirAba(contents, 'atendimento')
+      const semFaixaAtendimento = abaAtendimento && !(await invoke<boolean>(`Boolean(document.querySelector('[data-agentes-prontos-faixa]'))`))
+      const estado = await api<{ faixaAberta: boolean }>('scribe:agentes-prontos-estado')
+      const result = {
+        marcadorExiste: marcador !== null,
+        existente: marcador?.instalacao === 'existente',
+        faixaFechada: marcador?.faixaAberta === false && estado.faixaAberta === false,
+        prontosNasAutomacoes: automacoes,
+        prontosNoAtendimento: atendimento,
+        semFaixaAgentes,
+        semFaixaAtendimento,
+      }
+      return { ok: result.marcadorExiste && result.existente && result.faixaFechada && automacoes === 0 && atendimento === 0 && semFaixaAgentes && semFaixaAtendimento, detail: JSON.stringify(result) }
+    })
+
+    await step('formAtendimento', async () => {
+      await abrirAba(contents, 'atendimento')
+      await clickSelector(contents, '[data-action="atendimento-agent-new"]')
+      const form = await waitFor(contents, `document.querySelector('[data-atendimento-agent-form] [data-seletor-personagem]')`, 8000)
+      const opcao = (id: string): string => `document.querySelector('[data-atendimento-agent-form] [data-personagem-opcao="${id}"]')`
+      const capivara = await invoke<boolean>(`${opcao('atendente')}?.getAttribute('aria-checked') === 'true'`)
+      const paradas = await invoke<number>(`document.querySelectorAll('[data-atendimento-agent-form] [data-seletor-personagem] [tabindex="0"]').length`)
+      // Pelo teclado: a parada de Tab é a casa marcada; → e ← andam uma casa, ↓ seis; Espaço escolhe.
+      await invoke(`${opcao('atendente')}?.focus(), true`)
+      await teclas(contents, 'Right')
+      const direita = (await focado(contents, 'data-personagem-opcao')) === 'triagem'
+      await teclas(contents, 'Left')
+      const esquerda = (await focado(contents, 'data-personagem-opcao')) === 'atendente'
+      await teclas(contents, 'Down')
+      const abaixo = (await focado(contents, 'data-personagem-opcao')) === 'vendas'
+      await teclas(contents, 'Space')
+      const escolhida = await waitFor(contents, `${opcao('vendas')}?.getAttribute('aria-checked') === 'true'`, 3000)
+      const nome = await invoke<string>(`document.querySelector('#atendimento-agent-name')?.value ?? ''`)
+      const tom = await invoke<string>(`document.querySelector('#atendimento-agent-tone')?.value ?? ''`)
+      const umaParada = await invoke<number>(`document.querySelectorAll('[data-atendimento-agent-form] [data-seletor-personagem] [tabindex="0"]').length`)
+      const paradaNaOnca = await invoke<boolean>(`${opcao('vendas')}?.getAttribute('tabindex') === '0'`)
+      await invoke(`document.querySelector('[data-atendimento-agent-form]')?.scrollIntoView({ block: 'start' }), true`)
+      await shot('agentes-personagem-form-atendimento-light')
+      await setValue(contents, '#atendimento-agent-name', 'Jaci Loja')
+      await setValue(contents, '#atendimento-agent-instructions', PERSONAGEM_REGRAS)
+      await clickSelector(contents, '[data-action="atendimento-agent-save"]')
+      const card = `document.querySelector('[data-atendimento-agent-name="Jaci Loja"]')`
+      const salvo = await waitFor(contents, `${card} && ${card}.querySelector('[data-agente-estado]')`, 8000)
+      jaci = (await ctx.atendimento.state()).agents.find((agent) => agent.name === 'Jaci Loja')?.id ?? ''
+      const gravado = (await ctx.atendimento.state()).agents.find((agent) => agent.id === jaci)
+      const view = await invoke<{ avatar: boolean; estado: string; rotulo: string }>(
+        `(() => { const c = ${card}; const img = c?.querySelector('img[data-agent-avatar="vendas"]'); return { avatar: Boolean(img) && img.getAttribute('width') === '64', estado: c?.querySelector('[data-agente-estado]')?.getAttribute('data-agente-estado') ?? '', rotulo: c?.querySelector('[data-agente-estado]')?.textContent ?? '' } })()`,
+      )
+      const result = {
+        form,
+        capivaraMarcada: capivara,
+        umaParadaAntes: paradas === 1,
+        direita,
+        esquerda,
+        abaixo,
+        espacoEscolhe: escolhida,
+        nomeSugerido: nome === 'Jaci',
+        tomSugerido: tom === characterById('vendas').jeito,
+        umaParadaDepois: umaParada === 1 && paradaNaOnca,
+        salvo: salvo && Boolean(jaci),
+        gravado: gravado?.character === 'vendas' && gravado.tone === characterById('vendas').jeito,
+        avatar64: view.avatar,
+        parado: view.estado === 'parado' && view.rotulo === 'Parado· nenhuma conversa',
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('aoVivo', async () => {
+      // Os outros dois do quadro 09 antes da segunda janela (a lista de agentes de uma janela aberta não acompanha o que
+      // outra janela salva; o estado de cada cartão, sim, pelos avisos do main).
+      const guiSalvo = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: 'Gui Smoke', instructions: 'Ajudar com o uso do aplicativo, passo a passo.', tone: characterById('suporte').jeito, model: 'haiku', character: 'suporte' })
+      gui = guiSalvo.agent?.id ?? ''
+      const capiSalvo = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: 'Capi Smoke', instructions: 'Anotar recados e avisar quando chegar uma entrega.', tone: characterById('atendente').jeito, model: 'haiku', character: 'atendente' })
+      capi = capiSalvo.agent?.id ?? ''
+      // A aba Atendimento numa segunda janela, aberta antes: ela muda só pelos avisos do main, sem recarregar.
+      const lado = ctx.openWindow({ theme: 'light' })
+      watch(lado)
+      sides.push(lado)
+      await loadAndWait(lado)
+      const aba = await abrirAba(lado.webContents, 'atendimento')
+      const card = (id: string): string => `document.querySelector('[data-atendimento-agent="${id}"]')`
+      const tela = (id: string, estado: string, pose: string, rotulo: string): string =>
+        `(() => { const c = ${card(id)}; const e = c?.querySelector('[data-agente-estado]'); return e?.getAttribute('data-agente-estado') === '${estado}' && (e.textContent ?? '').startsWith(${JSON.stringify(rotulo)}) && Boolean(c.querySelector('img[data-agent-avatar][data-agent-pose="${pose}"]')) })()`
+      const deJaci = `f.atendimento.find((item) => item.agentId === '${jaci}')`
+      const parado = await waitFor(lado.webContents, tela(jaci, 'parado', 'pausado', 'Parado'), 8000)
+
+      // 1. Ligar pelo painel (rascunho). A conversa ainda tem a passagem de um grupo anterior (o runtime guarda o "passou
+      // para você" até uma resposta minha com o atendimento ligado): a pausa vai em 0, uma resposta minha a tira, e a pausa
+      // de 30 min entra depois, pelo canal do painel.
+      const ligando = medir(lado.webContents, `${deJaci}?.conversas.ligadas === 1 && ${deJaci}?.passadas.length === 0 && ${deJaci}?.respondendo.length === 0`, tela(jaci, 'ligado', 'padrao', 'Ligado'))
+      await openChat(WA_ANA)
+      await clickSelector(contents, '[data-action="toggle-whatsapp-atendimento"]')
+      await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-atendimento-form]')`, 8000)
+      await setValue(contents, '[data-wa-atendimento] [data-atendimento-form] select', jaci, 'change')
+      await clickSelector(contents, '[data-atendimento-mode="draft"]')
+      await setValue(contents, '[data-atendimento-pause]', '0')
+      // O limite da conversa no teto: as respostas dos grupos anteriores na mesma hora não barram esta.
+      await setValue(contents, '[data-atendimento-max-per-hour]', '30')
+      await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+      const salvo = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: PERSONAGEM_TEXTOS.limpa })
+      const ligado = await ligando
+      const anaBinding = (await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_ANA)
+      const pausa30 = anaBinding ? (await api<{ ok: boolean }>('scribe:atendimento-binding-save', { ...atendimentoBindingInputDe(anaBinding), pauseOnMyReplyMinutes: 30 })).ok : false
+      tempos['ligado'] = ligado.ms
+      const umaConversa = await evaluate<boolean>(lado.webContents, `(${card(jaci)}?.querySelector('[data-agente-estado]')?.textContent ?? '').includes('atendendo 1 conversa')`)
+      await closePanel()
+
+      // 2. Uma mensagem recebida: "Respondendo" enquanto o modelo falso pensa; depois, "Ligado" de novo.
+      const respondendo = medir(lado.webContents, `(${deJaci}?.respondendo.length ?? 0) > 0`, tela(jaci, 'trabalhando', 'trabalhando', 'Respondendo'))
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: PERSONAGEM_DEVAGAR })
+      const trabalhando = await respondendo
+      tempos['trabalhando'] = trabalhando.ms
+      const deVolta = await medir(lado.webContents, `(${deJaci}?.respondendo.length ?? 1) === 0 && ${deJaci}?.conversas.ligadas === 1`, tela(jaci, 'ligado', 'padrao', 'Ligado'))
+      tempos['ligadoDeNovo'] = deVolta.ms
+
+      // 3. A resposta minha do celular falso pausa a conversa por 30 min.
+      const pausando = medir(lado.webContents, `Boolean(${deJaci}?.conversas.pausadoAte)`, tela(jaci, 'pausado', 'pausado', 'Pausado até'))
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: PERSONAGEM_TEXTOS.pausa })
+      const pausado = await pausando
+      tempos['pausado'] = pausado.ms
+      const pausa = (await fatos()).atendimento.find((item) => item.agentId === jaci)?.conversas.pausadoAte ?? null
+      const minutos = pausa ? (Date.parse(pausa) - Date.now()) / 60_000 : 0
+      const rotuloPausa = await evaluate<string>(lado.webContents, `${card(jaci)}?.querySelector('[data-agente-estado]')?.textContent ?? ''`)
+
+      // 4. Sem a pausa, uma imagem (passa para mim sem chamar o modelo): "Passou para você" e "1 passada".
+      await ctx.atendimento.clearPause(WA_ANA)
+      const passando = medir(lado.webContents, `(${deJaci}?.passadas.length ?? 0) > 0`, tela(jaci, 'chamando', 'chamando', 'Passou para você'))
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, type: 'image', text: '' })
+      const chamando = await passando
+      tempos['chamando'] = chamando.ms
+      const hoje = await evaluate<string>(lado.webContents, `(${card(jaci)}?.querySelector('[data-agente-hoje]')?.textContent ?? '').replace(/\\s+/g, '')`)
+      const fatoHoje = (await fatos()).atendimento.find((item) => item.agentId === jaci)?.hoje
+
+      // Os três estados juntos (quadro 09): a Jaci chamando, o Gui respondendo a outra conversa e a Capi parada. A passagem
+      // antiga da outra conversa sai com uma resposta minha (pausa 0) antes da mensagem.
+      const vinculo = (await api<{ ok: boolean }>('scribe:atendimento-binding-save', { chatId: WA_BRUNO, agentId: gui, enabled: true, mode: 'draft', maxPerHour: 30, pauseOnMyReplyMinutes: 0 })).ok
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: PERSONAGEM_TEXTOS.limpa })
+      await waitFor(lado.webContents, tela(gui, 'ligado', 'padrao', 'Ligado'), 8000)
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: PERSONAGEM_DEVAGAR })
+      const tresEstados = `${tela(gui, 'trabalhando', 'trabalhando', 'Respondendo')} && ${tela(jaci, 'chamando', 'chamando', 'Passou para você')} && ${tela(capi, 'parado', 'pausado', 'Parado')}`
+      const tres = await waitFor(lado.webContents, tresEstados, 20_000)
+      // As fotos numa janela aberta agora: a lista e o uso de cada agente (o "1 conversa · Rascunho") de uma janela já aberta
+      // não acompanham o que outra janela salvou (só o estado ao vivo acompanha); a foto mostra a aba como a pessoa a abriria.
+      const foto = ctx.openWindow({ theme: 'light' })
+      watch(foto)
+      sides.push(foto)
+      await loadAndWait(foto)
+      await abrirAba(foto.webContents, 'atendimento')
+      const tresNaFoto = await waitFor(foto.webContents, tresEstados, 8000)
+      await shot('agentes-personagem-estados-light', foto)
+      const guiLigado = await waitFor(lado.webContents, tela(gui, 'ligado', 'padrao', 'Ligado'), 20_000)
+      await waitFor(foto.webContents, tela(gui, 'ligado', 'padrao', 'Ligado'), 8000)
+      await shot('agentes-personagem-atendimento-light', foto)
+      const result = {
+        aba,
+        parado,
+        salvo,
+        ligado: ligado.visto,
+        umaConversa,
+        trabalhando: trabalhando.visto,
+        ligadoDeNovo: deVolta.visto,
+        pausado: pausado.visto,
+        pausaDe30: pausa30 && minutos > 28 && minutos <= 30.1,
+        pausadoAteHora: rotuloPausa === `Pausado até ${personagemHora(pausa)}`,
+        chamando: chamando.visto,
+        hojeUmaPassada: hoje === 'Hoje1passada' && fatoHoje?.passadas === 1 && fatoHoje.respostas === 0,
+        tresEstados: tres && tresNaFoto && Boolean(gui) && Boolean(capi) && vinculo,
+        voltaALigado: guiLigado,
+        ms: tempos,
+      }
+      const dentroDe2s = Object.values(tempos).every((ms) => ms >= 0 && ms <= 2000)
+      const { ms: _ms, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean) && dentroDe2s, detail: JSON.stringify(result) }
+    })
+
+    await step('whatsapp', async () => {
+      const aberta = await openChat(WA_ANA)
+      const view = await invoke<{ chip: string; rostoNaEtiqueta: boolean; selo: string; rostoNoSelo: boolean; bolhas: number; marcas: number }>(
+        `(() => {
+          const linha = document.querySelector('[data-whatsapp-chat="${WA_ANA}"]')
+          const chip = linha?.querySelector('[data-atendimento-chip]')
+          const rosto = chip?.parentElement?.querySelector('img[data-agent-avatar="vendas"]')
+          const selo = document.querySelector('[data-atendimento-badge]')
+          const noSelo = selo?.querySelector('img[data-agent-avatar="vendas"]')
+          return {
+            chip: chip?.getAttribute('data-atendimento-chip') ?? '',
+            rostoNaEtiqueta: Boolean(rosto) && rosto.getAttribute('data-agent-pose') === 'rosto' && rosto.getAttribute('width') === '20' && rosto.src.endsWith('/rosto.webp'),
+            selo: selo?.getAttribute('data-atendimento-badge') ?? '',
+            rostoNoSelo: Boolean(noSelo) && noSelo.getAttribute('data-agent-pose') === 'rosto' && noSelo.getAttribute('width') === '20',
+            bolhas: document.querySelectorAll('[data-whatsapp-message] img[data-agent-avatar]').length,
+            marcas: document.querySelectorAll('[data-atendimento-agent-mark] img').length,
+          }
+        })()`,
+      )
+      await clickSelector(contents, '[data-action="toggle-whatsapp-atendimento"]')
+      const painel = await waitFor(contents, `document.querySelector('[data-wa-atendimento] [data-atendimento-form] select')`, 8000)
+      const noPainel = await invoke<boolean>(
+        `(() => { const img = document.querySelector('[data-wa-atendimento] img[data-agent-avatar="vendas"]'); const linha = img?.parentElement?.parentElement; return Boolean(img) && img.getAttribute('width') === '24' && img.getAttribute('data-agent-pose') === 'rosto' && Boolean(linha?.querySelector('select')) })()`,
+      )
+      await shot('agentes-personagem-whatsapp-light')
+      const fechado = await closePanel()
+      const result = { aberta, etiquetaPassou: view.chip === 'handed-off', rostoNaEtiqueta: view.rostoNaEtiqueta, seloPassou: view.selo === 'handed-off', rostoNoSelo: view.rostoNoSelo, painel, rostoNoPainel: noPainel, semImagemNaBolha: view.bolhas === 0 && view.marcas === 0, fechado }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('formAutomacoes', async () => {
+      await abrirAba(contents, 'agentes')
+      await clickSelector(contents, '[data-action="agent-new"]')
+      const form = await waitFor(contents, `document.querySelector('[data-agent-form] [data-seletor-personagem]')`, 8000)
+      const opcao = (id: string): string => `[data-agent-form] [data-personagem-opcao="${id}"]`
+      const campos = (): Promise<{ nome: string; jeito: string; contador: string; salvarDesligado: boolean }> =>
+        invoke(`({ nome: document.querySelector('#agent-name')?.value ?? '', jeito: document.querySelector('#agent-tone')?.value ?? '', contador: document.querySelector('[data-agent-tone-count]')?.textContent ?? '', salvarDesligado: document.querySelector('[data-action="agent-save"]')?.disabled === true })`)
+      const coruja = characterById('analise')
+      const tucano = characterById('pesquisa')
+      const bemTeVi = await invoke<boolean>(`document.querySelector('${opcao('geral')}')?.getAttribute('aria-checked') === 'true'`)
+      await clickSelector(contents, opcao('analise'))
+      const sugerido = await campos()
+      await clickSelector(contents, '[data-agent-tone-atalho="formal"]')
+      const formal = (await campos()).jeito === 'Formal e respeitoso, sem gírias nem abreviações.'
+      await setValue(contents, '#agent-tone', coruja.jeito)
+      const blocoFechado = await invoke<boolean>(`document.querySelector('#agent-look-panel')?.hidden === true && document.querySelector('[data-agent-look-toggle]')?.getAttribute('aria-expanded') === 'false'`)
+      await invoke(`document.querySelector('[data-agent-look-toggle]')?.focus(), true`)
+      await teclas(contents, 'Tab')
+      const foraDoBloco = await invoke<boolean>(`Boolean(document.activeElement) && document.activeElement !== document.body && !document.querySelector('#agent-look-panel')?.contains(document.activeElement)`)
+      // O quadro 04: o fim da grade, o Nome, o Jeito com os atalhos e "Ícone e cor" fechado.
+      await invoke(`document.querySelector('[data-agent-form] [data-form-field="Jeito"]')?.scrollIntoView({ block: 'center' }), true`)
+      await shot('agentes-personagem-form-automacoes-light')
+      // Num agente novo, a sugestão acompanha a troca até a pessoa editar o campo.
+      await clickSelector(contents, opcao('pesquisa'))
+      const trocou = await campos()
+      await clickSelector(contents, opcao('analise'))
+      await setValue(contents, '#agent-name', 'Cora Smoke')
+      await clickSelector(contents, opcao('pesquisa'))
+      const editado = await campos()
+      await clickSelector(contents, opcao('analise'))
+      // O contador e o limite de 500.
+      await setValue(contents, '#agent-tone', 'x'.repeat(501))
+      const acima = await campos()
+      await setValue(contents, '#agent-tone', coruja.jeito)
+      const deVolta = await campos()
+      // "Sem personagem" abre "Ícone e cor"; escolher um personagem depois não fecha.
+      await clickSelector(contents, opcao('nenhum'))
+      const abriu = await invoke<boolean>(`document.querySelector('#agent-look-panel')?.hidden === false && document.querySelector('[data-agent-look-toggle]')?.getAttribute('aria-expanded') === 'true'`)
+      await clickSelector(contents, opcao('analise'))
+      const continuaAberto = await invoke<boolean>(`document.querySelector('#agent-look-panel')?.hidden === false`)
+      await setValue(contents, '#agent-instructions', 'Responda o que foi pedido, em poucas linhas.')
+      await clickSelector(contents, '[data-action="agent-save"]')
+      const salvo = await waitFor(contents, `document.querySelector('[data-agent-name="Cora Smoke"] img[data-agent-avatar="analise"]')`, 8000)
+      const gravado = (await agentes()).find((agent) => agent.name === 'Cora Smoke')
+      cora = gravado?.id ?? ''
+      // "Pedir agora" com o ACP falso: o sistema que ele recebeu tem o `<jeito_do_agente>`.
+      const before = new Set(readRunFiles(ctx.userDataDir).map((run) => run.id))
+      await setValue(contents, '#ask-now-agent', cora, 'change')
+      await setValue(contents, '#ask-now-text', PERSONAGEM_JEITO)
+      await clickSelector(contents, '[data-action="ask-now"]')
+      const respondeu = await waitFor(contents, `document.querySelector('[data-ask-now] [data-run-state="ok"] [data-chat-footer]')`, 30_000)
+      const run = readRunFiles(ctx.userDataDir).find((item) => item.trigger === 'ask' && !before.has(item.id))
+      await clickSelector(contents, '[data-action="ask-now-close"]')
+      await waitFor(contents, `!document.querySelector('[data-ask-now] [data-run-answer]')`)
+      const result = {
+        form,
+        bemTeViMarcado: bemTeVi,
+        nomeCora: sugerido.nome === coruja.nome,
+        jeitoCora: sugerido.jeito === coruja.jeito,
+        contador55: sugerido.contador === '55/500',
+        formal,
+        blocoFechado,
+        foraDoBloco,
+        trocaSemEditar: trocou.nome === tucano.nome && trocou.jeito === tucano.jeito,
+        nomeEditadoFica: editado.nome === 'Cora Smoke' && editado.jeito === tucano.jeito,
+        acimaDe500: acima.contador === '501/500' && acima.salvarDesligado,
+        deVolta: deVolta.contador === '55/500' && !deVolta.salvarDesligado,
+        semPersonagemAbre: abriu,
+        continuaAberto,
+        salvo: salvo && gravado?.character === 'analise' && gravado.tone === coruja.jeito,
+        respondeu,
+        jeito: run?.answer?.text?.includes('Jeito no sistema: sim') === true,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('antigo', async () => {
+      await abrirAba(contents, 'agentes')
+      const card = `document.querySelector('[data-agent-name="Minhas tarefas"]')`
+      const view = await invoke<{ existe: boolean; selo: boolean; imagens: number }>(`(() => { const c = ${card}; return { existe: Boolean(c), selo: Boolean(c?.querySelector('[data-agent-badge="green"]')), imagens: c?.querySelectorAll('img').length ?? -1 } })()`)
+      const semPersonagem = (await agentes()).find((agent) => agent.name === 'Minhas tarefas')?.character === undefined
+      const result = { ...view, semPersonagem }
+      return { ok: view.existe && view.selo && view.imagens === 0 && semPersonagem, detail: JSON.stringify(result) }
+    })
+
+    await step('agentes', async () => {
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const tarefa = async (name: string, agentId: string, message: string): Promise<string> => {
+        const saved = await api<{ ok: boolean; task?: { id: string } }>('scribe:tasks-save', { id: null, name, agentId, message, schedule: { kind: 'daily', time: '23:00' }, timezone, enabled: false, runOnce: false, runOnceAction: 'disable', timeoutS: 120, notify: 'never', output: null })
+        if (saved.task?.id) criados.tarefas.push(saved.task.id)
+        return saved.task?.id ?? ''
+      }
+      const titoSalvo = await api<{ ok: boolean; agent?: { id: string } }>('scribe:agents-save', personagemAgente('Tito Smoke', 'financeiro', 'Confere as contas do mês'))
+      tito = titoSalvo.agent?.id ?? ''
+      const biaSalva = await api<{ ok: boolean; agent?: { id: string } }>('scribe:agents-save', personagemAgente('Bia Smoke', 'agenda', 'Organiza a agenda da semana'))
+      const bia = biaSalva.agent?.id ?? ''
+      const antigo = (await agentes()).find((agent) => agent.name === 'Minhas tarefas')?.id ?? ''
+      await tarefa('Agenda da semana', bia, 'O que tenho amanhã?')
+      // Uma execução do agente antigo (o selo dele em Execuções) e uma que falha (a Tito chamando).
+      await api('scribe:tasks-run-now', { id: await tarefa('Tarefas de hoje', antigo, 'O que vence hoje?') })
+      await automationsIdle(ctx)
+      await api('scribe:tasks-run-now', { id: await tarefa('Conferência', tito, 'Por favor, falhe agora.') })
+      await automationsIdle(ctx)
+      // Uma execução longa (a Cora trabalhando) enquanto as fotos saem.
+      const lenta = await tarefa('Análise longa', cora, 'Responda devagar, por favor.')
+      await abrirAba(contents, 'agentes')
+      await api('scribe:tasks-run-now', { id: lenta })
+      const card = (id: string): string => `document.querySelector('[data-agent-card="${id}"]')`
+      const estado = (id: string, valor: string, pose: string): string => `${card(id)}?.querySelector('[data-agente-estado]')?.getAttribute('data-agente-estado') === '${valor}' && Boolean(${card(id)}?.querySelector('img[data-agent-pose="${pose}"]'))`
+      const tres = await waitFor(contents, `${estado(cora, 'trabalhando', 'trabalhando')} && ${estado(tito, 'chamando', 'chamando')} && ${estado(bia, 'pausado', 'pausado')}`, 15_000)
+      const rotulos = await invoke<{ cora: string; tito: string; bia: string; link: boolean }>(
+        `({ cora: ${card(cora)}?.querySelector('[data-agente-estado]')?.textContent ?? '', tito: ${card(tito)}?.querySelector('[data-agente-estado]')?.textContent ?? '', bia: ${card(bia)}?.querySelector('[data-agente-estado]')?.textContent ?? '', link: Boolean(${card(tito)}?.querySelector('[data-action="agente-ver-execucoes"]')) })`,
+      )
+      // Os três do roteiro vêm por último na lista: a foto começa no primeiro deles.
+      await invoke(`${card(cora)}?.scrollIntoView({ block: 'start' }), true`)
+      await shot('agentes-personagem-agentes-light')
+      nativeTheme.themeSource = 'dark'
+      const escuro = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+      await waitFor(contents, PERSONAGEM_IMAGENS_PRONTAS, 5000)
+      const molduras = await invoke<{ imagens: number; carregadas: number; raio6: number; fundo: boolean }>(
+        `(() => { const imgs = [...document.querySelectorAll('[data-agent-card] img[data-agent-avatar]')]; return { imagens: imgs.length, carregadas: imgs.filter((img) => img.naturalWidth > 0).length, raio6: imgs.filter((img) => getComputedStyle(img.parentElement).borderTopLeftRadius === '6px' && getComputedStyle(img.parentElement).borderBottomRightRadius === '6px').length, fundo: imgs.every((img) => getComputedStyle(img.parentElement).borderTopStyle === 'solid') } })()`,
+      )
+      const aindaTrabalhando = await invoke<boolean>(`${estado(cora, 'trabalhando', 'trabalhando')}`)
+      await shot('agentes-personagem-agentes-dark')
+      nativeTheme.themeSource = 'light'
+      const claro = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+      await automationsIdle(ctx)
+      const result = {
+        tresEstados: tres,
+        trabalhando: rotulos.cora.startsWith('Trabalhando'),
+        chamando: rotulos.tito.startsWith('Chamando') && rotulos.link,
+        pausado: rotulos.bia.startsWith('Pausado'),
+        escuro: escuro && aindaTrabalhando,
+        imagens: molduras.imagens,
+        carregadas: molduras.carregadas === molduras.imagens && molduras.imagens >= 3,
+        raio6: molduras.raio6 === molduras.imagens,
+        moldura: molduras.fundo,
+        claro,
+      }
+      const { imagens: _imagens, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('execucoes', async () => {
+      await abrirAba(contents, 'agentes')
+      const link = `document.querySelector('[data-agent-card="${tito}"] [data-action="agente-ver-execucoes"]')`
+      // Pelo teclado: o foco volta ao link com Shift+Tab e Tab, e o contorno do `:focus-visible` aparece. A janela do smoke
+      // nunca recebe o foco do sistema (e sem ele o `:focus` não vale): o foco da página é emulado só neste trecho.
+      contents.debugger.attach('1.3')
+      let foco: { noLink: boolean; visivel: boolean; contorno: boolean }
+      try {
+        await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+        await invoke(`${link}?.focus(), true`)
+        await teclas(contents, 'Tab', ['shift'])
+        await teclas(contents, 'Tab')
+        foco = await invoke<{ noLink: boolean; visivel: boolean; contorno: boolean }>(
+          `(() => { const el = ${link}; const style = el ? getComputedStyle(el) : null; return { noLink: document.activeElement === el, visivel: Boolean(el?.matches(':focus-visible')), contorno: Boolean(style) && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 } })()`,
+        )
+        await teclas(contents, 'Return')
+        await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false })
+      } finally {
+        contents.debugger.detach()
+      }
+      const naAba = await waitFor(contents, `document.querySelector('[data-automations-tab="execucoes"] [data-runs-tab]')`, 8000)
+      await waitFor(contents, `document.querySelectorAll('[data-run-row]').length > 0`, 8000)
+      const linhas = (seletor: string): Promise<{ comPersonagem: number; comSelo: number; personagem20: boolean; selo20: boolean }> =>
+        invoke(
+          `(() => { const rows = [...document.querySelectorAll('${seletor}')]; const imgs = rows.flatMap((row) => [...row.querySelectorAll('img[data-agent-avatar]')]); const selos = rows.flatMap((row) => [...row.querySelectorAll('[data-agent-badge]')]); return { comPersonagem: imgs.length, comSelo: selos.length, personagem20: imgs.length > 0 && imgs.every((img) => img.getAttribute('width') === '20' && img.getAttribute('data-agent-pose') === 'rosto'), selo20: selos.length > 0 && selos.every((el) => el.classList.contains('size-5')) } })()`,
+        )
+      const execucoes = await linhas('[data-run-row]')
+      await shot('agentes-personagem-execucoes-light')
+      const agendamentosAba = await abrirAba(contents, 'tarefas')
+      await waitFor(contents, `document.querySelectorAll('[data-task-row]').length > 0`, 8000)
+      const agendamentos = await linhas('[data-task-row]')
+      await shot('agentes-personagem-agendamentos-light')
+      const result = { ...foco, naAba, execucoes, agendamentosAba, agendamentos }
+      const okLinhas = (view: typeof execucoes): boolean => view.personagem20 && view.selo20
+      return { ok: foco.noLink && foco.visivel && foco.contorno && naAba && okLinhas(execucoes) && agendamentosAba && okLinhas(agendamentos), detail: JSON.stringify(result) }
+    })
+
+    await step('assistente', async () => {
+      await api('scribe:settings-update', { claudeTransport: 'acp' })
+      const acpStatus = await api<{ state?: string }>('scribe:acp-status')
+      if (acpStatus.state !== 'installed') await api('scribe:acp-install')
+      // (c) O cartão "Atendimento da conversa" numa janela que nunca abriu o WhatsApp: o rosto do agente de hoje (o Gui, no
+      // Bruno) e o do de depois (a Jaci), com o atendimento carregado pelo próprio cartão.
+      const nova = ctx.openWindow({ theme: 'light' })
+      watch(nova)
+      sides.push(nova)
+      await loadAndWait(nova)
+      await showAssistantLevel(nova.webContents)
+      await clickSelector(nova.webContents, '[data-action="chat-new"]')
+      await waitFor(nova.webContents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+      const ligar = await askChat(nova.webContents, PERSONAGEM_PEDIDO_LIGAR)
+      const conversaLigar = await evaluate<string>(nova.webContents, `document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+      if (conversaLigar) criados.conversas.push(conversaLigar)
+      const conversaCard = `[...document.querySelectorAll('[data-chat-action="atendimento-conversa"]')].at(-1)`
+      const rostos = await waitFor(
+        nova.webContents,
+        `${conversaCard}?.querySelector('[data-atendimento-hoje] img[data-agent-avatar="suporte"][data-agent-pose="rosto"]') && ${conversaCard}?.querySelector('[data-atendimento-depois] img[data-agent-avatar="vendas"][data-agent-pose="rosto"]')`,
+        8000,
+      )
+      nova.destroy()
+
+      await showAssistantLevel(contents)
+      await clickSelector(contents, '[data-action="chat-new"]')
+      await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+      const pedido = await askChat(contents, PERSONAGEM_PEDIDO_VENDAS)
+      const conversa = await invoke<string>(`document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+      if (conversa) criados.conversas.push(conversa)
+      const card = `[...document.querySelectorAll('[data-chat-action="atendimento-agente-criar"]')].at(-1)`
+      const proposto = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const cartao = (): Promise<{ id: string; rotulo: string; sugerido: boolean; padrao: boolean; grade: number }> =>
+        invoke(
+          `(() => { const p = ${card}?.querySelector('[data-personagem-cartao]'); return { id: p?.getAttribute('data-personagem-cartao') ?? '', rotulo: p?.querySelector('[data-personagem-nome]')?.textContent ?? '', sugerido: (p?.textContent ?? '').includes('Sugerido pelo Assistente'), padrao: (p?.textContent ?? '').includes('Padrão do agente de atendimento'), grade: p?.querySelectorAll('[role="radiogroup"] [data-personagem-opcao]').length ?? 0 } })()`,
+        )
+      const antes = await cartao()
+      await invoke(`${card}?.querySelector('[data-action="chat-personagem-trocar"]')?.click(), true`)
+      const grade = await waitFor(contents, `${card}?.querySelectorAll('[data-personagem-cartao] [role="radiogroup"] [data-personagem-opcao]').length === 18`, 5000)
+      await invoke(`(${card})?.scrollIntoView({ block: 'end' }), true`)
+      await shot('agentes-personagem-assistente-light')
+      await invoke(`${card}?.querySelector('[data-personagem-cartao] [data-personagem-opcao="suporte"]')?.click(), true`)
+      await waitFor(contents, `${card}?.querySelector('[data-personagem-cartao]')?.getAttribute('data-personagem-cartao') === 'suporte'`, 5000)
+      const trocado = await cartao()
+      await invoke(`${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.click(), true`)
+      const criado = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done'`, 10_000)
+      const jaciSmoke = (await ctx.atendimento.state()).agents.find((agent) => agent.name === 'Jaci Smoke')
+      // O id fora do catálogo: o cartão nasce com a capivara, sem "Sugerido pelo Assistente".
+      const dragao = await askChat(contents, PERSONAGEM_PEDIDO_DRAGAO)
+      const propostoDragao = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      const capivara = await cartao()
+      await invoke(`${card}?.querySelector('[data-action="chat-action-atendimento-create"]')?.click(), true`)
+      const criadoDragao = await waitFor(contents, `${card}?.dataset.chatActionStatus === 'done'`, 10_000)
+      const atendente = (await ctx.atendimento.state()).agents.find((agent) => agent.name === 'Atendente Smoke')
+
+      // A triagem: um "Triagem do WhatsApp" que já existe, com personagem próprio e sem a tarefa, continua com o dele.
+      triagemAntes = (await agentes()).find((agent) => agent.name === TRIAGEM_AGENT_NAME) ?? null
+      const triagemSalva = triagemAntes
+        ? await api<{ ok: boolean; agent?: { id: string } }>('scribe:agents-save', { ...personagemDeNovo(triagemAntes), id: triagemAntes.id, character: 'juridico' })
+        : await api<{ ok: boolean; agent?: { id: string } }>('scribe:agents-save', personagemAgente(TRIAGEM_AGENT_NAME, 'juridico', 'Separa o que é urgente'))
+      const triagemId = triagemSalva.agent?.id ?? ''
+      const semTarefa = !(await tarefas()).some((task) => task.agentId === triagemId)
+      const pedidoTriagem = await askChat(contents, PERSONAGEM_PEDIDO_TRIAGEM)
+      const triagemCard = `[...document.querySelectorAll('[data-chat-action="triagem-agente"]')].at(-1)`
+      const propostoTriagem = await waitFor(contents, `${triagemCard}?.dataset.chatActionStatus === 'proposed'`, 8000)
+      await invoke(`(${triagemCard}?.querySelector('[data-action="chat-action-triagem-criar"]') ?? ${triagemCard}?.querySelector('[data-action="chat-action-triagem-abrir-agente"]'))?.click(), true`)
+      const feitoTriagem = await waitFor(contents, `${triagemCard}?.dataset.chatActionStatus === 'done'`, 10_000)
+      const triagemDepois = (await agentes()).find((agent) => agent.id === triagemId)
+      const tarefaTriagem = (await tarefas()).filter((task) => task.agentId === triagemId && task.schedule.kind === 'whatsapp-message')
+      for (const task of tarefaTriagem) criados.tarefas.push(task.id)
+      const cartaoTriagem = await invoke<string>(`${triagemCard}?.querySelector('[data-personagem-cartao]')?.getAttribute('data-personagem-cartao') ?? ''`)
+      await abrirAba(contents, 'agentes')
+      const aCadaMensagem = await waitFor(contents, `document.querySelector('[data-agent-card="${triagemId}"] [data-agent-trigger="mensagem"]')?.textContent === 'A cada mensagem'`, 8000)
+      // A tarefa da triagem sai logo (as mensagens que chegam depois não são triadas por causa deste passo).
+      for (const task of tarefaTriagem) await api('scribe:tasks-delete', { id: task.id })
+      await api('scribe:settings-update', { claudeTransport: 'cli' })
+      const result = {
+        cartaoSemWhatsapp: ligar.done && rostos,
+        resposta: pedido.done,
+        proposto,
+        onca: antes.id === 'vendas' && antes.rotulo === 'Onça · Vendas',
+        sugerido: antes.sugerido,
+        grade18: grade,
+        trocadoSemSugerido: trocado.id === 'suporte' && !trocado.sugerido,
+        criado,
+        criadoComSagui: jaciSmoke?.character === 'suporte' && jaciSmoke.tone === characterById('vendas').jeito,
+        respostaDragao: dragao.done && propostoDragao,
+        capivara: capivara.id === 'atendente' && !capivara.sugerido && capivara.padrao,
+        criadoDragao,
+        criadoComCapivara: atendente?.character === 'atendente',
+        triagemExistente: Boolean(triagemId) && semTarefa,
+        triagemResposta: pedidoTriagem.done && propostoTriagem && feitoTriagem,
+        triagemManteve: triagemDepois?.character === 'juridico',
+        triagemTarefa: tarefaTriagem.length === 1,
+        triagemCartao: cartaoTriagem === '' || cartaoTriagem === 'juridico',
+        aCadaMensagem,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('galeria', async () => {
+      await abrirAba(contents, 'agentes')
+      await clickSelector(contents, '[data-action="agentes-prontos-abrir"]')
+      const GALERIA = `document.querySelector('[data-agentes-prontos="automacoes"]')`
+      const aberta = await waitFor(contents, `${GALERIA} && ${GALERIA}.querySelectorAll('[data-agente-pronto]').length === 15`, 8000)
+      const focoNoVoltar = (await focado(contents, 'data-action')) === 'agentes-prontos-voltar'
+      const notas = await invoke<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll('[data-agente-pronto]')].filter((li) => li.querySelector('[data-agente-pronto-nota]')).map((li) => [li.getAttribute('data-agente-pronto'), li.querySelector('[data-agente-pronto-nota]').textContent]))`)
+      await shot('agentes-personagem-prontos-agentes-light')
+      const tarefasAntes = (await tarefas()).length
+      const adicionar = (id: string): string => `document.querySelector('[data-agente-pronto="${id}"] [data-action="agente-pronto-adicionar"]')`
+      // Duplo clique: um agente só.
+      await invoke(`(() => { const b = ${adicionar('analise')}; b?.click(); b?.click(); return true })()`)
+      const jaAdicionado = await waitFor(contents, `document.querySelector('[data-agente-pronto="analise"] [data-agente-pronto-adicionado]') && !${adicionar('analise')}?.disabled`, 8000)
+      const coras = (await agentes()).filter((agent) => agent.fromTemplate === 'analise')
+      const coraPronta = coras[0]
+      await invoke(`${adicionar('analise')}?.click(), true`)
+      await waitFor(contents, `!${adicionar('analise')}?.disabled`, 8000)
+      const cora2 = (await agentes()).some((agent) => agent.name === 'Cora 2' && agent.fromTemplate === 'analise')
+      await invoke(`${adicionar('saude')}?.click(), true`)
+      await waitFor(contents, `document.querySelector('[data-agente-pronto="saude"] [data-agente-pronto-adicionado]')`, 8000)
+      const graca = (await agentes()).find((agent) => agent.fromTemplate === 'saude')
+      const tarefasDepois = (await tarefas()).length
+      // Esc fecha e o foco volta ao botão que abriu.
+      await invoke(`${adicionar('analise')}?.focus(), true`)
+      await teclas(contents, 'Escape')
+      const escFecha = await waitFor(contents, `!${GALERIA} && document.querySelector('[data-agents-tab]')`, 5000)
+      const focoVolta = await waitFor(contents, `document.activeElement?.getAttribute('data-action') === 'agentes-prontos-abrir'`, 3000)
+      // A cópia não conta como "Já adicionado"; sem a Cora e a Cora 2, o modelo volta a "Adicionar".
+      await clickSelector(contents, `[data-agent-card="${coraPronta?.id ?? ''}"] [data-action="agent-duplicate"]`)
+      await waitFor(contents, `document.querySelector('[data-agent-form] #agent-name')`, 8000)
+      await clickSelector(contents, '[data-action="agent-save"]')
+      const copia = await waitFor(contents, `document.querySelector('[data-agent-name="Cora (cópia)"]')`, 8000)
+      const copiaSemOrigem = (await agentes()).find((agent) => agent.name === 'Cora (cópia)')?.fromTemplate === undefined
+      for (const agent of (await agentes()).filter((item) => item.fromTemplate === 'analise')) await api('scribe:agents-delete', { id: agent.id })
+      await clickSelector(contents, '[data-action="agentes-prontos-abrir"]')
+      await waitFor(contents, `${GALERIA}`, 8000)
+      const voltouAdicionar = await waitFor(contents, `!document.querySelector('[data-agente-pronto="analise"] [data-agente-pronto-adicionado]') && document.querySelector('[data-agente-pronto="saude"] [data-agente-pronto-adicionado]')`, 5000)
+      await clickSelector(contents, '[data-action="agentes-prontos-voltar"]')
+
+      // A galeria do Atendimento: 3 com o "Tom"; "Adicionar" no Gui não liga conversa nem aceita risco.
+      await abrirAba(contents, 'atendimento')
+      await clickSelector(contents, '[data-action="agentes-prontos-abrir"]')
+      const GALERIA_AT = `document.querySelector('[data-agentes-prontos="atendimento"]')`
+      const abertaAt = await waitFor(contents, `${GALERIA_AT} && ${GALERIA_AT}.querySelectorAll('[data-agente-pronto]').length === 3`, 8000)
+      const comTom = await invoke<number>(`[...document.querySelectorAll('[data-agente-pronto]')].filter((li) => [...li.querySelectorAll('p')].some((p) => p.textContent === 'Tom')).length`)
+      await shot('agentes-personagem-prontos-atendimento-light')
+      const estadoAntes = await ctx.atendimento.state()
+      await invoke(`${adicionar('suporte')}?.click(), true`)
+      const guiAdicionado = await waitFor(contents, `document.querySelector('[data-agente-pronto="suporte"] [data-agente-pronto-adicionado]')`, 8000)
+      const estadoDepois = await ctx.atendimento.state()
+      const guiPronto = estadoDepois.agents.find((agent) => agent.fromTemplate === 'suporte')
+      await clickSelector(contents, '[data-action="agentes-prontos-voltar"]')
+      const result = {
+        aberta,
+        focoNoVoltar,
+        notaTuca: notas['pesquisa'] === 'Precisa da fonte Internet ligada.',
+        notasSensiveis: notas['financeiro'] === 'Organiza e resume. Não recomenda investimento.' && notas['juridico'] === 'Organiza e resume. Não dá parecer jurídico.' && notas['saude'] === 'Organiza e resume. Não dá diagnóstico.',
+        notas: Object.keys(notas).length,
+        duploCliqueUmSo: coras.length === 1,
+        jaAdicionado,
+        coraPronta: coraPronta?.name === 'Cora' && coraPronta.character === 'analise' && coraPronta.tone === characterById('analise').jeito && !coraPronta.web,
+        semAgendamento: tarefasDepois === tarefasAntes,
+        cora2,
+        gracaTrava: graca?.instructions.includes('não dá diagnóstico') === true,
+        escFecha,
+        focoVolta,
+        copia: copia && copiaSemOrigem,
+        voltouAdicionar,
+        abertaAtendimento: abertaAt,
+        tom: comTom === 3,
+        guiAdicionado: guiAdicionado && guiPronto?.character === 'suporte',
+        semConversaNemAceite: JSON.stringify(estadoDepois.bindings) === JSON.stringify(estadoAntes.bindings) && estadoDepois.riskAcceptedAt === estadoAntes.riskAcceptedAt,
+      }
+      const { notas: _notas, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('instalacaoNova', async () => {
+      // (a) Pura: a mesma semeadura do app em stores novos numa pasta à parte.
+      const pasta = join(ctx.userDataDir, 'smoke-instalacao-nova')
+      rmSync(pasta, { recursive: true, force: true })
+      mkdirSync(pasta, { recursive: true })
+      const store = createFileAgentsStore({ dir: pasta, seed: () => [] })
+      const storeAtendimento = createAtendimentoStore({ dir: join(pasta, 'whatsapp') })
+      const destino = { list: () => store.list(), save: (input: unknown) => store.save(input) }
+      const marcadorNovo = (): Promise<void> => gravarMarcador(pasta, { version: AGENTES_PRONTOS_VERSION, instalacao: 'nova', decididoEm: new Date().toISOString(), faixaAberta: true })
+      const pura = await semearAgentesProntos({ agents: destino, atendimento: storeAtendimento, marcador: marcadorNovo })
+      const nomesPuros = (await store.list()).map((agent) => agent.name)
+      const nomesPurosAt = (await storeAtendimento.state()).agents.map((agent) => agent.name)
+      const beto = (await store.list()).find((agent) => agent.name === 'Beto')
+      if (beto) await store.remove(beto.id)
+      const deNovo = await iniciarAgentesProntos(pasta, 'nova', { agents: destino, atendimento: storeAtendimento })
+      const semBeto = !(await store.list()).some((agent) => agent.name === 'Beto')
+      const semAgendamento = !existsSync(join(pasta, SCHEDULES_FILE))
+      rmSync(pasta, { recursive: true, force: true })
+
+      // (b) Na tela: sem os agendamentos e os agentes de até aqui, o gancho da instalação nova.
+      const apagadas = { tarefas: 0, agentes: 0, atendimento: 0, vinculos: 0 }
+      for (const task of (await tarefas()).filter((item) => item.agentId !== '')) if (await api<boolean>('scribe:tasks-delete', { id: task.id })) apagadas.tarefas++
+      for (const agent of await agentes()) if ((await api<{ ok: boolean }>('scribe:agents-delete', { id: agent.id })).ok) apagadas.agentes++
+      const estado = await ctx.atendimento.state()
+      for (const binding of estado.bindings) if ((await api<{ ok: boolean }>('scribe:atendimento-binding-delete', { chatId: binding.chatId })).ok) apagadas.vinculos++
+      for (const agent of estado.agents) if ((await api<{ ok: boolean }>('scribe:atendimento-agent-delete', { id: agent.id })).ok) apagadas.atendimento++
+      const semeados = await ctx.prontos.simularInstalacaoNova()
+      const marcadorNova = ctx.prontos.marcador() as { instalacao?: string; faixaAberta?: boolean } | null
+      await remontar(contents, 'agentes')
+      const tresAgentes = await waitFor(contents, `document.querySelectorAll('[data-agent-card]').length === 3 && document.querySelector('[data-agentes-prontos-faixa]') && [...document.querySelectorAll('[data-agent-card] [data-agente-estado]')].length === 3`, 8000)
+      const agentesView = await invoke<{ nomes: string[]; parados: number; semAgendamento: number; aindaNao: number; internetDesligada: boolean; faixa: string }>(
+        `(() => { const cards = [...document.querySelectorAll('[data-agent-card]')]; return { nomes: cards.map((c) => c.getAttribute('data-agent-name')), parados: cards.filter((c) => c.querySelector('[data-agente-estado]')?.getAttribute('data-agente-estado') === 'parado' && (c.querySelector('[data-agente-estado]')?.textContent ?? '') === 'Parado· sem agendamento').length, semAgendamento: cards.filter((c) => !c.querySelector('[data-agent-tasks]')).length, aindaNao: cards.filter((c) => c.querySelector('[data-agente-ultima]')?.textContent === 'Ainda não rodou').length, internetDesligada: document.querySelector('[data-agent-name="Tuca"] [data-agent-web-off]')?.textContent === 'Internet desligada', faixa: (document.querySelector('[data-agentes-prontos-faixa]')?.textContent ?? '').trim() } })()`,
+      )
+      await shot('agentes-personagem-instalacao-nova-light')
+      // A faixa abre a galeria; Esc devolve o foco ao link da faixa.
+      await clickSelector(contents, '[data-action="agentes-prontos-faixa-abrir"]')
+      const faixaAbre = await waitFor(contents, `document.querySelector('[data-agentes-prontos="automacoes"]')`, 5000)
+      await teclas(contents, 'Escape')
+      const focoNaFaixa = await waitFor(contents, `document.activeElement?.getAttribute('data-action') === 'agentes-prontos-faixa-abrir'`, 5000)
+      await remontar(contents, 'atendimento')
+      const atendimentoView = await waitFor(
+        contents,
+        `(() => { const cards = [...document.querySelectorAll('[data-atendimento-agent]')]; return cards.length === 3 && JSON.stringify(cards.map((c) => c.getAttribute('data-atendimento-agent-name'))) === JSON.stringify(['Capi', 'Jaci', 'Gui']) && cards.every((c) => (c.querySelector('[data-agente-estado]')?.textContent ?? '') === 'Parado· nenhuma conversa') && Boolean(document.querySelector('[data-agentes-prontos-faixa]')) })()`,
+        8000,
+      )
+      // O X na aba Agentes: some nas duas e não volta.
+      await abrirAba(contents, 'agentes')
+      await clickSelector(contents, '[data-action="agentes-prontos-faixa-fechar"]')
+      const sumiu = await waitFor(contents, `!document.querySelector('[data-agentes-prontos-faixa]')`, 5000)
+      // O X grava pelo canal logo depois de esconder a faixa: o estado do main é lido até dizer fechada (no máximo 5 s).
+      let estadoFaixa = await api<{ faixaAberta: boolean }>('scribe:agentes-prontos-estado')
+      for (let tentativa = 0; tentativa < 50 && estadoFaixa.faixaAberta; tentativa++) {
+        await wait(100)
+        estadoFaixa = await api<{ faixaAberta: boolean }>('scribe:agentes-prontos-estado')
+      }
+      await abrirAba(contents, 'atendimento')
+      const sumiuAtendimento = await waitFor(contents, `document.querySelector('[data-atendimento-agent]') && !document.querySelector('[data-agentes-prontos-faixa]')`, 5000)
+      await remontar(contents, 'agentes')
+      await wait(300)
+      const naoVoltaAgentes = !(await invoke<boolean>(`Boolean(document.querySelector('[data-agentes-prontos-faixa]'))`))
+      await remontar(contents, 'atendimento')
+      await wait(300)
+      const naoVoltaAtendimento = !(await invoke<boolean>(`Boolean(document.querySelector('[data-agentes-prontos-faixa]'))`))
+      const result = {
+        pura,
+        nomesPuros: JSON.stringify(nomesPuros) === JSON.stringify(['Beto', 'Bia', 'Tuca']) && JSON.stringify(nomesPurosAt) === JSON.stringify(['Capi', 'Jaci', 'Gui']),
+        betoNaoVolta: deNovo === null && semBeto,
+        semAgendamento,
+        apagadas,
+        semeados,
+        marcadorNova: marcadorNova?.instalacao === 'nova' && marcadorNova.faixaAberta === true,
+        tresAgentes,
+        nomes: JSON.stringify(agentesView.nomes) === JSON.stringify(['Beto', 'Bia', 'Tuca']),
+        parados: agentesView.parados === 3 && agentesView.semAgendamento === 3 && agentesView.aindaNao === 3,
+        internetDesligada: agentesView.internetDesligada,
+        faixa: agentesView.faixa === 'Estes três já vieram prontos. Veja os outros em Agentes prontos.',
+        faixaAbre,
+        focoNaFaixa,
+        atendimento: atendimentoView,
+        fechaNasDuas: sumiu && sumiuAtendimento,
+        estadoFechado: !estadoFaixa.faixaAberta,
+        naoVolta: naoVoltaAgentes && naoVoltaAtendimento,
+      }
+      const { apagadas: _apagadas, ...exigido } = result
+      const okSemeados = pura.automacoes === 3 && pura.atendimento === 3 && semeados.automacoes === 3 && semeados.atendimento === 3
+      const { pura: _pura, semeados: _semeados, ...booleanos } = exigido
+      return { ok: okSemeados && Object.values(booleanos).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    await step('imagens', async () => {
+      const soma = (campo: keyof PersonagemAuditoria): number => auditorias.reduce((total, item) => total + item[campo], 0)
+      const result = { prints: auditorias.length, imagens: soma('imagens'), visiveis: soma('visiveis'), foraDaOrigem: soma('foraDaOrigem'), tamanhoErrado: soma('tamanhoErrado'), pedidosDeFora: soma('pedidosDeFora'), violacoesNovas: cspViolations.length - cspBefore }
+      return { ok: result.prints === 13 && result.visiveis > 0 && result.foraDaOrigem === 0 && result.tamanhoErrado === 0 && result.pedidosDeFora === 0 && result.violacoesNovas === 0, detail: JSON.stringify(result) }
+    })
+    await step('limpo', async () => {
+      for (const side of sides) if (!side.isDestroyed()) side.destroy()
+      // Os seis prontos, as tarefas e os agentes do roteiro saem; os de antes voltam (com id novo), com os agendamentos.
+      const antesPorNome = new Set(agentsAntes.map((agent) => agent.name))
+      for (const task of await tarefas()) if (task.agentId !== '' && !tasksAntes.some((known) => known.id === task.id)) await api('scribe:tasks-delete', { id: task.id })
+      for (const agent of await agentes()) if (!antesPorNome.has(agent.name)) await api('scribe:agents-delete', { id: agent.id })
+      const ids = new Map<string, string>()
+      for (const known of agentsAntes) {
+        const atual = (await agentes()).find((agent) => agent.name === known.name)
+        if (atual && known.name === TRIAGEM_AGENT_NAME && triagemAntes && atual.character !== known.character) await api('scribe:agents-save', { ...personagemDeNovo(known), id: atual.id })
+        if (atual) ids.set(known.id, atual.id)
+        else {
+          const saved = await api<{ ok: boolean; agent?: { id: string } }>('scribe:agents-save', personagemDeNovo(known))
+          if (saved.agent?.id) ids.set(known.id, saved.agent.id)
+        }
+      }
+      const tarefasAgora = await tarefas()
+      for (const task of tasksAntes) {
+        if (tarefasAgora.some((known) => known.id === task.id)) continue
+        const agentId = ids.get(task.agentId)
+        if (agentId) await api('scribe:tasks-save', personagemTarefaDeNovo(task, agentId))
+      }
+      let estado = await ctx.atendimento.state()
+      for (const binding of estado.bindings) if (!atendimentoAntes.bindings.some((known) => known.chatId === binding.chatId)) await api('scribe:atendimento-binding-delete', { chatId: binding.chatId })
+      for (const agent of estado.agents) if (!atendimentoAntes.agents.some((known) => known.id === agent.id)) await api('scribe:atendimento-agent-delete', { id: agent.id })
+      for (const conversa of criados.conversas) await api('scribe:chat-delete', { id: conversa }).catch(() => undefined)
+      await gravarMarcador(ctx.userDataDir, { version: AGENTES_PRONTOS_VERSION, instalacao: 'existente', decididoEm: new Date().toISOString(), faixaAberta: false })
+      await api('scribe:settings-update', { claudeTransport: transportBefore === 'acp' ? 'acp' : 'cli' })
+      // A última mensagem de cada conversa volta a ser minha (como o `ritmoChecks` deixou), para os roteiros seguintes.
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: PERSONAGEM_TEXTOS.fimAna })
+      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: PERSONAGEM_TEXTOS.fimBruno })
+      await automationsIdle(ctx)
+      estado = await ctx.atendimento.state()
+      const agora = await agentes()
+      const tarefasDepois = (await tarefas()).filter((task) => task.agentId !== '')
+      const marcador = ctx.prontos.marcador() as { instalacao?: string; faixaAberta?: boolean } | null
+      const result = {
+        agentes: agora.length === agentsAntes.length && agentsAntes.every((known) => agora.some((agent) => agent.name === known.name && agent.character === known.character)),
+        agendamentos: tarefasDepois.length === tasksAntes.length,
+        atendimento: estado.agents.length === atendimentoAntes.agents.length && estado.bindings.length === atendimentoAntes.bindings.length,
+        marcadorExistente: marcador?.instalacao === 'existente' && marcador.faixaAberta === false,
+        transporte: readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
+        conversasApagadas: criados.conversas.every((id) => !chatFile(ctx.userDataDir, id)),
+        execucoesNovas: readRunFiles(ctx.userDataDir).length - runsAntes,
+      }
+      const { execucoesNovas: _execucoes, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean), detail: JSON.stringify(result) }
+    })
+    await step('semEstilo', async () => {
+      const result = { prints: styled.length, estilosEmLinha: styled.reduce((total, value) => total + value, 0) }
+      return { ok: result.prints === 13 && result.estilosEmLinha === 0, detail: JSON.stringify(result) }
+    })
+    if (themeBefore !== 'system') await api('scribe:settings-update', { theme: themeBefore }).catch(() => undefined)
+    nativeTheme.themeSource = themeSourceBefore
+    win.destroy()
+    console.log(`personagem: agentes em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+  }
+}
+
+/**
+ * Contrato 217 (A3 f do adendo 1), depois do bloqueio do app (com a senha já criada): os três canais novos recusados com o
+ * app bloqueado e, ao desbloquear, o cartão com o estado NOVO. Adendo 2 (B1): um agente de atendimento ligado na conversa
+ * do Bruno (rascunho, pausa de 30 min quando eu respondo); com o app bloqueado, a resposta minha do celular falso pausa a
+ * conversa (um fato novo no main, que não chega à tela bloqueada); desbloqueado, o cartão tem de mostrar "Pausado até HH:MM"
+ * igual ao que `scribe:agents-live` devolve. No fim, o agente e o atendimento saem.
+ */
+async function personagemBloqueioCheck(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>): Promise<void> {
+  const win = ctx.openWindow({ theme: 'light' })
+  watch(win)
+  let agentId = ''
+  try {
+    await loadAndWait(win)
+    const contents = win.webContents
+    const api = <T>(channel: string, request?: unknown): Promise<T> => evaluate<T>(contents, `window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+    const salvo = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: 'Bloqueio Smoke', instructions: 'Anotar recados.', model: 'haiku', character: 'atendente' })
+    agentId = salvo.agent?.id ?? ''
+    const ligado = (await api<{ ok: boolean }>('scribe:atendimento-binding-save', { chatId: WA_BRUNO, agentId, enabled: true, mode: 'draft', maxPerHour: 30, pauseOnMyReplyMinutes: 30 })).ok
+    await showRoot(contents)
+    await clickNav(contents, 'automacoes')
+    await waitFor(contents, `${routeIs('automacoes')} && document.querySelector('#automations-tab-atendimento')`, 8000)
+    await clickSelector(contents, '#automations-tab-atendimento')
+    const CARD = `document.querySelector('[data-atendimento-agent="${agentId}"]')`
+    const estado = `(${CARD}?.querySelector('[data-agente-estado]')?.getAttribute('data-agente-estado') ?? '')`
+    // Antes: o cartão com um estado que não é a pausa (ligado, ou a passagem antiga da conversa).
+    const antes = await waitFor(contents, `${estado} !== '' && ${estado} !== 'pausado'`, 8000)
+    await evaluate(contents, "window.__scribeApi.invoke('scribe:lock-now').then(() => true)")
+    const locked = await waitFor(contents, LOCK_LAYER)
+    const channels = ['scribe:agents-live', 'scribe:agentes-prontos-estado', 'scribe:agentes-prontos-faixa-fechar']
+    const refused = await evaluate<{ recusados: number; outros: number }>(
+      contents,
+      `(async () => {
+        let recusados = 0
+        let outros = 0
+        for (const channel of ${JSON.stringify(channels)}) {
+          try {
+            await window.__scribeApi.invoke(channel)
+            outros++
+          } catch (error) {
+            if (String(error?.message ?? error).endsWith('Error: ${LOCKED_ERROR}')) recusados++
+            else outros++
+          }
+        }
+        return { recusados, outros }
+      })()`,
+    )
+    // O fato novo com o app bloqueado: a resposta minha pausa a conversa no main.
+    await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: 'Já vi, falo com você mais tarde.' })
+    let pausadoNoMain = false
+    for (let tentativa = 0; tentativa < 50 && !pausadoNoMain; tentativa++) {
+      pausadoNoMain = Boolean((await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_BRUNO)?.pausedUntil)
+      if (!pausadoNoMain) await wait(100)
+    }
+    // Bloqueado, o aviso do main não chega: o cartão atrás da camada continua com o estado de antes.
+    await wait(600)
+    const naoMudouBloqueado = (await evaluate<string>(contents, estado)) !== 'pausado'
+    await typeLockPassword(contents, LOCK_PASSWORD)
+    const unlocked = await waitFor(contents, `!${LOCK_LAYER}`)
+    // Desbloqueado: o cartão mostra a pausa, e o texto é o que os fatos do main dão agora.
+    const conferir = (): Promise<boolean> =>
+      evaluate<boolean>(
+        contents,
+        `window.__scribeApi.invoke('scribe:agents-live').then((f) => {
+        const fato = f.atendimento.find((item) => item.agentId === '${agentId}')
+        const ate = fato?.conversas.pausadoAte ? new Date(fato.conversas.pausadoAte) : null
+        const hora = ate ? String(ate.getHours()).padStart(2, '0') + ':' + String(ate.getMinutes()).padStart(2, '0') : ''
+        const c = ${CARD}
+        return Boolean(ate) && ${estado} === 'pausado' && c?.querySelector('[data-agente-estado]')?.textContent === 'Pausado até ' + hora && Boolean(c?.querySelector('img[data-agent-pose="pausado"]'))
+      })`,
+      )
+    let igual = false
+    const prazo = Date.now() + 8000
+    while (!igual && Date.now() < prazo) {
+      igual = await conferir()
+      if (!igual) await wait(100)
+    }
+    const result = { agente: salvo.ok && Boolean(agentId), ligado, antes, bloqueado: locked, recusados: refused.recusados, outros: refused.outros, pausadoNoMain, naoMudouBloqueado, desbloqueado: unlocked, estadoNovoIgualAoMain: igual }
+    checks['bloqueio'] = {
+      ok: result.agente && ligado && antes && locked && refused.recusados === channels.length && refused.outros === 0 && pausadoNoMain && naoMudouBloqueado && unlocked && igual,
+      detail: JSON.stringify(result),
+    }
+  } catch (error) {
+    checks['bloqueio'] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+  } finally {
+    if (!win.isDestroyed()) {
+      await evaluate(win.webContents, `window.__scribeApi.invoke('scribe:atendimento-binding-delete', { chatId: '${WA_BRUNO}' }).catch(() => null)`).catch(() => undefined)
+      if (agentId) await evaluate(win.webContents, `window.__scribeApi.invoke('scribe:atendimento-agent-delete', { id: '${agentId}' }).catch(() => null)`).catch(() => undefined)
+      win.destroy()
+    }
+  }
+}
+
 /** Contrato 200: os checks dos anexos do Assistente, na ordem do roteiro. */
 const ANEXOS_CHECKS = [
   'campo',
@@ -21857,6 +22921,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const whatsappArquivo: Record<string, Check> = {}
   /** Contrato 188: os Boards (a tela, os exemplos, o tempo real, as ações, a prévia e os cartões do Assistente). */
   const boards: Record<string, Check> = {}
+  const personagem: Record<string, Check> = {}
   /** Contrato 126: as reuniões gravadas no laço por tema (uma por tema, com o resumo falso), para o Resumo com as tarefas. */
   const gravadas: Meeting[] = []
   let analysisMeasured: AnalysisMeasured | null = null
@@ -22437,6 +23502,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // Termina do mesmo jeito, com o ritmo padrão e a conexão do Claude como estava.
     await ritmoChecks(ctx, watch, ritmo, screenshots, cspViolations)
 
+    // Contrato 217: os agentes com personagem, depois do último grupo do atendimento (0 agentes e 0 atendimentos) e antes
+    // dos anexos e do bloqueio. Termina com os agentes, os agendamentos e o marcador de antes, e o transporte como estava.
+    await personagemChecks(ctx, watch, personagem, screenshots, cspViolations)
+
     // Contrato 200: os anexos do Assistente, com o agente ACP falso, o WhatsApp e o email falsos ainda conectados; antes do
     // bloqueio (que recusa os 4 canais novos). Termina sem as conversas que criou e sem a pasta que adicionou.
     await anexosChecks(ctx, watch, anexos, screenshots, cspViolations)
@@ -22446,6 +23515,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
 
     // Contrato 24 (CA6): com a senha criada, o bloqueio recusa o WhatsApp e o serviço segue conectado.
     await whatsappLockCheck(ctx, watch, whatsapp)
+
+    // Contrato 217 (A3 f): com a senha criada, os três canais dos agentes com personagem recusados e o estado de volta.
+    await personagemBloqueioCheck(ctx, watch, personagem)
 
     // Contrato 40: as notificações do WhatsApp, por último (o app já desbloqueado, o serviço falso conectado).
     await whatsappNotifyCheck(ctx, watch, whatsapp)
@@ -22522,6 +23594,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of ANEXOS_CHECKS) if (!anexos[name]) failures.push(`anexos ${name}: não executado`)
   for (const [name, check] of Object.entries(ritmo)) if (!check.ok) failures.push(`ritmo ${name}: ${check.detail}`)
   for (const name of RITMO_CHECKS) if (!ritmo[name]) failures.push(`ritmo ${name}: não executado`)
+  for (const [name, check] of Object.entries(personagem)) if (!check.ok) failures.push(`personagem ${name}: ${check.detail}`)
+  for (const name of PERSONAGEM_CHECKS) if (!personagem[name]) failures.push(`personagem ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -22674,7 +23748,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 200: +8 (anexos: campo, arrastando, faixa claro e escuro, limites, mensagem, Contexto › Pastas, cartão do PDF)
   // Contrato 208: +8 (ritmo do WhatsApp: Configurações Natural claro e escuro, Personalizado, painel padrão e próprio, cartão,
   // conversa com mensagens curtas, histórico)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8
+  // Contrato 217: +13 (agentes com personagem: Agentes claro e escuro, Atendimento e os estados, os dois formulários, WhatsApp,
+  // Assistente, Execuções, Agendamentos, as duas galerias e a instalação nova)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -22733,6 +23809,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     anexos,
     // Contrato 208: só números e booleanos (nenhum nome de contato, texto de mensagem ou telefone).
     ritmo,
+    // Contrato 217: só números e booleanos (nenhum nome de conversa, texto de mensagem, e-mail ou telefone).
+    personagem,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,
@@ -22812,6 +23890,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 188 (CA7): nenhum nome de board nem o texto da mensagem do WhatsApp do roteiro no relatório.
   const boardsLeaked = BOARDS_PROIBIDOS.filter((term) => JSON.stringify(report).includes(term)).length + (JSON.stringify(boards).includes('Minha semana') ? 1 : 0)
   if (boardsLeaked) failures.push(`${boardsLeaked} nome(s) de board ou texto de mensagem no relatório`)
+  // Contrato 217 (CA9): nenhum nome de conversa, telefone ou texto de mensagem do roteiro no detalhe dos checks.
+  const personagemLeaked = PERSONAGEM_PROIBIDOS.filter((term) => JSON.stringify(personagem).includes(term)).length
+  if (personagemLeaked) failures.push(`${personagemLeaked} nome(s) de conversa ou texto de mensagem nos checks dos agentes com personagem`)
   writeFileSync(join(ctx.outDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`)
 
   clearTimeout(timer)
