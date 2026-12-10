@@ -90,10 +90,10 @@ Caminhos abaixo são relativos a `apps/desktop/`.
 | 229 | Tema na resposta do modelo | `src/main/whatsapp/atendimento/reply.ts`, `test/fixtures/fake-claude.mjs`, `test/fixtures/fake-acp-agent.mjs`, testes | 227 | 2 |
 | 230 | Abrir a conversa numa mensagem | `src/shared/routes.ts`, `src/renderer/src/features/whatsapp/WhatsAppScreen.tsx`, `whatsappStore.ts`, testes | — | 2 |
 | 231 | Acompanhamento: de eventos da conversa a atendimentos gravados | `src/main/whatsapp/atendimento/acompanhamento.ts` (novo), teste | 227, 228 | 3 |
-| 232 | Textos do atendimento e store da tela | `src/shared/atendimento-texto.ts` (novo), `src/renderer/src/features/atendimento/atendimentoStore.ts`, testes | 228 | 3 |
+| 232 | Textos do atendimento e store da tela | `src/shared/atendimento-texto.ts` (novo), `src/renderer/src/features/atendimento/AtendimentoPartes.tsx` (novo), `atendimentoStore.ts`, testes | 228 | 3 |
 | 233 | Serviço chama o acompanhamento | `src/main/whatsapp/atendimento/service.ts`, `src/main/index.ts` (só a injeção), testes | 229, 231 | 4 |
 | 234 | Painel da conversa | `AtendimentoPanel.tsx`, `WhatsAppScreen.tsx` (só o gancho de dados), testes | 230, 232, **ok do desenho** | 4 |
-| 235 | Histórico nas Automações | `AtendimentoLog.tsx`, `AtendimentoTab.tsx`, `format.ts`, testes | 230, 232, **ok do desenho** | 4 |
+| 235 | Histórico nas Automações | `AtendimentoLog.tsx`, `AtendimentoTab.tsx`, `format.ts`, `src/main/smoke.ts` (só adaptar as verificações que leem a tabela), testes | 230, 232, **ok do desenho** | 4 |
 | 236 | Smoke, documentação e fechamento | `src/main/smoke.ts`, `README.md`, `resources/assistente/guia-do-app.md`, `docs/telas/*`, notas da versão | 233, 234, 235 | 5 |
 
 Sem sobreposição de arquivo dentro de cada wave. `src/main/index.ts` aparece em 228 (wave 2) e 233
@@ -128,3 +128,9 @@ Sem sobreposição de arquivo dentro de cada wave. `src/main/index.ts` aparece e
 - `cortado` vale também para "Cancelou" (quem interrompeu antes de a resposta sair).
 - Trocar o agente de uma conversa já ligada não renova `ligadoEm` (decisão a partir de um opcional
   da revisão do 227).
+- As peças visuais comuns às duas telas (`Desfecho`, `Espera`, `Totais`) nascem no contrato 232, para
+  os contratos 234 e 235 não criarem o mesmo arquivo na mesma wave.
+- O contrato 235 adapta as verificações do smoke que já leem a tabela do histórico, porque a tabela
+  muda de forma e o gate da wave 4 precisa fechar verde; verificações e prints novos ficam no 236.
+- O campo `aguardando` do runtime fica exposto pelo serviço (233), mas nenhuma tela o mostra nesta
+  versão: o desenho aprovado não tem a resposta ainda agendada.

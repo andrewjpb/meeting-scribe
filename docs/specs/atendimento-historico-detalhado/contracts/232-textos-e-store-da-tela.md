@@ -95,3 +95,27 @@ partesDosTotais(t: AtendimentosTotais): { valor: string; rotulo: string; alerta?
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação)
+
+As duas telas (contratos 234 e 235, na mesma wave) usam as mesmas três peças visuais. Para não
+haver dois contratos criando o mesmo arquivo, elas nascem aqui. Substitui o item "Ícones, cores e
+componentes" do fora de escopo.
+
+- Superfície a mais: novo `src/renderer/src/features/atendimento/AtendimentoPartes.tsx` e teste de
+  renderização em `test/renderer/`. Fonte do desenho: `mockups/AtendimentosHistorico.html` e os PNGs.
+- CA14 `Desfecho({ desfecho })`: ícone lucide em `--text-muted` seguido do `rotuloDesfecho` em peso
+  500, com `data-atendimento-desfecho={desfecho}`. Ícone e cor do nome: `respondeu` Send e
+  `--title`; `propos` Sparkles e `--title`; `passou` UserRound e `--accent`; `nao-respondeu`
+  MessageCircleOff e `--rec`; `falhou` TriangleAlert e `--rec`; `cancelou` Ban e `--text-muted`.
+  Sem fundo, sem borda, sem pílula.
+- CA15 `Espera({ atendimento, agora, curto? })`: sem espera (`esperaDe` nulo) mostra "—" com
+  `data-atendimento-espera="sem"`; encerrada mostra `textoEspera` ("esperou 42 s"), ou só a duração
+  ("42 s") com `curto`, e `data-atendimento-espera="encerrada"`; correndo mostra o ícone Hourglass
+  e o texto em `--rec` peso 500 ("esperando há 4 min", ou "há 4 min" com `curto` e o texto inteiro
+  em `title`), com `data-atendimento-espera="correndo"`.
+- CA16 `Totais({ totais })`: uma linha com as `partesDosTotais`, valor em peso 600 com algarismos
+  tabulares e rótulo em `--text-muted`; a parte com `alerta` tem o valor em `--rec`;
+  `data-atendimento-totais`. Com `totais` nulo não renderiza nada.
+- CA17: as três peças só usam tokens de `tokens.css` (o gate de cores e formas passa) e ficam
+  legíveis no tema escuro (mesmos tokens).
