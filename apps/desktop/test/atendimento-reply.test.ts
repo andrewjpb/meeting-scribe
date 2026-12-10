@@ -2,6 +2,10 @@
 // instrução na ordem certa com as regras fixas, a apresentação na primeira resposta do dia, a conversa só no bloco
 // delimitado do pedido, a leitura do JSON e a chamada pelo `runClaudeOneShot` com uma linha de comando falsa em
 // memória (sem `claude` real, sem rede).
+//
+// Contrato 229 (atendimento-historico-detalhado, CA1 a CA9): o tema na mesma resposta do modelo, lido sem nunca mudar nem
+// derrubar a decisão; o `claude` falso de verdade (`test/fixtures/fake-claude.mjs`) e o "Testar agente" com ele.
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,6 +14,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { permissionAllowed } from '../src/main/acp/agent'
 import type { SpawnSummary, SummaryChild } from '../src/main/claude-cli/summary'
+import { createAtendimentoService, type AtendimentoServiceDeps } from '../src/main/whatsapp/atendimento/service'
 import {
   buildReplyPrompt,
   generateReply,
@@ -21,7 +26,7 @@ import {
   type ReplyInput,
   type ReplyMessage,
 } from '../src/main/whatsapp/atendimento/reply'
-import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoAgent, type AtendimentoBinding } from '../src/shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_TEMA_MAX, type AtendimentoAgent, type AtendimentoBinding } from '../src/shared/atendimento'
 import { DEFAULT_SETTINGS } from '../src/shared/settings-defaults'
 
 const CHAT = '5511999990000@s.whatsapp.net'
@@ -192,7 +197,7 @@ describe('motor de resposta do atendimento (contrato 139)', () => {
   })
 
   it('CA8: lê o JSON único, puro ou na cerca, e recusa o resto', () => {
-    expect(buildReplyPrompt(entrada()).systemPrompt).toContain('{"acao":"responder","texto":"a mensagem a enviar"}')
+    expect(buildReplyPrompt(entrada()).systemPrompt).toContain('{"acao":"responder","texto":"a mensagem a enviar",')
     expect(buildReplyPrompt(entrada()).systemPrompt).toContain('{"acao":"passar","motivo":')
     expect(parseReplyDecision('{"acao":"responder","texto":"Oi, Ana!"}')).toEqual({ acao: 'responder', texto: 'Oi, Ana!' })
     expect(parseReplyDecision('```json\n{"acao":"passar","motivo":"pediu preço"}\n```')).toEqual({ acao: 'passar', motivo: 'pediu preço' })
@@ -335,5 +340,142 @@ describe('motor de resposta com mídia (contrato 150)', () => {
     expect(await generateReply(engine, input, { claudePath: '/fake/claude' })).toEqual({ acao: 'passar', motivo: 'pedido fora das regras' })
     expect(arg(calls[0]?.args ?? [], '--system-prompt')).not.toContain(INJECAO_AUDIO)
     expect(logs.join('\n')).not.toContain('endereço')
+  })
+})
+
+describe('tema na resposta do modelo (contrato 229)', () => {
+  const FAKE_CLAUDE = join(import.meta.dirname, 'fixtures', 'fake-claude.mjs')
+  const FAKE_ACP = join(import.meta.dirname, 'fixtures', 'fake-acp-agent.mjs')
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+  it('CA1: a instrução pede os dois formatos com "tema" e diz o que ele é, sem nome, sem telefone e sem copiar a mensagem', () => {
+    const { systemPrompt } = buildReplyPrompt(entrada())
+    expect(systemPrompt).toContain('{"acao":"responder","texto":"a mensagem a enviar","tema":"o assunto da conversa"}')
+    expect(systemPrompt).toContain('{"acao":"passar","motivo":"por que a conversa vai para o dono, em poucas palavras","tema":"o assunto da conversa"}')
+    expect(systemPrompt).toContain('O "tema" é o assunto da conversa em até 60 caracteres, sem nome de pessoa, sem telefone e sem copiar a mensagem.')
+    expect(ATENDIMENTO_TEMA_MAX).toBe(60)
+    // Os formatos e a instrução do tema fecham a instrução; nada de travessão.
+    expect(systemPrompt.endsWith('sem copiar a mensagem.')).toBe(true)
+    expect(systemPrompt).not.toContain('—')
+  })
+
+  it('CA2: responder com tema devolve o tema', () => {
+    expect(parseReplyDecision('{"acao":"responder","texto":"Oi","tema":"Orçamento de site"}')).toEqual({ acao: 'responder', texto: 'Oi', tema: 'Orçamento de site' })
+  })
+
+  it('CA3: passar com tema devolve o motivo de sempre e o tema', () => {
+    expect(parseReplyDecision('{"acao":"passar","motivo":"pediu desconto","tema":"Negociação de preço"}')).toEqual({ acao: 'passar', motivo: 'pediu desconto', tema: 'Negociação de preço' })
+    // O padrão do motivo vazio continua, com o tema junto.
+    expect(parseReplyDecision('{"acao":"passar","motivo":"  ","tema":"Negociação de preço"}')).toEqual({ acao: 'passar', motivo: 'o agente passou a conversa', tema: 'Negociação de preço' })
+  })
+
+  it('CA4: sem tema, vazio, só espaços, número, objeto ou null: a decisão de hoje, sem a chave tema, nunca null', () => {
+    for (const tema of [undefined, '""', '"   "', '"\\n\\t"', '42', '{"a":"b"}', '["x"]', 'null', 'true']) {
+      const extra = tema === undefined ? '' : `,"tema":${tema}`
+      const responder = parseReplyDecision(`{"acao":"responder","texto":"Oi"${extra}}`)
+      expect(responder).toEqual({ acao: 'responder', texto: 'Oi' })
+      expect(responder && 'tema' in responder).toBe(false)
+      const passar = parseReplyDecision(`{"acao":"passar","motivo":"pediu preço"${extra}}`)
+      expect(passar).toEqual({ acao: 'passar', motivo: 'pediu preço' })
+      expect(passar && 'tema' in passar).toBe(false)
+    }
+  })
+
+  it('CA5: tema com quebras e espaços repetidos vira uma linha; com 200 caracteres é cortado em 60, sem espaço no fim', () => {
+    expect(parseReplyDecision(JSON.stringify({ acao: 'responder', texto: 'Oi', tema: '  Orçamento\n\nde   site\r\n' }))).toEqual({ acao: 'responder', texto: 'Oi', tema: 'Orçamento de site' })
+    const longo = parseReplyDecision(JSON.stringify({ acao: 'passar', motivo: 'pediu desconto', tema: 'a'.repeat(200) }))
+    expect(longo).toEqual({ acao: 'passar', motivo: 'pediu desconto', tema: 'a'.repeat(60) })
+    // O corte que cai num espaço não deixa espaço no fim.
+    const cortado = parseReplyDecision(JSON.stringify({ acao: 'responder', texto: 'Oi', tema: `${'b'.repeat(59)} ${'c'.repeat(140)}` }))
+    expect(cortado).toEqual({ acao: 'responder', texto: 'Oi', tema: 'b'.repeat(59) })
+    for (const decision of [longo, cortado]) expect(decision?.tema?.length ?? 0).toBeLessThanOrEqual(ATENDIMENTO_TEMA_MAX)
+  })
+
+  it('CA6: o JSON dentro da cerca de código continua aceito, com o tema', () => {
+    expect(parseReplyDecision('```json\n{"acao":"responder","texto":"Oi","tema":"Orçamento de site"}\n```')).toEqual({ acao: 'responder', texto: 'Oi', tema: 'Orçamento de site' })
+    expect(parseReplyDecision('```\r\n{"acao":"passar","motivo":"pediu desconto","tema":"Negociação de preço"}\r\n```')).toEqual({ acao: 'passar', motivo: 'pediu desconto', tema: 'Negociação de preço' })
+  })
+
+  it('CA7: generateReply devolve o tema do modelo; sem chamada ao modelo e em falhou, sem tema', async () => {
+    const { engine, calls } = fakeCli('{"acao":"responder","texto":"Oi, Ana!","tema":"Recado para o dono"}')
+    expect(await generateReply(engine, entrada(), { claudePath: '/fake/claude' })).toEqual({ acao: 'responder', texto: 'Oi, Ana!', tema: 'Recado para o dono' })
+    expect(calls).toHaveLength(1)
+    const passa = fakeCli('{"acao":"passar","motivo":"pediu preço","tema":"Preço do plano"}')
+    expect(await generateReply(passa.engine, entrada(), { claudePath: '/fake/claude' })).toEqual({ acao: 'passar', motivo: 'pediu preço', tema: 'Preço do plano' })
+
+    // Mídia sem a opção da conversa: passa sem chamar o modelo, sem tema.
+    const semModelo = fakeCli('{"acao":"responder","texto":"Oi","tema":"Não deveria vir"}')
+    const audio = await generateReply(semModelo.engine, entrada({ history: [msg('m1', { type: 'audio', text: '' })], pendingIds: ['m1'] }), { claudePath: '/fake/claude' })
+    expect(audio).toEqual({ acao: 'passar', motivo: 'chegou um áudio' })
+    expect('tema' in audio).toBe(false)
+    // Imagem não suportada (linha de comando): passa sem tema.
+    const imagem = await generateReply(
+      semModelo.engine,
+      entrada({ binding: vinculo({ media: true }), history: [msg('m1', { type: 'image', image: 1 })], pendingIds: ['m1'], media: true, images: [{ mime: 'image/png', data: PNG }] }),
+      { claudePath: '/fake/claude' },
+    )
+    expect(imagem).toEqual({ acao: 'passar', motivo: 'chegou uma imagem e este modo de conexão não mostra imagens' })
+    expect('tema' in imagem).toBe(false)
+    expect(semModelo.calls).toHaveLength(0)
+
+    // Fora do formato (o tema certo não salva um texto inválido) e falha da chamada: falhou, sem tema.
+    const invalida = await generateReply(fakeCli('{"acao":"responder","texto":"","tema":"Orçamento"}').engine, entrada(), { claudePath: '/fake/claude' })
+    expect(invalida).toEqual({ acao: 'falhou', motivo: 'a resposta do Claude veio fora do formato' })
+    const quebrada = await generateReply(fakeCli(new Error('spawn ENOENT')).engine, entrada(), { claudePath: '/fake/claude' })
+    expect(quebrada.acao).toBe('falhou')
+    for (const outcome of [invalida, quebrada]) expect('tema' in outcome).toBe(false)
+  })
+
+  it('CA8: o claude falso do smoke devolve o tema fixo no atendimento, aceito pelo parseReplyDecision; o agente ACP falso idem', async () => {
+    // O `fake-claude.mjs` de verdade, num processo, pelo motor inteiro (linha de comando).
+    const userData = mkdtempSync(join(tmpdir(), 'atendimento-reply-fake-'))
+    dirs.push(userData)
+    const fakeSpawn: SpawnSummary = (_file, args, options) => spawn(process.execPath, [FAKE_CLAUDE, ...args], options)
+    const engine = {
+      settings: { get: () => Promise.resolve({ ...DEFAULT_SETTINGS, claudeTransport: 'cli' as const }) },
+      spawn: fakeSpawn,
+      userData,
+      baseEnv: process.env,
+    }
+    expect(await generateReply(engine, entrada(), { claudePath: '/fake/claude' })).toEqual({ acao: 'responder', texto: 'Recebido, Ana! Já anotei aqui.', tema: 'Assunto de teste' })
+    // O ACP falso: o único `say` do ramo do atendimento leva o tema fixo, e o JSON que ele monta é aceito.
+    const acp = readFileSync(FAKE_ACP, 'utf8')
+    const ramo = acp.slice(acp.indexOf("if (state.purpose === 'whatsapp-atendimento') {"))
+    expect(ramo.slice(0, ramo.indexOf('return { stopReason'))).toContain("await say(JSON.stringify({ acao: 'responder', texto, tema: 'Assunto de teste' }))")
+    expect(parseReplyDecision(JSON.stringify({ acao: 'responder', texto: 'Recebi a imagem, Ana! Já anotei aqui.', tema: 'Assunto de teste' }))).toEqual({ acao: 'responder', texto: 'Recebi a imagem, Ana! Já anotei aqui.', tema: 'Assunto de teste' })
+    // Nenhum outro ramo dos dois arquivos ganhou tema.
+    expect(acp.split("tema: 'Assunto de teste'")).toHaveLength(2)
+    expect(readFileSync(FAKE_CLAUDE, 'utf8').split("tema: 'Assunto de teste'")).toHaveLength(2)
+  })
+
+  it('CA9: "Testar agente" devolve a decisão com o tema quando o modelo o manda, e sem ele quando não manda', async () => {
+    const servico = (reply: string) => {
+      const { engine } = fakeCli(reply)
+      const deps: AtendimentoServiceDeps = {
+        store: { state: () => Promise.reject(new Error('não deveria ler o estado')), setPausedUntil: () => Promise.reject(new Error('não deveria pausar')) },
+        history: { append: () => Promise.reject(new Error('não deveria gravar')), read: () => Promise.resolve([]) },
+        whatsapp: {
+          lastMessages: () => Promise.resolve([]),
+          agentSend: () => Promise.reject(new Error('não deveria enviar')),
+          agentPresence: () => Promise.resolve(false),
+          clickSend: () => Promise.reject(new Error('não deveria enviar')),
+          ownerName: () => 'Andrew',
+        } as unknown as AtendimentoServiceDeps['whatsapp'],
+        authority: {} as AtendimentoServiceDeps['authority'],
+        reply: (input, signal) => generateReply(engine, input, { claudePath: '/fake/claude', signal }),
+        notify: () => undefined,
+        appName: () => 'LAP Reuniões',
+        locked: () => false,
+        changed: () => undefined,
+        ritmo: () => Promise.reject(new Error('não deveria ler o ritmo')),
+      }
+      return createAtendimentoService(deps)
+    }
+    const request = { agent: { id: null, name: 'Bia', instructions: 'Anote o recado.', model: 'haiku' }, about: '', message: 'Quanto custa?' }
+    expect(await servico('{"acao":"passar","motivo":"pediu preço","tema":"Preço do plano"}').testAgent(request)).toEqual({ ok: true, decision: { acao: 'passar', motivo: 'pediu preço', tema: 'Preço do plano' } })
+    expect(await servico('{"acao":"responder","texto":"Oi!","tema":"Recado"}').testAgent(request)).toEqual({ ok: true, decision: { acao: 'responder', texto: 'Oi!', tema: 'Recado' } })
+    const semTema = await servico('{"acao":"responder","texto":"Oi!"}').testAgent(request)
+    expect(semTema).toEqual({ ok: true, decision: { acao: 'responder', texto: 'Oi!' } })
+    expect(semTema.ok && 'tema' in semTema.decision).toBe(false)
   })
 })

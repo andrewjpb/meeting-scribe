@@ -9,6 +9,8 @@
 //
 // Contrato 34: as reações que mudam (as do serviço e as que a resposta do "reagir" traz) e quem está digitando em cada
 // conversa, com o aviso vencendo sozinho 10 s depois do último (`interactions.ts`).
+//
+// Contrato 230: abrir a conversa numa mensagem (`carregarAteMensagem`, `irParaMensagem`) e o realce dela por 3 s.
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { WhatsAppChat, WhatsAppMessage, WhatsAppPresence, WhatsAppReaction, WhatsAppStatus } from '@shared/whatsapp'
@@ -59,6 +61,12 @@ interface WhatsAppState {
   receivePresence: (presence: WhatsAppPresence) => void
   /** Contrato 34: as reações de uma mensagem mudaram (todas, juntas por emoji). */
   setReactions: (chatId: string, messageId: string, reactions: readonly WhatsAppReaction[]) => void
+  /** Contrato 230: a mensagem realçada (uma só de cada vez), pedida pela navegação com `messageId`. */
+  foco: { chatId: string; messageId: string } | null
+  /** Realça a mensagem por `REALCE_MS`; a anterior, se houver, perde o realce na hora. */
+  realcar: (chatId: string, messageId: string) => void
+  /** A conversa fechou (trocou de conversa ou navegou de novo): o realce dela sai. */
+  soltarRealce: (chatId: string) => void
 }
 
 /** Fotos pedidas ao mesmo tempo. */
@@ -70,6 +78,13 @@ const photoRunningIds = new Set<string>()
 let pendingCount = 0
 /** Contrato 34: o próximo vencimento de um "digitando…". */
 let typingTimer: ReturnType<typeof setTimeout> | null = null
+/** Contrato 230: o fim do realce da mensagem. */
+let realceTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Contrato 230: quanto tempo a mensagem pedida pela navegação fica realçada. */
+export const REALCE_MS = 3000
+/** Contrato 230: páginas antigas (de 50) carregadas, no máximo, à procura da mensagem pedida. */
+export const PAGINAS_ATE_MENSAGEM = 20
 
 const byTime = (a: WhatsAppMessage, b: WhatsAppMessage): number => a.at - b.at || a.id.localeCompare(b.id)
 
@@ -100,6 +115,23 @@ export const useWhatsApp = create<WhatsAppState>()((set, get) => ({
   swapped: {},
   restore: {},
   typing: {},
+  foco: null,
+
+  realcar: (chatId, messageId) => {
+    if (realceTimer) clearTimeout(realceTimer)
+    set({ foco: { chatId, messageId } })
+    realceTimer = setTimeout(() => {
+      realceTimer = null
+      set({ foco: null })
+    }, REALCE_MS)
+  },
+
+  soltarRealce: (chatId) => {
+    if (get().foco?.chatId !== chatId) return
+    if (realceTimer) clearTimeout(realceTimer)
+    realceTimer = null
+    set({ foco: null })
+  },
 
   receivePresence: (presence) => {
     set((state) => ({ typing: applyPresence(pruneTyping(state.typing, Date.now()), presence, Date.now()) }))
@@ -273,6 +305,50 @@ export const useWhatsApp = create<WhatsAppState>()((set, get) => ({
       return { chats, messages, typing, ...settleChats(state, messages, byChat.keys()) }
     }),
 }))
+
+/**
+ * Contrato 230: carrega páginas antigas da conversa (já aberta) até a mensagem estar entre as carregadas. Para quando
+ * a conversa acaba, quando uma página não traz nada, num erro ou depois de `PAGINAS_ATE_MENSAGEM` páginas; as páginas
+ * carregadas ficam na conversa. Não busca a mensagem no banco por id. `continuar`, conferido antes de cada página: a
+ * conversa fechou ou trocou, e a busca para onde está.
+ */
+export async function carregarAteMensagem(chatId: string, messageId: string, continuar?: () => boolean): Promise<boolean> {
+  const carregada = (): boolean => useWhatsApp.getState().messages[chatId]?.some((message) => message.id === messageId) === true
+  if (carregada()) return true
+  for (let pagina = 0; pagina < PAGINAS_ATE_MENSAGEM; pagina++) {
+    if (continuar && !continuar()) return false
+    const state = useWhatsApp.getState()
+    const antes = state.messages[chatId]?.[0]?.id
+    if (antes === undefined || state.exhausted[chatId]) return false
+    try {
+      await state.loadOlder(chatId)
+    } catch {
+      return false
+    }
+    if (carregada()) return true
+    // A página não trouxe nada mais antigo (o `loadOlder` engole o erro do serviço): para aqui.
+    if (useWhatsApp.getState().messages[chatId]?.[0]?.id === antes) return false
+  }
+  return false
+}
+
+/**
+ * Contrato 230: a navegação pediu a conversa numa mensagem. Achou (e a conversa ainda está aberta, `vigente`): a
+ * mensagem fica realçada e a conversa rola até ela. Não achou: nada muda (a conversa fica no fim, sem aviso).
+ */
+export async function irParaMensagem(chatId: string, messageId: string, vigente: () => boolean): Promise<boolean> {
+  const achou = await carregarAteMensagem(chatId, messageId, vigente)
+  if (achou && vigente()) useWhatsApp.getState().realcar(chatId, messageId)
+  return achou
+}
+
+/**
+ * Contrato 230: o pedido da navegação vale só para a abertura que ela fez. A conversa selecionada deixou de ser a
+ * pedida antes de o pedido ser usado: ele é descartado (voltar a ela depois abre no fim, como qualquer abertura).
+ */
+export function pedidoDeFocoVigente<T extends { chatId: string }>(pedido: T | null, selecionada: string | null): T | null {
+  return pedido && pedido.chatId === selecionada ? pedido : null
+}
 
 /** O main avisa cada mudança do serviço e cada mensagem nova; nada chega com o app bloqueado. */
 export function watchWhatsApp(): () => void {
