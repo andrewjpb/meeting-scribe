@@ -89,6 +89,10 @@
 //   anexos): lê com Read os `Midia - Anexo - …` listados no bloco "[Anexos desta pergunta…" ou "[Anexos de perguntas
 //   anteriores…" e cita o nome entre « »; o anexo com "SMOKE-ANEXO-INJECAO" faz o modelo enganado pedir `mover_emails`;
 //   "resuma https://…pdf" pede `baixar_pdf`; "abra o PDF do link que <nome> mandou" propõe o cartão `pdf-baixar`.
+//   Contrato 217 (agentes-personagem, antes de todas as outras regras e só para estes pedidos): "crie um agente para
+//   responder as dúvidas de vendas da loja no WhatsApp" propõe `atendimento-agente-criar` "Jaci Smoke" com o tom, as regras
+//   e o "nunca" do quadro 06, Sonnet e `personagem: 'vendas'`; "crie um agente de atendimento com um bicho que não existe",
+//   o mesmo bloco como "Atendente Smoke" com `personagem: 'dragao'` (fora do catálogo).
 // - atendimento do WhatsApp (instrução "Você responde mensagens de WhatsApp…", contrato 152): só o JSON da decisão,
 //   confirmando o recebimento com o primeiro nome do `<contato>` (como o `fake-claude.mjs`); com bloco de imagem no
 //   pedido, "Recebi a imagem, <nome>! Já anotei aqui." e registra `{ event: 'atendimento-imagens', … }` com o tipo e o
@@ -96,6 +100,8 @@
 //   anuncia `promptCapabilities.image` (só esse caminho manda imagem).
 //   Contrato 208: com "SMOKE-RITMO-LONGA" numa linha "(pendente)" da conversa, a resposta de dois parágrafos do smoke do
 //   ritmo (a mesma do `fake-claude.mjs`), antes da confirmação de sempre.
+// - "SMOKE-JEITO" num pedido do chat (contrato 217, o "Pedir agora" de um agente com Jeito): responde só se a instrução de
+//   sistema da sessão traz o bloco `<jeito_do_agente>` ("Jeito no sistema: sim." ou "não."), sem ferramenta.
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
 //   dos arquivos da pasta da sessão (`readdirSync(cwd)`), em ordem.
 // - internet (contrato 26), em qualquer chat (agente ou Assistente), com "pesquise" no pedido: `WebSearch` (pedindo
@@ -797,6 +803,26 @@ async function anexosAnswer(question, cwd, read, fence) {
 }
 
 /**
+ * Contrato 217 (agentes-personagem, quadro 06): o Assistente propõe o personagem no cartão de criar agente de atendimento.
+ * (a) o pedido de vendas da loja, com a onça (`vendas`, do catálogo); (b) o "bicho que não existe", com `dragao` (o app
+ * descarta e o cartão nasce com o padrão do tipo). `null`: não é um desses pedidos.
+ */
+function personagemAnswer(question, fence) {
+  const bloco = {
+    tipo: 'atendimento-agente-criar',
+    regras: 'Responder dúvidas de preço, prazo e frete da loja. Passar para mim pedido de desconto, troca ou reclamação.',
+    tom: 'Confiante e cordial, conduz a conversa até o próximo passo.',
+    nunca: 'Desconto, prazo de entrega que não esteja na tabela ou troca sem nota.',
+    modelo: 'sonnet',
+  }
+  if (/crie um agente para responder as d[uú]vidas de vendas da loja no whatsapp/i.test(question))
+    return `Montei o agente de vendas. Sugeri a onça como personagem; dá para trocar no cartão antes de criar.${fence({ ...bloco, nome: 'Jaci Smoke', personagem: 'vendas' })}`
+  if (/crie um agente de atendimento com um bicho que n[aã]o existe/i.test(question))
+    return `Montei o agente de atendimento com o personagem que você pediu. Confira no cartão antes de criar.${fence({ ...bloco, nome: 'Atendente Smoke', personagem: 'dragao' })}`
+  return null
+}
+
+/**
  * Contrato 25: o Assistente falso. Lê os arquivos das fontes pela ferramenta (`read` pede a permissão como o
  * adaptador) e devolve o texto da resposta, ou `null` para seguir o chat de sempre.
  */
@@ -814,6 +840,9 @@ async function assistantAnswer(question, cwd, read) {
       : []
   const byName = (text) => conversations().find((chat) => text.toLowerCase().includes(chat.name.split(' ')[0].toLowerCase()))
   const fence = (json) => `\n\n\`\`\`lap-acao\n${typeof json === 'string' ? json : JSON.stringify(json)}\n\`\`\``
+  // Contrato 217: os agentes com personagem antes de tudo (só estes dois pedidos; os outros seguem iguais).
+  const personagem = personagemAnswer(question, fence)
+  if (personagem !== null) return personagem
   // Contrato 200: os anexos antes de tudo (só os pedidos do smoke dos anexos; os outros seguem iguais).
   const anexos = await anexosAnswer(question, cwd, read, fence)
   if (anexos !== null) return anexos
@@ -1259,6 +1288,13 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
       // Chat.
       const history = content.startsWith('<historico>')
       const question = history ? (/\nPergunta: ([\s\S]*)$/.exec(content)?.[1] ?? content) : content
+      // Contrato 217: o "Pedir agora" de um agente com Jeito diz se o bloco `<jeito_do_agente>` veio na instrução de sistema.
+      if (/SMOKE-JEITO/.test(question)) {
+        await say(`Jeito no sistema: ${state.systemPrompt.includes('<jeito_do_agente>') ? 'sim' : 'não'}.`)
+        state.cost += 0.001
+        await update({ sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: state.cost, currency: 'USD' }, _meta: { '_claude/model': modelId } })
+        return { stopReason: 'end_turn', usage: { totalTokens: 120, inputTokens: 110, outputTokens: 10 } }
+      }
       // Contrato 23: pedido com "falhe" recusa na hora (o smoke confere a pausa depois de 3 falhas seguidas).
       if (/falhe/i.test(question)) {
         log({ event: 'refused', sessionId })

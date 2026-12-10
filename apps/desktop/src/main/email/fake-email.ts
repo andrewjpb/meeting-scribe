@@ -100,6 +100,44 @@ export const SMOKE_EMAIL_ARCHIVED: Seed = {
 }
 export const SMOKE_EMAIL_ARCHIVE_FOLDER = 'Arquivo'
 
+/** As mensagens semeadas que representam "hoje" (as de 12 e 95 minutos): o grupo "Hoje" da lista depende delas. */
+const HOJE_ATE_MINUTOS = 95
+const HOJE_MINUTOS = SEEDS.map((seed) => seed.minutesAgo).filter((minutes) => minutes <= HOJE_ATE_MINUTOS)
+
+/**
+ * Adendos 1 e 2 do contrato 217 (A2, B2): as datas de um grupo de mensagens de "hoje" (minutos antes de `now`, na ordem
+ * dada). Se a mais antiga cai no dia anterior, todas vão para entre a meia-noite local e `now`, na mesma proporção, a de
+ * menos minutos sempre a mais nova, cada uma pelo menos 1 s depois da anterior e nenhuma antes da meia-noite (no primeiro
+ * segundo do dia, a mais nova pode passar de `now` por menos de 1 s por mensagem). Sem cruzar a meia-noite, `now - minutos`.
+ * O smoke usa a mesma conta para as conversas do nível Assistente (`withLevelChats`).
+ */
+export function datasDeHoje(now: number, minutosAtras: readonly number[]): number[] {
+  const maisAntiga = Math.max(...minutosAtras)
+  const midnight = new Date(now)
+  midnight.setHours(0, 0, 0, 0)
+  const start = midnight.getTime()
+  if (now - maisAntiga * 60_000 >= start) return minutosAtras.map((minutes) => now - minutes * 60_000)
+  const elapsed = now - start
+  // Da mais antiga para a mais nova.
+  const ordem = [...minutosAtras.keys()].sort((a, b) => (minutosAtras[b] ?? 0) - (minutosAtras[a] ?? 0))
+  const datas: number[] = new Array<number>(minutosAtras.length).fill(start)
+  let anterior = Number.NEGATIVE_INFINITY
+  for (const index of ordem) {
+    const proporcional = start + Math.floor(elapsed * (1 - (minutosAtras[index] ?? 0) / (maisAntiga + 1)))
+    const at = Math.max(proporcional, anterior + 1000)
+    datas[index] = at
+    anterior = at
+  }
+  return datas
+}
+
+/** A data de uma mensagem semeada: as de "hoje" pelo `datasDeHoje` (todas juntas), as outras `now - minutos`. */
+export function seedAt(now: number, minutesAgo: number): number {
+  const index = HOJE_MINUTOS.indexOf(minutesAgo)
+  if (index < 0) return now - minutesAgo * 60_000
+  return datasDeHoje(now, HOJE_MINUTOS)[index] ?? now - minutesAgo * 60_000
+}
+
 function rfc822(seed: Seed, date: Date, messageId: string): Buffer {
   const address = (item: EmailAddress): string => (item.name ? `"${item.name}" <${item.address}>` : item.address)
   const encode = (value: string): string => `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`
@@ -221,7 +259,7 @@ export function createFakeEmail(now: () => number = Date.now, options: FakeEmail
       raw: rfc822(seed, date, messageId),
     })
   }
-  for (const seed of [...SEEDS].reverse()) add(seed, now() - seed.minutesAgo * 60_000)
+  for (const seed of [...SEEDS].reverse()) add(seed, seedAt(now(), seed.minutesAgo))
   // A pasta "Arquivo" do servidor, com UIDs próprios.
   const archivedAt = new Date(now() - SMOKE_EMAIL_ARCHIVED.minutesAgo * 60_000)
   const archived = [
