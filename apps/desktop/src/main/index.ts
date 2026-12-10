@@ -84,6 +84,7 @@ import { createAvisoHoje } from './tarefas/hoje'
 import { avisoMostrado, createDestinoPendente } from './tarefas/lembretes'
 import { tarefasMarkdown } from './tarefas/markdown'
 import { migrarTarefas } from './tarefas/migracao'
+import { recuperarAoAbrir } from './recuperacao'
 import { createTarefasService, type TarefasService } from './tarefas/service'
 import { createTarefasStore } from './tarefas/store'
 // 182: boards
@@ -3642,6 +3643,9 @@ void app.whenReady().then(async () => {
   // Contrato 216 (D13): "instalação nova?" é decidido aqui, antes de qualquer store gravar em `userData`.
   const instalacao = decidirInstalacao(userData)
   const services = createAppServices(userData, instalacao)
+  // Contrato 222 (D7): o que uma versão antiga descartou volta antes de qualquer store ler (os stores leem só no primeiro
+  // uso). O `agents.json` fica na própria pasta de dados. Nunca lança.
+  await recuperarAoAbrir({ userData, agentsDir: userData })
   // Contrato 124 (R35): a migração única para tarefas antes do bloqueio, do IPC e das Automações.
   await services.migrarTarefas()
   // Contrato 216 (R14): uma vez por instalação. A nova ganha os seis prontos (os de Automações já vieram pelo `seed`);
