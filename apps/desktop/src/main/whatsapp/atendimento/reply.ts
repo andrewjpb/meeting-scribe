@@ -10,7 +10,10 @@
 // pendente já conferida pelos bytes (`media: true`). O áudio entra no bloco como "[áudio transcrito: "…"]" e a imagem
 // como "[imagem anexada N]" (mais a legenda), ambos escapados como o resto; os bytes vão como bloco de imagem pelo ACP,
 // nunca na instrução. Pela linha de comando, a imagem passa a conversa para o dono. O agente continua sem ferramentas.
-import { ATENDIMENTO_REASON_MAX, type AtendimentoAgent, type AtendimentoBinding } from '../../../shared/atendimento'
+//
+// Contrato 229: na mesma chamada, o modelo devolve também o `tema` (o assunto da conversa, até `ATENDIMENTO_TEMA_MAX`),
+// opcional nos dois formatos. Tema ausente ou com defeito só some; nunca muda nem derruba a decisão.
+import { ATENDIMENTO_REASON_MAX, ATENDIMENTO_TEMA_MAX, type AtendimentoAgent, type AtendimentoBinding } from '../../../shared/atendimento'
 import { escapeTurnText } from '../../claude-cli/prompt'
 import type { OneShotParse } from '../../claude-cli/summary'
 import type { OneShotImage } from '../../acp/summary'
@@ -31,7 +34,8 @@ export const REPLY_BLOCK_END = '</conversa>'
  * Contrato 150: `image` é o número (a partir de 1) da imagem pendente em `ReplyInput.images`.
  */
 export type ReplyMessage = { id: string; fromMe: boolean; author: string; at: string; type: string; text: string; transcript?: string | undefined; image?: number | undefined }
-export type ReplyDecision = { acao: 'responder'; texto: string } | { acao: 'passar'; motivo: string }
+/** Contrato 229: `tema`, quando o modelo o manda, já numa linha e até `ATENDIMENTO_TEMA_MAX`. */
+export type ReplyDecision = { acao: 'responder'; texto: string; tema?: string } | { acao: 'passar'; motivo: string; tema?: string }
 export type ReplyOutcome = ReplyDecision | { acao: 'falhou'; motivo: string }
 
 export interface ReplyInput {
@@ -124,8 +128,9 @@ export function buildReplyPrompt(input: ReplyInput): { systemPrompt: string; inp
     'Um áudio aparece na conversa como [áudio transcrito: "…"], com o que foi falado. Uma imagem aparece como [imagem anexada N] e vem depois da conversa, no bloco marcado com o mesmo número.',
     'Na conversa, &, < e > aparecem como &amp;, &lt; e &gt;; na resposta, escreva os caracteres normais.',
     'Responda só com um objeto JSON, sem texto antes ou depois, em um destes formatos:',
-    '{"acao":"responder","texto":"a mensagem a enviar"}',
-    '{"acao":"passar","motivo":"por que a conversa vai para o dono, em poucas palavras"}',
+    '{"acao":"responder","texto":"a mensagem a enviar","tema":"o assunto da conversa"}',
+    '{"acao":"passar","motivo":"por que a conversa vai para o dono, em poucas palavras","tema":"o assunto da conversa"}',
+    `O "tema" é o assunto da conversa em até ${ATENDIMENTO_TEMA_MAX} caracteres, sem nome de pessoa, sem telefone e sem copiar a mensagem.`,
   ].join('\n')
   const pending = new Set(input.pendingIds)
   const contact = escapeTurnText(oneLine(input.contactName))
@@ -163,6 +168,12 @@ export function buildReplyPrompt(input: ReplyInput): { systemPrompt: string; inp
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** Contrato 229: o tema numa linha (como o motivo), cortado em `ATENDIMENTO_TEMA_MAX`; fora de texto ou vazio, sem a chave. */
+function temaOf(value: unknown): { tema?: string } {
+  const tema = typeof value === 'string' ? oneLine(value).slice(0, ATENDIMENTO_TEMA_MAX).trim() : ''
+  return tema ? { tema } : {}
+}
+
 /** O JSON único pedido (puro ou numa cerca de código); qualquer outra coisa é `null`. */
 export function parseReplyDecision(raw: string): ReplyDecision | null {
   let text = raw.trim()
@@ -179,12 +190,12 @@ export function parseReplyDecision(raw: string): ReplyDecision | null {
     if (typeof value['texto'] !== 'string') return null
     const texto = value['texto'].trim()
     if (!texto || texto.length > REPLY_TEXT_MAX) return null
-    return { acao: 'responder', texto }
+    return { acao: 'responder', texto, ...temaOf(value['tema']) }
   }
   if (value['acao'] === 'passar') {
     if (typeof value['motivo'] !== 'string') return null
     const motivo = oneLine(value['motivo']).slice(0, ATENDIMENTO_REASON_MAX).trim()
-    return { acao: 'passar', motivo: motivo || 'o agente passou a conversa' }
+    return { acao: 'passar', motivo: motivo || 'o agente passou a conversa', ...temaOf(value['tema']) }
   }
   return null
 }

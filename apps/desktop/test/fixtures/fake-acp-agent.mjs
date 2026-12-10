@@ -99,7 +99,8 @@
 //   tamanho de cada imagem e quantos rótulos "[imagem anexada N]" vieram antes delas (nunca os bytes). O `initialize`
 //   anuncia `promptCapabilities.image` (só esse caminho manda imagem).
 //   Contrato 208: com "SMOKE-RITMO-LONGA" numa linha "(pendente)" da conversa, a resposta de dois parágrafos do smoke do
-//   ritmo (a mesma do `fake-claude.mjs`), antes da confirmação de sempre.
+//   ritmo (a mesma do `fake-claude.mjs`), antes da confirmação de sempre. Contrato 229: toda decisão leva o `tema` fixo
+//   "Assunto de teste".
 // - "SMOKE-JEITO" num pedido do chat (contrato 217, o "Pedir agora" de um agente com Jeito): responde só se a instrução de
 //   sistema da sessão traz o bloco `<jeito_do_agente>` ("Jeito no sistema: sim." ou "não."), sem ferramenta.
 // - "quais arquivos estão na pasta" (contrato 117), em qualquer chat (o agente das Automações também): responde com os nomes
@@ -1256,7 +1257,8 @@ export function fakeAcpAgent({ log = () => undefined, pause = 300, mcpStatus = n
         const contact = /<contato>([^<]*)<\/contato>/.exec(content)?.[1]?.trim().split(' ')[0] || 'tudo bem'
         // Contrato 208: "SMOKE-RITMO-LONGA" numa mensagem pendente recebe a resposta de dois parágrafos do smoke do ritmo.
         const texto = RITMO_LONGA_PENDENTE.test(content) ? ritmoLonga(contact) : images.length > 0 ? `Recebi a imagem, ${contact}! Já anotei aqui.` : `Recebido, ${contact}! Já anotei aqui.`
-        await say(JSON.stringify({ acao: 'responder', texto }))
+        // Contrato 229: o tema fixo, como o `fake-claude.mjs`.
+        await say(JSON.stringify({ acao: 'responder', texto, tema: 'Assunto de teste' }))
         await update({ sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: 0.0003, currency: 'USD' }, _meta: { '_claude/model': modelId } })
         return { stopReason: 'end_turn', usage: { totalTokens: Math.ceil(content.length / 4) + 20, inputTokens: Math.ceil(content.length / 4), outputTokens: 20 } }
       }
