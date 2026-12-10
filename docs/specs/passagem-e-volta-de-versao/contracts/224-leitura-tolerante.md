@@ -39,3 +39,14 @@ Constituição: `CLAUDE.md` do usuário e o do projeto. Prevalecem sobre este co
 
 ## Relatório final
 Arquivos alterados; a lista dos esquemas que ganharam variante de disco e dos que ficaram estritos; como a checagem de tipo de `Agent` ficou; resultado de cada gate com a contagem de testes. Não commitar.
+
+## Adendo 1 (10/12/2026) — devolução única da revisão cega
+
+Regra que faltou no contrato e passa a valer: **chave desconhecida vive só dentro do store, para a regravação. Tudo o que o store entrega ao resto do app (listas, itens, estado) tem só as chaves conhecidas.** Sem isso, o objeto lido do disco carrega a chave a mais até um esquema de entrada estrito, que recusa.
+
+- **B1 (CA2).** `src/main/agents/store.ts`: `list` e `get` devolvem o agente sem as chaves desconhecidas (no topo, no escopo e na saída); o objeto completo fica só no que o `write` regrava. Novo **CA9**: dado um `agents.json` com um agente com `futuro` no topo, no escopo e na saída, `agentInputSchema.safeParse({ ...agenteListado })` (o que a tela faz ao editar, duplicar e testar) passa; depois de salvar essa edição o agente continua na lista; e um agente **não** editado continua com as três chaves no arquivo e no espelho. O teste do CA2 deixa de retirar a chave à mão.
+- **B2.** `src/main/whatsapp/atendimento/store.ts`: `state()` (e o que mais sair do store) devolve agentes e vínculos sem as chaves desconhecidas, inclusive dentro dos horários; as chaves continuam voltando ao arquivo nos itens não editados. Novo **CA10**: dado um `atendimento.json` com chave desconhecida num vínculo e nos horários dele, `atendimentoBindingInputSchema.safeParse({ ...atendimentoBindingInputDe(vinculoDoEstado), enabled: false })` passa; salvar **outro** vínculo mantém as chaves desse no arquivo.
+- **B3.** `src/main/chat/store.ts`: `get` e `list` entregam a conversa com o escopo só com as chaves conhecidas; a regravação continua preservando a chave desconhecida do escopo. Novo **CA11**: dada uma conversa com chave desconhecida no escopo, o escopo devolvido pelo store passa em `chatScopeSchema` (o estrito de `chat/service.ts`), e depois de uma mutação a chave continua no arquivo.
+- **Varredura.** Confira se há outro objeto lido do disco por estes três stores que o renderer ou `src/main/chat/actions.ts` devolvem a um esquema de entrada estrito (cartões, mensagens, o agente do atendimento ao editar). Onde houver, aplique a mesma regra e diga no relatório; onde não houver, diga que conferiu.
+- **Opcional barato.** Em `chatScopeFileSchema`, trocar `key in chatScopeFields` por `Object.hasOwn`.
+- Continuam valendo: renderer e `src/main/recuperacao/` intocados; `src/shared/atendimento.ts` só entra se for o único jeito de cumprir o B2, e nesse caso diga por quê. As duas asserções de teste de cartão que você mudou (`assistant-atendimento.test.ts` e `assistant-atendimento-conversa.test.ts`) foram conferidas pela revisão como seguras e ficam.
