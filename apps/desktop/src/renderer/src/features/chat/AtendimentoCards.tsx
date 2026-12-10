@@ -4,16 +4,19 @@
 // desmarcada, nunca vem do main e volta a desmarcada quando o modo volta a Rascunho. Nada grava sem o clique, pelo
 // `scribe:chat-action-atendimento`, que confere tudo de novo no main.
 import { Bot, Check, TriangleAlert } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import type { AtendimentoConversaAcao, ChatActionAtendimentoConversa, ChatActionRef } from '@shared/assistant'
 import type { AtendimentoMode } from '@shared/atendimento'
+import { isCharacterId } from '@shared/personagens'
 import { ROUTE_PATHS, settingsPath, WHATSAPP_RITMO_ANCHOR, type WhatsAppNavigationState } from '@shared/routes'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
 import { Segmented } from '../../design/Segmented'
 import { Switch } from '../../design/Switch'
 import { useSettings } from '../../app/settingsStore'
+import { AgentAvatar } from '../agents/AgentAvatar'
+import { useAtendimento } from '../atendimento/atendimentoStore'
 import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO, riscoLinhas } from '../atendimento/riscoTextos'
 import { aceiteAposMudanca, ATENDIMENTO_CONVERSA_COM_MODO, atendimentoConversaPedido, hojeDepoisTexto, opcoesTexto, podeConfirmar, riscoDoCartao, ritmoLinha, type AtendimentoEscolha } from './atendimentoCard'
 import { CARD, CardError, DismissButton, Outcome } from './ActionCards'
@@ -155,12 +158,22 @@ const CONVERSA_CARD_ERRORS: Record<string, string> = {
   invalid: 'Não foi possível salvar o atendimento. Tente de novo.',
 }
 
-/** Uma linha "Hoje"/"Depois": o rótulo numa coluna e o valor (cinza quando não há atendimento). */
-function HojeDepoisLinha({ campo, rotulo, valor }: { campo: 'hoje' | 'depois'; rotulo: string; valor: string }) {
+/**
+ * Uma linha "Hoje"/"Depois": o rótulo numa coluna e o valor (cinza quando não há atendimento). Contrato 214 (R8): com o
+ * agente da linha achado no atendimento e com personagem, o rosto em 20 px antes do valor; senão, nada.
+ */
+function HojeDepoisLinha({ campo, rotulo, valor, agentId }: { campo: 'hoje' | 'depois'; rotulo: string; valor: string; agentId: string | null }) {
+  const character = useAtendimento((store) => (agentId ? store.state?.agents.find((agent) => agent.id === agentId)?.character : undefined))
+  const semAtendimento = valor === 'sem atendimento'
   return (
     <p {...{ [`data-atendimento-${campo}`]: '' }} className="text-13 leading-5">
       <span className="inline-block w-[52px] text-12 font-medium text-text-muted">{rotulo}:</span>{' '}
-      <span className={valor === 'sem atendimento' ? 'text-text-muted' : 'text-text'}>{valor}</span>
+      {!semAtendimento && isCharacterId(character) && (
+        <span className="mr-1.5 inline-flex align-top">
+          <AgentAvatar key={character} size={20} character={character} fallback={{ kind: 'atendimento' }} decorative />
+        </span>
+      )}
+      <span className={semAtendimento ? 'text-text-muted' : 'text-text'}>{valor}</span>
     </p>
   )
 }
@@ -187,6 +200,11 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
   const comModo = ATENDIMENTO_CONVERSA_COM_MODO.has(action.acao)
   const { hoje, depois } = hojeDepoisTexto(action, escolha.modo, new Date())
   const pode = podeConfirmar(action, escolha)
+  // Contrato 214: os personagens das linhas "Hoje" e "Depois" vêm do atendimento; fora do WhatsApp ele pode não ter sido lido.
+  const atendimentoLido = useAtendimento((store) => store.loaded)
+  useEffect(() => {
+    if (!atendimentoLido) void useAtendimento.getState().load()
+  }, [atendimentoLido])
 
   const confirm = async (): Promise<void> => {
     const pedido = atendimentoConversaPedido(action, escolha)
@@ -210,8 +228,8 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
       {proposed ? (
         <div className="flex flex-col gap-2 pl-[22px]">
           <div className="flex flex-col gap-0.5">
-            <HojeDepoisLinha campo="hoje" rotulo="Hoje" valor={hoje} />
-            <HojeDepoisLinha campo="depois" rotulo="Depois" valor={depois} />
+            <HojeDepoisLinha campo="hoje" rotulo="Hoje" valor={hoje} agentId={action.hoje?.agentId ?? null} />
+            <HojeDepoisLinha campo="depois" rotulo="Depois" valor={depois} agentId={action.agente?.id ?? action.hoje?.agentId ?? null} />
           </div>
           {comModo && <AtendimentoModoCampos chatId={action.chat.id} escolha={escolha} opcoes={action.opcoes} disabled={busy} onChange={setEscolha} />}
           {action.error && <CardError text={action.error} />}

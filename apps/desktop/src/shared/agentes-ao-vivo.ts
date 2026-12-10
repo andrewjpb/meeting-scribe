@@ -3,6 +3,7 @@
 // monta os fatos (`main/agents/live.ts`); o renderer chama a visão de novo a cada 30 s para os textos relativos. Sem
 // Node e sem zod. Nenhum texto de mensagem entra aqui: só ids de conversa, horários, contagens e o motivo curto da
 // passagem (o mesmo do histórico do atendimento).
+import { ATENDIMENTO_MOTIVO_DETALHE } from './atendimento'
 import { dayKey, wallTime } from './automations'
 
 export type PoseAoVivo = 'padrao' | 'trabalhando' | 'pausado' | 'chamando'
@@ -97,6 +98,12 @@ const instante = (iso: string | null): number | null => {
 
 const plural = (n: number, um: string, varios: string): string => (n === 1 ? um : varios)
 
+/** Contrato 212 (adendo 1, A3): o fim do texto do histórico que o cartão não repete. */
+const PASSEI = ': passei a conversa para você'
+
+/** Os motivos de lista (limite e silêncio, `ATENDIMENTO_MOTIVO_DETALHE`) no cartão: "Limite do dia atingido". */
+const MOTIVO_CURTO: ReadonlyMap<string, string> = new Map(Object.values(ATENDIMENTO_MOTIVO_DETALHE).map((texto) => [texto, texto.endsWith(PASSEI) ? texto.slice(0, -PASSEI.length) : texto]))
+
 const conversas = (n: number): string => `atendendo ${n} ${plural(n, 'conversa', 'conversas')}`
 
 /** O resumo de hoje sem os zeros; tudo zero, a lista vazia (a tela escreve "nada ainda"). */
@@ -148,8 +155,13 @@ export function visaoAtendimento(f: FatosAtendimento, agora: number, fuso: strin
   const passada = f.passadas[0]
   if (passada !== undefined) {
     const em = instante(passada.em)
+    const nome = nomeDaConversa(passada.chatId)
+    // Motivo de lista: "Marina Alves · Limite do dia atingido"; o texto livre do modelo segue o nome ("Marina Alves pediu
+    // pagamento", quadro 09).
+    const curto = passada.motivo === null ? undefined : MOTIVO_CURTO.get(passada.motivo)
+    if (curto !== undefined) return { estado: 'chamando', pose: 'chamando', rotulo: 'Passou para você', detalhe: atendendo, ultima: `${nome} · ${curto}`, hoje }
     const depois = passada.motivo ?? (em === null ? '' : quandoAtividade(em, agora, fuso))
-    return { estado: 'chamando', pose: 'chamando', rotulo: 'Passou para você', detalhe: atendendo, ultima: `${nomeDaConversa(passada.chatId)} ${depois}`.trim(), hoje }
+    return { estado: 'chamando', pose: 'chamando', rotulo: 'Passou para você', detalhe: atendendo, ultima: `${nome} ${depois}`.trim(), hoje }
   }
   const resposta = instante(f.ultimaRespostaEm)
   const ultima = resposta === null ? 'Ainda não respondeu' : `Respondeu ${quandoAtividade(resposta, agora, fuso)}`

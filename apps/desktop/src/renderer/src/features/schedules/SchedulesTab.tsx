@@ -18,6 +18,7 @@ import { QUIET_BUTTON } from '../chat/ChatMessages'
 import type { ChatMeetings } from '../chat/useChatMeetings'
 import { useAutomations } from '../agents/automationsStore'
 import { useChat } from '../chat/chatStore'
+import { AgenteColuna } from './RunsTab'
 import { blankTask, TaskForm } from './TaskForm'
 
 const inputOf = (task: ScheduledTask): TaskInput => ({
@@ -176,7 +177,9 @@ function TaskRow({ task, agentName, onEdit, onDuplicate }: { task: ScheduledTask
           </p>
         )}
       </td>
-      <td className="py-1.5 pr-4 text-text-muted">{agentName}</td>
+      <td className="py-1.5 pr-4 text-text-muted">
+        <AgenteColuna agentId={task.agentId || null} name={agentName} />
+      </td>
       <td data-task-when className="py-1.5 pr-4 text-text tabular">
         {scheduleLine(task)}
       </td>
