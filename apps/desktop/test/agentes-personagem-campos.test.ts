@@ -2,13 +2,14 @@
 // tipos de agente. Gravar e reler, a lista fechada no pedido (fora dela, `invalid` e nada gravado), o arquivo da 0.31.0
 // lido igual (sem os campos e sem ir para `.corrupt`), a triagem pelo modelo com o tamanduá, o personagem fora de tudo
 // que vai ao modelo e ao WhatsApp, e o Jeito que não muda o que o agente pode fazer (adendo 1, A1 e A2).
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AcpOpenResult, AcpSessionRequest } from '../src/main/acp/agent'
 import type { ChatEngine } from '../src/main/acp/chat'
-import { AGENTS_FILE, createFileAgentsStore } from '../src/main/agents/store'
+import { AGENTS_ESPELHO_FILE, AGENTS_FILE, createFileAgentsStore } from '../src/main/agents/store'
 import { agentSystemPrompt, createAgentRunner, type AgentRunRequest, type AgentRunTools } from '../src/main/schedules/runner'
 import { createAutomationsService } from '../src/main/schedules/service'
 import { createFileRunsStore, createFileSchedulesStore } from '../src/main/schedules/store'
@@ -433,5 +434,43 @@ describe('o Jeito é estilo e não muda o que o agente pode fazer (adendo 1, A2)
     })
     expect(systemPrompt.indexOf('Regras fixas:')).toBeGreaterThan(systemPrompt.indexOf(ORDEM))
     for (const regra of REPLY_FIXED_RULES) expect(systemPrompt).toContain(regra)
+  })
+})
+
+describe('o espelho do agents.json (contrato 222, CA1 e CA11)', () => {
+  it('CA1: salvar grava `agents.espelho.json` em 0600, com o resumo dos bytes do `agents.json` e a mesma lista', async () => {
+    const dir = tempDir()
+    semExemplos(dir)
+    const store = agentsStore(dir)
+    expect((await store.save({ ...pedidoValido, character: 'pesquisa', fromTemplate: 'pesquisa', tone: 'Direto.' })).ok).toBe(true)
+    expect((await store.save({ ...pedidoValido, name: 'Outro' })).ok).toBe(true)
+    const espelhoPath = join(dir, AGENTS_ESPELHO_FILE)
+    expect(statSync(espelhoPath).mode & 0o777).toBe(0o600)
+    const espelho = JSON.parse(readFileSync(espelhoPath, 'utf8')) as { version: number; sha256: string; gravadoEm: string; agents: unknown[] }
+    expect(espelho.version).toBe(1)
+    expect(espelho.gravadoEm).toBe(AT)
+    expect(espelho.sha256).toBe(createHash('sha256').update(readFileSync(join(dir, AGENTS_FILE))).digest('hex'))
+    expect(espelho.agents).toEqual(agentsNoDisco(dir))
+    expect(espelho.agents).toHaveLength(2)
+    expect(readdirSync(dir).filter((name) => name.includes('.tmp-'))).toEqual([])
+  })
+
+  it('CA11: com o espelho impossível de gravar, salvar termina com sucesso e o `agents.json` fica gravado', async () => {
+    const dir = tempDir()
+    semExemplos(dir)
+    // Uma pasta no lugar do espelho: o `rename` do temporário falha.
+    mkdirSync(join(dir, AGENTS_ESPELHO_FILE))
+    const aviso = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const store = agentsStore(dir)
+      const salvo = await store.save(pedidoValido)
+      expect(salvo.ok).toBe(true)
+      expect(agentsNoDisco(dir).map((agent) => agent.name)).toEqual([pedidoValido.name])
+      expect(await agentsStore(dir).list()).toHaveLength(1)
+      expect(aviso).toHaveBeenCalled()
+      expect(readdirSync(dir).filter((name) => name.includes('.tmp-'))).toEqual([])
+    } finally {
+      aviso.mockRestore()
+    }
   })
 })
