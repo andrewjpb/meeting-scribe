@@ -4,6 +4,7 @@
 // Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
 // Contrato 216: "Agentes prontos" antes de "Novo agente" abre a galeria no lugar da lista; a faixa da instalação nova.
 // Contrato 225: a faixa da recuperação na volta de versão, acima da faixa dos prontos.
+// Contrato 235: o histórico lê os atendimentos sozinho (ao montar e a cada mudança); a aba não lê mais o log antigo.
 import { Copy, LayoutGrid, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { AtendimentoAgent, AtendimentoAgentInput, AtendimentoBinding } from '@shared/atendimento'
@@ -58,7 +59,6 @@ export function AtendimentoTab() {
   useEffect(() => {
     void useAoVivo.getState().carregar()
     void useAtendimento.getState().load()
-    void useAtendimento.getState().loadLog()
     void useFaixaProntos.getState().carregar()
     void useFaixaRecuperacao.getState().carregar()
     // Como o formulário, a galeria não fica aberta ao sair da aba.
@@ -72,7 +72,7 @@ export function AtendimentoTab() {
     useGaleriaProntos.getState().focoDevolvido()
   }, [devolverFoco, galeria])
 
-  // Os nomes das conversas do histórico vêm da lista do WhatsApp; sem ela, aparece o número.
+  // Os nomes das pessoas do histórico vêm da lista do WhatsApp; sem ela, aparece o número.
   useEffect(() => {
     if (!chatsLoaded) void useWhatsApp.getState().loadChats()
   }, [chatsLoaded])
