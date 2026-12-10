@@ -60,3 +60,12 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Relatório final
 Arquivos alterados; o nome do ícone usado; a contagem nova de canais bloqueados; resultado de cada gate com a contagem de testes. Não commitar.
+
+## Adendo 1 (10/12/2026) — correção do contrato, antes da revisão
+
+O contrato errou a conta: disse "286 passa a 287", o que só fecha se o canal de leitura ficar liberado com o app bloqueado. Não é essa a intenção. Vale o molde da faixa dos prontos, em que **os dois** canais são recusados com o app bloqueado.
+
+- `scribe:recuperacao-estado` e `scribe:recuperacao-faixa-fechar` ficam os dois como `'refused'` em `WHEN_LOCKED`. Nenhum canal de dado de funcionalidade entra na lista do que passa com o app bloqueado. A contagem de canais recusados passa a **288**. Onde este contrato diz 287 (Superfície e CA7), leia 288.
+- `test/lock-ipc.test.ts`: `scribe:recuperacao-estado` sai de `ALLOWED`; a contagem conferida é 288; o caso do 225 confere também que `scribe:recuperacao-estado` é recusado com o app bloqueado.
+- Nome acessível do botão X: "Fechar o aviso", igual ao da `FaixaProntos` e ao desenho aprovado (o corpo do contrato dizia "Fechar aviso").
+- `src/main/smoke.ts` continua sem mudança, já que a conferência do smoke calcula a contagem a partir de `WHEN_LOCKED`.
