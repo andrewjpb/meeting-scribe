@@ -4,7 +4,8 @@
 // é lido aqui, com o `chatId` (a leitura da aba das Automações tem o filtro dela e não é tocada). Contrato 152: a opção
 // "Ler imagens e áudios desta pessoa", com as notas que dependem do modo, da conexão com o Claude e do interruptor geral.
 // Contrato 206: no lugar de "Responder depois de", o interruptor "Usar o ritmo padrão" com o atraso próprio em segundos
-// ou minutos.
+// ou minutos. Contrato 234: "Atendendo desde…" no lugar de "N respostas hoje" e a seção "Atendimentos desta conversa"
+// (`AtendimentosDaConversa`), depois dos avisos e antes das opções do agente.
 import { Bot, ImageOff, Info, Pause, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
@@ -25,8 +26,9 @@ import { AREA_CLASS } from '../agents/parts'
 import { useAutomations } from '../agents/automationsStore'
 import { useAtendimentoNow } from './AtendimentoBadge'
 import { AtendimentoRisk } from './AtendimentoRisk'
+import { AtendimentosDaConversa, textoAtendendoDesde } from './AtendimentosDaConversa'
 import { useAtendimento } from './atendimentoStore'
-import { bindingDraft, bindingInput, bindingProblems, DEFAULT_PICKED_HOURS, pausedNow, repliesToday, untilLabel, type AtrasoUnidade, type BindingDraft } from './status'
+import { bindingDraft, bindingInput, bindingProblems, DEFAULT_PICKED_HOURS, pausedNow, untilLabel, type AtrasoUnidade, type BindingDraft } from './status'
 
 const EMPTY_LOG: readonly AtendimentoLogEntry[] = []
 const SAVE_FAILURE = 'Não foi possível salvar.'
@@ -210,12 +212,10 @@ function DelayRow({
 
 interface AtendimentoPanelProps {
   chat: WhatsAppChat
-  /** O histórico da conversa (`useAtendimentoChatLog`), para "N respostas hoje". */
-  log: readonly AtendimentoLogEntry[]
   onClose: () => void
 }
 
-export function AtendimentoPanel({ chat, log, onClose }: AtendimentoPanelProps) {
+export function AtendimentoPanel({ chat, onClose }: AtendimentoPanelProps) {
   const loaded = useAtendimento((state) => state.loaded)
   const state = useAtendimento((state) => state.state)
   const navigate = useNavigate()
@@ -254,13 +254,13 @@ export function AtendimentoPanel({ chat, log, onClose }: AtendimentoPanelProps) 
         </div>
       ) : (
         // Trocar de conversa recomeça o formulário com os dados da nova.
-        <BindingForm key={chat.id} chat={chat} log={log} />
+        <BindingForm key={chat.id} chat={chat} />
       )}
     </aside>
   )
 }
 
-function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly AtendimentoLogEntry[] }) {
+function BindingForm({ chat }: { chat: WhatsAppChat }) {
   const state = useAtendimento((store) => store.state)
   const navigate = useNavigate()
   // O interruptor geral (`assistant.media`) e a conexão com o Claude decidem o que a opção de mídia mostra.
@@ -351,7 +351,8 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
 
   if (view === 'risk') return <AtendimentoRisk draft={draft} busy={busy} onAccept={() => void accept()} onCancel={() => setView('form')} />
 
-  const replies = binding ? repliesToday(log, chat.id, now) : null
+  // Contrato 234 (R6): do vínculo salvo, não do rascunho; ligado antes da data existir, nenhuma dica.
+  const desde = textoAtendendoDesde(binding)
   const paused = binding && pausedNow(binding, now) && binding.pausedUntil ? untilLabel(binding.pausedUntil, now) : null
   // Contrato 206: logo abaixo do atraso próprio (mockup 05); com o ritmo padrão, no fim do formulário (mockup 04).
   const limites = (
@@ -383,9 +384,9 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
           onChange={(enabled) => patch({ enabled })}
           action="atendimento-binding-enabled"
           hint={
-            replies !== null && (
-              <p data-atendimento-replies-today className="text-12 text-text-muted tabular">
-                {replies === 1 ? '1 resposta hoje' : `${replies} respostas hoje`}
+            desde && (
+              <p data-atendimento-desde className="text-12 text-pretty text-text-muted tabular">
+                {desde}
               </p>
             )
           }
@@ -411,6 +412,7 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
         <Note id="atendimento-app-open" icon={Info} layout="stacked">
           Só responde com o app aberto e o Mac acordado.
         </Note>
+        {binding && <AtendimentosDaConversa chatId={chat.id} nome={chat.name} />}
 
         <Group label="Agente" htmlFor={ids.agent}>
           <div className="flex items-center gap-2 [&>select]:w-full [&>select]:min-w-0">
