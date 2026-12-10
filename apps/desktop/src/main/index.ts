@@ -142,6 +142,7 @@ import { BRIDGE_FAKE_FILE, BRIDGE_FILES, nodeExec, PYTHON_CANDIDATES, WHATSAPP_D
 import { createWhatsAppFiles, quarantineValue, type WhatsAppFiles } from './whatsapp/files'
 import { INSTALL_TEST_ENV, runInstallTest } from './whatsapp/install-test'
 import { createAtendimentoLog, type AtendimentoLog } from './whatsapp/atendimento/log'
+import { createAcompanhamento } from './whatsapp/atendimento/acompanhamento'
 import { createAtendimentosRegistro, listarAtendimentosPedido, type AtendimentosRegistro } from './whatsapp/atendimento/registro'
 import { generateReply } from './whatsapp/atendimento/reply'
 import { createAtendimentoService, type AtendimentoService } from './whatsapp/atendimento/service'
@@ -1650,6 +1651,8 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
   const atendimentoLog = createAtendimentoLog({ dir: join(userData, WHATSAPP_DIR) })
   // Contrato 228: o registro dos atendimentos; o histórico antigo entra na lista como as linhas anteriores ao registro.
   const atendimentosRegistro = createAtendimentosRegistro({ dir: join(userData, WHATSAPP_DIR), antigas: () => atendimentoLog.read() })
+  // Contrato 233: o acompanhamento transforma os avisos do serviço em atendimentos gravados nesse registro.
+  const acompanhamento = createAcompanhamento({ registro: atendimentosRegistro, ...devLog })
   // Contrato 141: o serviço do atendimento. A autoridade da prova de envio do agente nasce aqui e vai só para ele; o
   // motor é o do contrato 139, com o `claude` encontrado (como o rascunho). A passagem para o dono notifica pelo mesmo
   // mecanismo das mensagens do WhatsApp; o aviso às janelas só sai com o app desbloqueado.
@@ -1700,6 +1703,7 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
     timeScale: smoke ? ATENDIMENTO_SMOKE_TIME_SCALE : 1,
     // Contrato 204: o ritmo padrão das Configurações, lido a cada mensagem e a cada passo.
     ritmo: async () => (await settings.get()).whatsappRitmo,
+    acompanhamento,
     ...devLog,
   })
   atendimentoRef.current = atendimentoService

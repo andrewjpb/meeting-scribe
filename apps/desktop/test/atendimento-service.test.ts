@@ -8,6 +8,8 @@ import { join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createVault } from '../src/main/accounts/vault'
 import { memorySafeStorage } from '../src/main/secrets'
+import { createAcompanhamento } from '../src/main/whatsapp/atendimento/acompanhamento'
+import type { AtendimentosRegistro } from '../src/main/whatsapp/atendimento/registro'
 import type { ReplyInput, ReplyOutcome } from '../src/main/whatsapp/atendimento/reply'
 import { typingMs } from '../src/main/whatsapp/atendimento/ritmo'
 import { createAtendimentoScheduler, type AtendimentoScheduler, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
@@ -15,7 +17,7 @@ import { createAtendimentoService, type AtendimentoNotice } from '../src/main/wh
 import { createBridgeClient } from '../src/main/whatsapp/client'
 import { AGENT_PROOF_TTL_MS, createAgentSendAuthority, spendAgentSendProof, type AgentSendAuthority, type AgentSendProof } from '../src/main/whatsapp/send-guard'
 import { createWhatsAppService } from '../src/main/whatsapp/service'
-import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES, type AtendimentoAgent, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../src/shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES, type Atendimento, type AtendimentoAgent, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../src/shared/atendimento'
 import { INVOKE_CHANNELS, MAIN_EVENT_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 import type { WhatsAppMediaResult, WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult, WhatsAppTranscribeResult } from '../src/shared/whatsapp'
 import { WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../src/shared/whatsapp-ritmo'
@@ -29,6 +31,9 @@ const START = new Date(2026, 10, 23, 10, 0).getTime()
 const CLICK = '11111111-2222-4333-8444-555555555555'
 const SEGREDO = 'INSTRUCOES-SECRETAS: nunca fale de preço'
 const TEXTO_CONTATO = 'Oi, quanto custa o plano anual?'
+
+/** Contrato 233: o acompanhamento dos atendimentos, como o serviço o recebe. */
+type Acompanhamento = ReturnType<typeof createAcompanhamento>
 
 /** O primeiro atendimento do estado (o teste sempre tem um). */
 const primeiro = (state: AtendimentoState): AtendimentoBinding => {
@@ -103,6 +108,8 @@ interface Options {
   timeScale?: number
   /** O sorteio (padrão 0). */
   random?: () => number
+  /** Contrato 233: o acompanhamento (espião, quebrado ou ausente). */
+  acompanhamento?: Acompanhamento
 }
 
 /** Uma chamada ao WhatsApp falso, na ordem: lida, presença e envio numa lista só (contrato 204). */
@@ -249,6 +256,7 @@ function harness(options: Options = {}) {
       }
     },
     log: (line) => logs.push(line),
+    ...(options.acompanhamento ? { acompanhamento: options.acompanhamento } : {}),
   })
 
   /** Avança o relógio disparando os temporizadores vencidos, em ordem, e deixando as promessas andarem. */
@@ -1794,6 +1802,701 @@ describe('a passagem e os estados da conversa acompanham o vínculo (contrato 22
     await bia.receive(bia.mensagem('m1'))
     await bia.advance(0)
     expect(bia.replies[0]?.firstReplyToday).toBe(false)
+  })
+})
+
+describe('o serviço avisa o acompanhamento dos atendimentos (contrato 233)', () => {
+  const CARLA = '5511955550000@s.whatsapp.net'
+  const DANI = '5511966660000@s.whatsapp.net'
+  const RESPOSTA = 'Temos sim.\n\nEntrega em 5 dias.'
+  const RAPIDO_MS = 20_000
+  /** Até o primeiro envio no Rápido: 20 s de atraso, 1,25 s de leitura e 2 s de "digitando…" (como no 204). */
+  const ATE_PRIMEIRA = RAPIDO_MS + 1250 + 2000
+  const HORA = 60 * MINUTE
+  const DIA = 24 * HORA
+  const iso = (ms: number): string => new Date(ms).toISOString()
+  /** Uma mensagem fora do harness (para o `messages` falso). */
+  const msg = (id: string, extra: Partial<WhatsAppMessage> = {}): WhatsAppMessage => ({ id, chatId: ANA, author: 'Ana Souza', fromMe: false, at: START, type: 'text', text: TEXTO_CONTATO, media: null, ...extra })
+  const METODOS = ['chegou', 'aguardando', 'respondeu', 'cortou', 'propos', 'propostaEnviada', 'propostaDescartada', 'passou', 'falhou', 'cancelou', 'barrou', 'pulou', 'saiu', 'ligou'] as const satisfies readonly (keyof Acompanhamento)[]
+
+  /** Registro em memória com a interface do contrato 228. */
+  const registroEmMemoria = (): Pick<AtendimentosRegistro, 'gravar' | 'obter' | 'abertos'> => {
+    const atuais = new Map<string, Atendimento>()
+    return {
+      gravar: (atendimento) => {
+        atuais.set(atendimento.id, atendimento)
+        return Promise.resolve(true)
+      },
+      obter: (id) => Promise.resolve(atuais.get(id) ?? null),
+      abertos: (chatId) => Promise.resolve([...atuais.values()].filter((a) => a.chatId === chatId && a.respondidoEm === undefined && a.encerradoEm === undefined)),
+    }
+  }
+
+  /** O acompanhamento de verdade com um espião na frente: cada aviso (menos `aguardando`) fica em `avisos`, na ordem. */
+  function espiao() {
+    const avisos: unknown[][] = []
+    const real = createAcompanhamento({ registro: registroEmMemoria() })
+    const acompanhamento = Object.fromEntries(
+      METODOS.map((metodo) => [
+        metodo,
+        (...args: unknown[]) => {
+          if (metodo !== 'aguardando') avisos.push([metodo, ...(structuredClone(args) as unknown[])])
+          return (real[metodo] as (...a: unknown[]) => unknown)(...args)
+        },
+      ]),
+    ) as unknown as Acompanhamento
+    return { acompanhamento, avisos, de: (metodo: (typeof METODOS)[number]) => avisos.filter((aviso) => aviso[0] === metodo) }
+  }
+
+  /** Um acompanhamento em que todo método lança na hora, rejeita ou nunca resolve. */
+  const quebrado = (modo: 'lanca' | 'rejeita' | 'nunca'): Acompanhamento =>
+    Object.fromEntries(
+      METODOS.map((metodo) => [
+        metodo,
+        () => {
+          if (modo === 'lanca') throw new Error(`quebrou em ${metodo}`)
+          if (modo === 'rejeita') return Promise.reject(new Error(`rejeitou em ${metodo}`))
+          return new Promise<void>(() => undefined)
+        },
+      ]),
+    ) as unknown as Acompanhamento
+
+  /** Uma promessa que o teste resolve quando quiser. */
+  function adiada<T>() {
+    let solta: (valor: T) => void = () => undefined
+    const promessa = new Promise<T>((resolve) => {
+      solta = resolve
+    })
+    return { promessa, solta: (valor: T) => solta(valor) }
+  }
+
+  it('CA1: duas mensagens e a resposta automática: chegou 2 vezes, respondeu 1 com o tema e o "esperando" no runtime até a resposta', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, outcome: { acao: 'responder', texto: 'Oi, Ana! Já te respondo.', tema: 'preço do plano' } })
+    await h.receive(h.mensagem('m1'))
+    await h.receive(h.mensagem('m2'))
+    expect((await h.service.runtime())[ANA]?.aguardando).toEqual({ desde: iso(START), mensagens: 2 })
+    await h.advance(0)
+    expect(h.sent).toHaveLength(1)
+    expect(e.de('chegou')).toEqual([
+      ['chegou', ANA, 'ag-1', { id: 'm1', at: START }],
+      ['chegou', ANA, 'ag-1', { id: 'm2', at: START }],
+    ])
+    expect(e.de('respondeu')).toEqual([['respondeu', ANA, { tema: 'preço do plano' }]])
+    expect((await h.service.runtime())[ANA]).not.toHaveProperty('aguardando')
+    // Sem acompanhamento, o campo nem aparece.
+    const sem = harness()
+    await sem.receive(sem.mensagem('m1'))
+    expect((await sem.service.runtime())[ANA]).toEqual({ dueAt: expect.any(String) as string, draft: null, handedOffAt: null })
+    expect((await sem.service.runtime())[ANA]).not.toHaveProperty('aguardando')
+  })
+
+  it('CA2 (onIncoming agenda): chegou com o agente do vínculo e a hora da mensagem, não a do relógio', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    await h.advance(MINUTE)
+    await h.receive(h.mensagem('m1', { at: START + 30_000 }))
+    expect(e.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START + 30_000 }]])
+  })
+
+  it('CA2 (recusa disabled): pulou com motivo desligado', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { enabled: false })] })
+    await h.receive(h.mensagem('m1'))
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'desligado' }]])
+  })
+
+  it('CA2 (recusa paused-all): pulou com motivo pausa-geral', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento })
+    h.state.pausedAll = true
+    await h.receive(h.mensagem('m1'))
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'pausa-geral' }]])
+  })
+
+  it('CA2 (recusa paused): pulou com motivo pausada e ate igual ao pausedUntil do vínculo', async () => {
+    const e = espiao()
+    const ate = iso(START + 30 * MINUTE)
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { pausedUntil: ate })] })
+    await h.receive(h.mensagem('m1'))
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'pausada', ate }]])
+  })
+
+  it('CA2 (recusa out-of-hours): pulou com motivo fora-do-horario, sem limite', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { hours: { days: [0, 1, 2, 3, 4, 5, 6], start: '14:00', end: '18:00' } })] })
+    await h.receive(h.mensagem('m1'))
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'fora-do-horario' }]])
+  })
+
+  it('CA2 (recusa rate-limited): pulou com motivo limite e o limite que barrou', async () => {
+    const e = espiao()
+    const history: AtendimentoLogEntry[] = [{ at: iso(START - MINUTE), chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'antes' }]
+    const h = harness({ acompanhamento: e.acompanhamento, history, bindings: [atendimentoDe(ANA, { maxPerHour: 1 })] })
+    await h.receive(h.mensagem('m1'))
+    expect(h.history.at(-1)).toMatchObject({ action: 'rate-limited', motivo: 'conversa-hora' })
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'limite', limite: 'conversa-hora' }]])
+  })
+
+  it('CA2 (silêncio antes de agendar): pulou com fora-do-horario e limite silencio', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, ritmo: { quiet: { enabled: true, start: '09:00', end: '11:00' } } })
+    await h.receive(h.mensagem('m1'))
+    expect(h.history.at(-1)).toMatchObject({ action: 'out-of-hours', motivo: 'silencio' })
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'fora-do-horario', limite: 'silencio' }]])
+  })
+
+  it('CA2 (mensagem barrada pela idade): pulou com motivo antiga (detalhes no CA4)', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { ligadoEm: iso(START - 2 * HORA) })] })
+    await h.receive(h.mensagem('m1', { at: START - HORA }))
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START - HORA }, { motivo: 'antiga' }]])
+  })
+
+  it('CA2 (respond cancela antes da 1ª parte): current nulo, latest nulo e last nulo ou fora de auto avisam cancelou', async () => {
+    // `current` nulo: desligado antes do vencimento (sem `stateChanged`).
+    const a = espiao()
+    const h1 = harness({ acompanhamento: a.acompanhamento })
+    await h1.receive(h1.mensagem('m1'))
+    primeiro(h1.state).enabled = false
+    await h1.advance(0)
+    expect(h1.actions()).toEqual(['cancelled'])
+    expect(a.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START }], ['cancelou', ANA]])
+    // `latest` nulo: desligado enquanto o motor pensava.
+    const b = espiao()
+    const box: { state?: AtendimentoState } = {}
+    const h2 = harness({
+      acompanhamento: b.acompanhamento,
+      outcome: () => {
+        if (box.state) primeiro(box.state).enabled = false
+        return { acao: 'responder', texto: 'Oi' }
+      },
+    })
+    box.state = h2.state
+    await h2.receive(h2.mensagem('m1'))
+    await h2.advance(0)
+    expect(h2.actions()).toEqual(['cancelled'])
+    expect(b.de('cancelou')).toEqual([['cancelou', ANA]])
+    // `last` fora de auto: trocado para rascunho durante o "digitando…".
+    const c = espiao()
+    const h3 = harness({ ...NO_TEMPO, acompanhamento: c.acompanhamento, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'proprio' })] })
+    await h3.receive(h3.mensagem('m1'))
+    await h3.advance(PISO_MS)
+    primeiro(h3.state).mode = 'draft'
+    await h3.advance(12_000)
+    expect(h3.actions()).toEqual(['cancelled'])
+    expect(c.de('cancelou')).toEqual([['cancelou', ANA]])
+  })
+
+  it('CA2 (respond handOff handed-off): passou com o motivo e o tema só quando veio do modelo', async () => {
+    const com = espiao()
+    const h1 = harness({ acompanhamento: com.acompanhamento, outcome: { acao: 'passar', motivo: 'pediu desconto', tema: 'desconto' } })
+    await h1.receive(h1.mensagem('m1'))
+    await h1.advance(0)
+    expect(com.de('passou')).toEqual([['passou', ANA, { detalhe: 'pediu desconto', tema: 'desconto' }]])
+    // Passagem do próprio serviço (mídia sem a função ligada não chega aqui; aqui, a mídia que não dá para preparar).
+    const sem = espiao()
+    const h2 = harness({
+      acompanhamento: sem.acompanhamento,
+      bindings: [atendimentoDe(ANA, { media: true })],
+      mediaEnabled: true,
+      messages: () => [msg('v1', { type: 'video', text: '' })],
+    })
+    await h2.receive(h2.mensagem('v1', { type: 'video', text: '' }))
+    await h2.advance(0)
+    expect(h2.actions()).toEqual(['handed-off'])
+    expect(sem.de('passou')).toEqual([['passou', ANA, { detalhe: h2.history[0]?.reason }]])
+  })
+
+  it('CA2 (respond handOff failed e "conversa sem envio do agente"): falhou com o detalhe', async () => {
+    const motor = espiao()
+    const h1 = harness({ acompanhamento: motor.acompanhamento, outcome: { acao: 'falhou', motivo: 'o Claude não respondeu a tempo' } })
+    await h1.receive(h1.mensagem('m1'))
+    await h1.advance(0)
+    expect(motor.de('falhou')).toEqual([['falhou', ANA, { detalhe: 'o Claude não respondeu a tempo' }]])
+    // A leitura da conversa falhando.
+    const leitura = espiao()
+    const h2 = harness({
+      acompanhamento: leitura.acompanhamento,
+      messages: () => {
+        throw new Error('sem conversa')
+      },
+    })
+    await h2.receive(h2.mensagem('m1'))
+    await h2.advance(0)
+    expect(leitura.de('falhou')).toEqual([['falhou', ANA, { detalhe: 'não deu para ler a conversa' }]])
+    // O envio da 1ª parte falhando.
+    const envio = espiao()
+    const h3 = harness({ acompanhamento: envio.acompanhamento, agentSend: () => Promise.resolve({ ok: false, error: 'failed' }) })
+    await h3.receive(h3.mensagem('m1'))
+    await h3.advance(0)
+    expect(envio.de('falhou')).toEqual([['falhou', ANA, { detalhe: 'o envio pelo WhatsApp falhou' }]])
+    // O "respondeu" só é avisado depois de o envio dar certo.
+    expect(envio.de('respondeu')).toEqual([])
+    // Sem a prova do agente: a linha `failed` sem notificação.
+    const SEM_ENVIO = 'conversa-sem-arroba'
+    const prova = espiao()
+    const h4 = harness({ acompanhamento: prova.acompanhamento, bindings: [atendimentoDe(SEM_ENVIO)] })
+    await h4.receive(h4.mensagem('m1', { chatId: SEM_ENVIO }))
+    await h4.advance(0)
+    expect(h4.history.map((entry) => [entry.action, entry.reason])).toEqual([['failed', 'conversa sem envio do agente']])
+    expect(h4.notices).toEqual([])
+    expect(prova.de('falhou')).toEqual([['falhou', SEM_ENVIO, { detalhe: 'conversa sem envio do agente' }]])
+  })
+
+  it('CA2 (respond draft): propos com o tema', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { mode: 'draft' })], outcome: { acao: 'responder', texto: 'Proposta', tema: 'orçamento' } })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(0)
+    expect(h.actions()).toEqual(['drafted'])
+    expect(e.de('propos')).toEqual([['propos', ANA, { tema: 'orçamento' }]])
+  })
+
+  it('CA2 (respond barrier antes da 1ª parte): barrou com o mesmo mapeamento (silêncio e limite)', async () => {
+    const silencio = espiao()
+    const h1 = harness({ acompanhamento: silencio.acompanhamento })
+    await h1.receive(h1.mensagem('m1'))
+    h1.ritmo.quiet = { enabled: true, start: '09:00', end: '11:00' }
+    await h1.advance(0)
+    expect(h1.history.at(-1)).toMatchObject({ action: 'out-of-hours', motivo: 'silencio' })
+    expect(silencio.de('barrou')).toEqual([['barrou', ANA, { motivo: 'fora-do-horario', limite: 'silencio' }]])
+    const limite = espiao()
+    const h2 = harness({ acompanhamento: limite.acompanhamento, bindings: [atendimentoDe(ANA, { maxPerHour: 1 })] })
+    await h2.receive(h2.mensagem('m1'))
+    h2.scheduler()?.recordSent(ANA)
+    await h2.advance(0)
+    expect(h2.history.at(-1)).toMatchObject({ action: 'rate-limited', motivo: 'conversa-hora' })
+    expect(limite.de('barrou')).toEqual([['barrou', ANA, { motivo: 'limite', limite: 'conversa-hora' }]])
+  })
+
+  it('CA2 (respond 1ª parte enviada): respondeu uma vez só, mesmo com duas partes (sent-part não avisa)', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, ritmo: { split: true }, outcome: { acao: 'responder', texto: RESPOSTA } })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(MINUTE)
+    expect(h.actions()).toEqual(['sent', 'sent-part'])
+    expect(e.avisos).toEqual([
+      ['chegou', ANA, 'ag-1', { id: 'm1', at: START }],
+      ['respondeu', ANA, {}],
+    ])
+  })
+
+  it('CA2 (laço das partes cortado): cortou pelo contato e pelo dono, com uma parte saindo ou entre as partes', async () => {
+    // Com a 1ª parte saindo: a pessoa escreve; a parte sai e o resto não.
+    const sair = async (quem: 'contato' | 'dono') => {
+      const e = espiao()
+      const envio = adiada<WhatsAppSendResult>()
+      let n = 0
+      const h = harness({
+        acompanhamento: e.acompanhamento,
+        ritmo: { split: true },
+        outcome: { acao: 'responder', texto: RESPOSTA },
+        agentSend: () => (++n === 1 ? envio.promessa : Promise.resolve({ ok: true, id: `env-${n}` })),
+      })
+      await h.receive(h.mensagem('m1'))
+      await h.advance(0)
+      expect(n).toBe(1)
+      if (quem === 'contato') await h.receive(h.mensagem('m2', { text: 'E a cor?' }))
+      else await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+      envio.solta({ ok: true, id: 'env-1' })
+      await h.advance(0)
+      const respondeu = e.avisos.findIndex((aviso) => aviso[0] === 'respondeu')
+      const cortou = e.avisos.findIndex((aviso) => aviso[0] === 'cortou')
+      expect(e.de('cortou')).toEqual([['cortou', ANA, quem]])
+      expect(respondeu).toBeGreaterThanOrEqual(0)
+      expect(cortou).toBeGreaterThan(respondeu)
+    }
+    await sair('contato')
+    await sair('dono')
+
+    // Entre as partes: a pessoa escreve (`cutByContact`) ou eu respondo (o cancelamento da execução).
+    const entre = async (quem: 'contato' | 'dono') => {
+      const e = espiao()
+      const box: { msgs: WhatsAppMessage[] } = { msgs: [] }
+      const h = harness({ acompanhamento: e.acompanhamento, timeScale: 1, ritmo: { preset: 'rapido' }, outcome: { acao: 'responder', texto: RESPOSTA }, messages: () => box.msgs, bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'padrao' })] })
+      box.msgs = [h.mensagem('m1', { text: 'Tem banco?' })]
+      await h.receive(box.msgs[0] as WhatsAppMessage)
+      await h.advance(ATE_PRIMEIRA)
+      expect(h.sent.map((item) => item.text)).toEqual(['Temos sim.'])
+      if (quem === 'contato') await h.receive(h.mensagem('m2', { text: 'E a cor?' }))
+      else await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+      expect(e.de('cortou')).toEqual([['cortou', ANA, quem]])
+    }
+    await entre('contato')
+    await entre('dono')
+  })
+
+  it('CA2 (onMine cancela pendência): cancelou pelo dono e depois saiu com a hora da mensagem', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    await h.receive(h.mensagem('m1'))
+    await h.receive(h.mensagem('eu-1', { fromMe: true, at: START + 1000 }))
+    expect(h.actions()).toEqual(['cancelled', 'paused'])
+    expect(e.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START }], ['cancelou', ANA, 'dono'], ['saiu', ANA, START + 1000]])
+  })
+
+  it('CA2 (onMine sempre): saiu também sem pendência e para a minha barrada pela idade; eco e grupo, nada', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 0 }), atendimentoDe(GRUPO)] })
+    await flush()
+    await h.receive(h.mensagem('eu-1', { fromMe: true }))
+    await h.receive(h.mensagem('eu-velha', { fromMe: true, at: START - 10 * MINUTE }))
+    await h.receive(h.mensagem('eu-grupo', { fromMe: true, chatId: GRUPO }), 'Grupo')
+    await h.receive(h.mensagem('eu-grupo-velha', { fromMe: true, chatId: GRUPO, at: START - 10 * MINUTE }), 'Grupo')
+    // O eco do envio do agente não é mensagem minha.
+    await h.receive(h.mensagem('m1'))
+    await h.advance(0)
+    await h.receive(h.mensagem('env-1', { fromMe: true, text: 'Oi, Ana! Já te respondo.' }))
+    expect(e.de('saiu')).toEqual([
+      ['saiu', ANA, START],
+      ['saiu', ANA, START - 10 * MINUTE],
+    ])
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it('CA2 (stateChanged cancela pendência): cancelou sem lado, para vínculo desligado e "Pausar todos"', async () => {
+    const desligado = espiao()
+    const h1 = harness({ acompanhamento: desligado.acompanhamento, bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    await h1.receive(h1.mensagem('m1'))
+    h1.state.bindings = [{ ...primeiro(h1.state), enabled: false }]
+    h1.service.stateChanged(structuredClone(h1.state))
+    expect(h1.actions()).toEqual(['cancelled'])
+    expect(desligado.de('cancelou')).toEqual([['cancelou', ANA]])
+    const todos = espiao()
+    const h2 = harness({ acompanhamento: todos.acompanhamento, bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    await h2.receive(h2.mensagem('m1'))
+    h2.state.pausedAll = true
+    h2.service.stateChanged(structuredClone(h2.state))
+    expect(h2.actions()).toEqual(['cancelled'])
+    expect(todos.de('cancelou')).toEqual([['cancelou', ANA]])
+  })
+
+  it('CA2 (draftSend e draftDiscard): propostaEnviada e propostaDescartada; recusado, nada', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { mode: 'draft' })] })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(0)
+    expect(await h.service.draftSend(7, { chatId: ANA, text: 'Editado', clickToken: '99999999-2222-4333-8444-555555555555' })).toEqual({ ok: false, error: 'click' })
+    expect(e.de('propostaEnviada')).toEqual([])
+    expect(await h.service.draftSend(7, { chatId: ANA, text: 'Editado', clickToken: CLICK })).toMatchObject({ ok: true })
+    expect(e.de('propostaEnviada')).toEqual([['propostaEnviada', ANA]])
+    await h.receive(h.mensagem('m2'))
+    await h.advance(0)
+    expect(await h.service.draftDiscard({ chatId: ANA })).toEqual({ ok: true })
+    expect(e.de('propostaDescartada')).toEqual([['propostaDescartada', ANA]])
+  })
+
+  it('CA2 (stateChanged liga o vínculo): ligou com as últimas mensagens (detalhes no CA5)', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { enabled: false })], messages: () => [msg('m0', { at: START - HORA })] })
+    await flush()
+    h.state.bindings = [{ ...primeiro(h.state), enabled: true, ligadoEm: iso(START) }]
+    h.service.stateChanged(structuredClone(h.state))
+    await flush()
+    expect(e.de('ligou')).toEqual([['ligou', ANA, 'ag-1', [{ id: 'm0', at: START - HORA, fromMe: false }]]])
+  })
+
+  it('CA2 (não avisar): execução parada, preparo substituído, falha depois da 1ª parte, grupo e conversa sem vínculo', async () => {
+    // Execução parada sem linha (o app saiu com o motor pensando).
+    const parado = espiao()
+    const motor = adiada<ReplyOutcome>()
+    const h1 = harness({ acompanhamento: parado.acompanhamento, outcome: () => motor.promessa })
+    await h1.receive(h1.mensagem('m1'))
+    await h1.advance(0)
+    h1.service.dispose()
+    motor.solta({ acao: 'responder', texto: 'Oi' })
+    await flush()
+    expect(parado.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START }]])
+    // Preparo substituído por outro: as mensagens seguem na mesma sequência e só a nova resposta avisa.
+    const substituido = espiao()
+    const primeiroMotor = adiada<ReplyOutcome>()
+    let n = 0
+    const h2 = harness({ acompanhamento: substituido.acompanhamento, outcome: () => (++n === 1 ? primeiroMotor.promessa : { acao: 'responder', texto: 'Oi' }) })
+    await h2.receive(h2.mensagem('m1'))
+    await h2.advance(0)
+    await h2.receive(h2.mensagem('m2'))
+    await h2.advance(0)
+    primeiroMotor.solta({ acao: 'responder', texto: 'velha' })
+    await h2.advance(0)
+    expect(h2.sent.map((item) => item.text)).toEqual(['Oi'])
+    expect(substituido.avisos).toEqual([
+      ['chegou', ANA, 'ag-1', { id: 'm1', at: START }],
+      ['chegou', ANA, 'ag-1', { id: 'm2', at: START }],
+      ['respondeu', ANA, {}],
+    ])
+    // A 2ª parte falhando: a passagem continua, sem aviso.
+    const depois = espiao()
+    let envios = 0
+    const h3 = harness({ acompanhamento: depois.acompanhamento, ritmo: { split: true }, outcome: { acao: 'responder', texto: RESPOSTA }, agentSend: () => Promise.resolve(++envios === 1 ? { ok: true, id: 'env-1' } : { ok: false, error: 'failed' }) })
+    await h3.receive(h3.mensagem('m1'))
+    await h3.advance(MINUTE)
+    expect(h3.actions()).toEqual(['sent', 'failed'])
+    expect(h3.notices).toHaveLength(1)
+    expect(depois.avisos.map((aviso) => aviso[0])).toEqual(['chegou', 'respondeu'])
+    // Grupo e conversa sem vínculo.
+    const fora = espiao()
+    const h4 = harness({ acompanhamento: fora.acompanhamento, bindings: [atendimentoDe(GRUPO)] })
+    await h4.receive(h4.mensagem('g1', { chatId: GRUPO }), 'Grupo')
+    await h4.receive(h4.mensagem('b1', { chatId: BETO }), 'Beto')
+    await h4.receive(h4.mensagem('b2', { chatId: BETO, fromMe: true }), 'Beto')
+    await h4.receive(h4.mensagem('b3', { chatId: BETO, at: START - HORA }), 'Beto')
+    await h4.advance(MINUTE)
+    expect(fora.avisos).toEqual([])
+  })
+
+  it('CA3: a pausa posta pela minha resposta dá dono-respondeu; a posta por outro caminho, pausada; "Retomar agora" não prende o motivo', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })] })
+    await h.receive(h.mensagem('eu-1', { fromMe: true }))
+    await h.advance(5 * MINUTE)
+    await h.receive(h.mensagem('m1'))
+    const ate = primeiro(h.state).pausedUntil
+    expect(ate).toBe(iso(START + 60 * MINUTE))
+    expect(e.de('pulou')).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START + 5 * MINUTE }, { motivo: 'dono-respondeu', ate }]])
+    // "Retomar agora" e uma pausa nova por outro caminho (o `setPausedUntil` direto).
+    expect(await h.service.resume({ chatId: ANA })).toMatchObject({ ok: true })
+    const outra = iso(h.now() + 30 * MINUTE)
+    primeiro(h.state).pausedUntil = outra
+    await h.receive(h.mensagem('m2'))
+    expect(e.de('pulou').at(-1)).toEqual(['pulou', ANA, 'ag-1', { id: 'm2', at: h.now() }, { motivo: 'pausada', ate: outra }])
+    // A pausa posta direto, sem resposta minha neste processo.
+    const direto = espiao()
+    const d = harness({ acompanhamento: direto.acompanhamento, bindings: [atendimentoDe(ANA, { pausedUntil: iso(START + 60 * MINUTE) })] })
+    await d.receive(d.mensagem('m1'))
+    expect(direto.de('pulou')).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: START }, { motivo: 'pausada', ate: iso(START + 60 * MINUTE) }]])
+  })
+
+  it('CA4: a mensagem antiga, depois de ligar e com até 7 dias, vira pulou antiga e nada mais; antes de ligar, sem ligadoEm, velha demais ou em grupo, nenhum aviso', async () => {
+    const T0 = START - 2 * HORA
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { ligadoEm: iso(T0) })] })
+    await h.receive(h.mensagem('m1', { at: T0 + HORA }))
+    await h.advance(MINUTE)
+    expect(h.incoming).toEqual([])
+    expect(h.sent).toEqual([])
+    expect(h.history).toEqual([])
+    expect(h.replies).toEqual([])
+    expect(e.avisos).toEqual([['pulou', ANA, 'ag-1', { id: 'm1', at: T0 + HORA }, { motivo: 'antiga' }]])
+    // Depois do início, mas mais velha que 5 minutos: também antiga.
+    await h.advance(10 * MINUTE)
+    await h.receive(h.mensagem('m2', { at: START + 30_000 }))
+    expect(e.avisos.at(-1)).toEqual(['pulou', ANA, 'ag-1', { id: 'm2', at: START + 30_000 }, { motivo: 'antiga' }])
+    expect(h.incoming).toEqual([])
+
+    const nenhum = async (binding: AtendimentoBinding, at: number) => {
+      const s = espiao()
+      const x = harness({ acompanhamento: s.acompanhamento, bindings: [binding] })
+      await x.receive(x.mensagem('m1', { chatId: binding.chatId, at }), binding.chatId === GRUPO ? 'Grupo' : 'Ana Souza')
+      await x.advance(MINUTE)
+      expect(s.avisos).toEqual([])
+      expect(x.history).toEqual([])
+    }
+    await nenhum(atendimentoDe(ANA, { ligadoEm: iso(T0) }), T0 - MINUTE)
+    await nenhum(atendimentoDe(ANA), T0 + HORA)
+    await nenhum(atendimentoDe(ANA, { ligadoEm: iso(START - 10 * DIA) }), START - 8 * DIA)
+    await nenhum(atendimentoDe(GRUPO, { ligadoEm: iso(T0) }), T0 + HORA)
+  })
+
+  it('CA5: ligar o vínculo com o serviço de pé chama ligou uma vez com id, hora e quem mandou; o 1º estado visto, a troca de agente e a falha de leitura, não', async () => {
+    const e = espiao()
+    let quebra = false
+    const h = harness({
+      acompanhamento: e.acompanhamento,
+      bindings: [atendimentoDe(ANA, { ligadoEm: iso(START - HORA) }), atendimentoDe(BETO, { enabled: false })],
+      messages: (chatId) => {
+        if (quebra) throw new Error('sem conversa')
+        return [msg('m0', { chatId, at: START - 3 * HORA }), msg('eu-0', { chatId, fromMe: true, at: START - 2 * HORA, text: 'Oi' }), msg('m1', { chatId, at: START - HORA })]
+      },
+    })
+    await flush()
+    // O primeiro estado visto (o do início) não liga nada, nem chamado de novo igual.
+    h.service.stateChanged(structuredClone(h.state))
+    await flush()
+    expect(e.de('ligou')).toEqual([])
+    expect(h.lastMessagesCalls).toEqual([])
+    // O Beto ligado agora.
+    const beto = h.state.bindings[1] as AtendimentoBinding
+    h.state.bindings[1] = { ...beto, enabled: true, ligadoEm: iso(START) }
+    h.service.stateChanged(structuredClone(h.state))
+    await flush()
+    expect(e.de('ligou')).toEqual([
+      [
+        'ligou',
+        BETO,
+        'ag-1',
+        [
+          { id: 'm0', at: START - 3 * HORA, fromMe: false },
+          { id: 'eu-0', at: START - 2 * HORA, fromMe: true },
+          { id: 'm1', at: START - HORA, fromMe: false },
+        ],
+      ],
+    ])
+    expect(h.lastMessagesCalls).toEqual([{ chatId: BETO, max: 50 }])
+    // Trocar o agente não renova o `ligadoEm`: nada.
+    h.state.agents.push(agente({ id: 'ag-2', name: 'Gui' }))
+    h.state.bindings[1] = { ...(h.state.bindings[1] as AtendimentoBinding), agentId: 'ag-2' }
+    h.service.stateChanged(structuredClone(h.state))
+    await flush()
+    expect(e.de('ligou')).toHaveLength(1)
+    // Desligado e ligado de novo, com a leitura falhando: sem aviso e sem erro.
+    quebra = true
+    h.state.bindings[0] = { ...(h.state.bindings[0] as AtendimentoBinding), ligadoEm: iso(START + MINUTE) }
+    expect(() => h.service.stateChanged(structuredClone(h.state))).not.toThrow()
+    await flush()
+    expect(e.de('ligou')).toHaveLength(1)
+    // O primeiro estado visto pode vir antes da leitura do início: também não liga.
+    const cedo = espiao()
+    const c = harness({ acompanhamento: cedo.acompanhamento, bindings: [atendimentoDe(ANA, { ligadoEm: iso(START) })] })
+    c.service.stateChanged(structuredClone(c.state))
+    await flush()
+    expect(cedo.de('ligou')).toEqual([])
+  })
+
+  /**
+   * O roteiro do N1: chegada, resposta em duas partes, corte pelo contato, pausa do dono, pulo, proposta enviada, limite
+   * e passagem, em quatro conversas, com o relógio falso. Devolve o que o serviço fez para fora.
+   */
+  async function roteiro(acompanhamento?: Acompanhamento) {
+    const caixas = new Map<string, WhatsAppMessage[]>()
+    const nomes: Record<string, string> = { [ANA]: 'Ana Souza', [BETO]: 'Beto', [CARLA]: 'Carla', [DANI]: 'Dani' }
+    let respostasAna = 0
+    const h = harness({
+      timeScale: 1,
+      ritmo: { preset: 'rapido' },
+      ...(acompanhamento ? { acompanhamento } : {}),
+      bindings: [atendimentoDe(ANA, { typing: true, ritmo: 'padrao' }), atendimentoDe(BETO, { mode: 'draft', ritmo: 'padrao' }), atendimentoDe(CARLA, { maxPerHour: 1, ritmo: 'padrao' }), atendimentoDe(DANI, { ritmo: 'padrao' })],
+      messages: (chatId) => caixas.get(chatId) ?? [],
+      outcome: (input) => {
+        const chat = input.binding.chatId
+        if (chat === ANA) return { acao: 'responder', texto: ++respostasAna === 1 ? RESPOSTA : 'Chega na sexta.', tema: 'entrega' }
+        if (chat === BETO) return { acao: 'responder', texto: 'Proposta para o Beto', tema: 'orçamento' }
+        if (chat === CARLA) return { acao: 'responder', texto: 'Ok.' }
+        return { acao: 'passar', motivo: 'pediu desconto', tema: 'desconto' }
+      },
+    })
+    const chega = async (chatId: string, id: string, extra: Partial<WhatsAppMessage> = {}): Promise<void> => {
+      const m = h.mensagem(id, { chatId, text: 'Tem banco?', ...extra })
+      caixas.set(chatId, [...(caixas.get(chatId) ?? []), m])
+      await h.receive(m, nomes[chatId])
+    }
+    const runtimes: unknown[] = []
+    const foto = async (): Promise<void> => {
+      const runtime = await h.service.runtime()
+      runtimes.push(Object.fromEntries(Object.entries(runtime).map(([chatId, { aguardando: _a, ...resto }]) => [chatId, resto])))
+    }
+    // Chegada e resposta em duas partes, cortada pelo contato entre elas; a resposta nova leva a mensagem dele.
+    await chega(ANA, 'm1')
+    await foto()
+    await h.advance(ATE_PRIMEIRA)
+    await chega(ANA, 'm2', { text: 'E a cor?' })
+    await foto()
+    await h.advance(MINUTE)
+    // Pausa do dono e o pulo da mensagem seguinte.
+    await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Deixa comigo' }))
+    await h.advance(5 * MINUTE)
+    await chega(ANA, 'm3')
+    await foto()
+    // Proposta enviada.
+    await chega(BETO, 'b1')
+    await h.advance(MINUTE)
+    await foto()
+    const enviada = await h.service.draftSend(7, { chatId: BETO, text: 'Proposta para o Beto', clickToken: CLICK })
+    // Limite da conversa na hora.
+    await chega(CARLA, 'c1')
+    await h.advance(MINUTE)
+    await chega(CARLA, 'c2')
+    // Passagem.
+    await chega(DANI, 'd1')
+    await h.advance(MINUTE)
+    await foto()
+    return {
+      sent: h.sent.map(({ chatId, text, at, valid }) => ({ chatId, text, at, valid })),
+      history: structuredClone(h.history),
+      notices: structuredClone(h.notices),
+      paused: structuredClone(h.paused),
+      clicks: structuredClone(h.clicks),
+      changed: [...h.changed],
+      enviada,
+      runtimes,
+    }
+  }
+
+  it('CA6 (N1): o roteiro sai idêntico sem acompanhamento, com o espião, com um que lança e com um que rejeita em tudo', async () => {
+    const base = await roteiro()
+    // O roteiro passa por tudo o que interessa.
+    expect(base.sent.map((item) => `${item.chatId === ANA ? 'ana' : 'carla'}:${item.text}`)).toEqual(['ana:Temos sim.', 'ana:Chega na sexta.', 'carla:Ok.'])
+    expect(base.history.map((entry) => entry.action)).toEqual(['sent', 'cancelled', 'sent', 'paused', 'drafted', 'draft-sent', 'sent', 'rate-limited', 'handed-off'])
+    expect(base.notices).toHaveLength(2)
+    expect(base.enviada).toMatchObject({ ok: true })
+    const e = espiao()
+    const comEspiao = await roteiro(e.acompanhamento)
+    expect(comEspiao).toEqual(base)
+    expect(await roteiro(quebrado('lanca'))).toEqual(base)
+    expect(await roteiro(quebrado('rejeita'))).toEqual(base)
+    // O espião ouviu o roteiro inteiro.
+    expect(e.avisos.map((aviso) => aviso[0])).toEqual([
+      'chegou',
+      'respondeu',
+      'cortou',
+      'chegou',
+      'respondeu',
+      'saiu',
+      'pulou',
+      'chegou',
+      'propos',
+      'propostaEnviada',
+      'chegou',
+      'respondeu',
+      'pulou',
+      'chegou',
+      'passou',
+    ])
+  })
+
+  it('CA7: com um acompanhamento que nunca resolve, a resposta do CA1 sai no mesmo instante', async () => {
+    const envios = async (acompanhamento?: Acompanhamento) => {
+      const h = harness({ ...(acompanhamento ? { acompanhamento } : {}), outcome: { acao: 'responder', texto: 'Oi, Ana! Já te respondo.', tema: 'preço do plano' } })
+      await h.receive(h.mensagem('m1'))
+      await h.receive(h.mensagem('m2'))
+      await h.advance(0)
+      return { sent: h.sent, history: h.history }
+    }
+    const nunca = await envios(quebrado('nunca'))
+    expect(nunca.sent.map((item) => item.at)).toEqual([START])
+    expect(nunca).toEqual(await envios())
+  })
+
+  it('CA8: nenhum texto de mensagem chega ao acompanhamento; os argumentos só têm id, hora, fromMe, motivo, detalhe e tema', async () => {
+    const e = espiao()
+    await roteiro(e.acompanhamento)
+    const PERMITIDAS = new Set(['id', 'at', 'fromMe', 'motivo', 'detalhe', 'tema', 'ate', 'limite'])
+    const TEXTOS = ['Tem banco?', 'E a cor?', 'Deixa comigo', 'Temos sim.', 'Entrega em 5 dias.', 'Chega na sexta.', 'Proposta para o Beto', 'Ok.']
+    const chaves: string[] = []
+    const strings: string[] = []
+    const percorre = (valor: unknown): void => {
+      if (typeof valor === 'string') strings.push(valor)
+      else if (Array.isArray(valor)) valor.forEach(percorre)
+      else if (typeof valor === 'object' && valor !== null)
+        for (const [chave, item] of Object.entries(valor)) {
+          chaves.push(chave)
+          percorre(item)
+        }
+    }
+    for (const [, ...args] of e.avisos) percorre(args)
+    expect(e.avisos.length).toBeGreaterThan(10)
+    expect(chaves.filter((chave) => !PERMITIDAS.has(chave))).toEqual([])
+    expect(strings.filter((texto) => TEXTOS.some((proibido) => texto.includes(proibido)))).toEqual([])
+    // Os textos livres são só o motivo da passagem e o tema.
+    expect(e.de('passou')).toEqual([['passou', DANI, { detalhe: 'pediu desconto', tema: 'desconto' }]])
+  })
+
+  it('CA9: os testes de antes rodam sem acompanhamento e o runtime continua sem o campo novo', async () => {
+    const h = harness()
+    await h.receive(h.mensagem('m1'))
+    await h.advance(0)
+    expect(h.history).toEqual([{ at: iso(START), chatId: ANA, agentId: 'ag-1', action: 'sent', messageId: 'env-1' }])
+    expect(Object.keys((await h.service.runtime())[ANA] ?? {})).toEqual(['dueAt', 'draft', 'handedOffAt'])
   })
 })
 
