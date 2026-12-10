@@ -125,3 +125,11 @@ export type AtendimentosListResult =
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, depois do gate da wave 1)
+
+Erro do contrato: a superfície não listava `src/main/smoke.ts`. O grupo `assistenteAtendimento` do
+smoke compara o vínculo antes e depois de ligar pelo Assistente com a função `semHora`, que tirava
+só `updatedAt`. Com `ligadoEm` nascendo ao ligar, a verificação `conversaLigar` acusou
+`opcoesMantidas: false`. Correção aceita, feita pela coordenação depois da revisão cega (duas
+linhas): `semHora` passa a tirar também `ligadoEm`. Nenhum comportamento do app muda.

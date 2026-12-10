@@ -1,0 +1,439 @@
+<!doctype html>
+<!-- Mockup estático do histórico detalhado de cada atendimento (spec atendimento-historico-detalhado, R6 a R9), 10/12/2026,
+     semana 2026-W50, versão alvo 0.34.0. Nove quadros: AtendimentosHistorico.html?only=01 mostra um quadro só, sem moldura
+     (usado por gerar-png.sh com o Chrome headless). Desenhado em cima das telas da 0.33.0: o painel Atendimento da conversa
+     (AtendimentoPanel.tsx, 300 px) e o Histórico da aba Atendimento das Automações (AtendimentoLog.tsx). Base e estilos vindos
+     de docs/specs/_archive/passagem-e-volta-de-versao/mockups/FaixaRecuperacao.html e de
+     docs/specs/_archive/agentes-personagem/mockups/AgentesPersonagem.html; artes copiadas de lá para arte/. Ícones lucide
+     (traço 1,5) em icones.js. Dados fictícios: nomes inventados, sem telefone, mensagens inventadas. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Histórico detalhado do atendimento</title>
+<script>(function(){var m=location.search.match(/only=(\d\d)/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<script src="icones.js"></script>
+<style>
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1280px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{font-size:13px;line-height:1.7;color:#061A3D}
+.doc table{border-collapse:collapse;font-size:13px;line-height:20px;width:100%}
+.doc th{text-align:left;font-size:11px;font-weight:500;color:#5B6B85;padding:4px 12px 4px 0;border-bottom:1px solid #C9D4E5}
+.doc td{padding:4px 12px 4px 0;border-bottom:1px solid #E3E9F2;vertical-align:top}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1280px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--hl:rgba(30,91,184,0.14);--rec:#c62f34;--live:#1f7a45;--side-edge:transparent;
+--note-pink:#fce1ec;--note-pink-text:#5c1a35;--note-blue:#dceafb;--note-blue-text:#0e2f5c;--note-green:#ddf3e1;--note-green-text:#173f22;--note-yellow:#fff4c2;--note-yellow-text:#4a3b00;--note-purple:#eae1f8;--note-purple-text:#33205a}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--hl:rgba(59,130,246,0.22);--rec:#f0656b;--live:#4cc27a;--side-edge:rgba(201,212,229,0.28);
+--note-pink:#4a2133;--note-pink-text:#ffe0ec;--note-blue:#163357;--note-blue-text:#dcebff;--note-green:#1d3b26;--note-green-text:#ddf6e2;--note-yellow:#463c12;--note-yellow-text:#fff3c4;--note-purple:#32264e;--note-purple-text:#ede4ff}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app p,.app h1,.app h2,.app h3,.app ul,.app ol{margin:0;padding:0}
+.app ul,.app ol{list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.lbl{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.lnk{color:var(--accent);font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;white-space:nowrap}
+.hint{font-size:12px;line-height:16px;color:var(--text-muted)}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+
+/* personagem */
+.pf{flex:none;display:block;position:relative;overflow:hidden;border:1px solid var(--line);border-radius:4px;background:var(--bg-sunken)}
+.pf img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.55);transform-origin:50% 30%}
+.pf.s64{width:64px;height:64px;border-radius:6px}.pf.s64 img{transform:none}
+.pf.s24{width:24px;height:24px}.pf.s20{width:20px;height:20px}
+
+/* barra lateral, nível raiz */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}
+.srow.on{background:var(--side-active);color:var(--side-text)}
+.srow .n{font-size:12px;line-height:16px;font-weight:500;color:var(--side-text)}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* controles */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.dis{opacity:.5}
+.btn.sm2{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:4px;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.dd{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 8px 0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;color:var(--text);white-space:nowrap;min-width:0}
+.dd>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dd .ic{color:var(--text-muted)}
+.area{padding:6px 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:13px;line-height:20px;color:var(--text-faint)}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden;flex:none}
+.seg span{height:30px;padding:0 12px;display:flex;align-items:center;font-size:13px;background:var(--bg-raised);color:var(--text);white-space:nowrap}
+.seg span+span{border-left:1px solid var(--line-strong)}
+.seg.sm span{height:26px;padding:0 8px;font-size:12px}
+.seg span.on{background:var(--title);color:var(--bg);font-weight:500}
+
+/* Note (design/Note.tsx), layout stacked do painel de 300 */
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note>.ic{color:var(--text-muted);margin-top:2px}
+.note>div{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;flex:1 1 0}
+
+/* totais (os mesmos nas duas telas): número 13 em negrito e o rótulo 12, como a linha "Hoje" dos cartões */
+.nums{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;font-size:12px;line-height:20px;color:var(--text-muted)}
+.nums b{font-size:13px;font-weight:700;color:var(--title);margin-right:4px}
+.nums b.rec{color:var(--rec)}
+
+/* desfecho: ícone em --text-muted e o nome em peso 500 na cor do desfecho (como "O que fez" hoje), sem pílula */
+.ds{display:inline-flex;align-items:center;gap:6px;font-weight:500;white-space:nowrap;min-width:0}
+.ds .ic{color:var(--text-muted)}
+.ds.title{color:var(--title)}.ds.accent{color:var(--accent)}.ds.rec{color:var(--rec)}.ds.muted{color:var(--text-muted)}
+.run{display:inline-flex;align-items:center;gap:4px;color:var(--rec);font-weight:500;white-space:nowrap}
+.run .ic{color:var(--rec)}
+.faint{color:var(--text-faint)}
+
+/* WhatsApp */
+.wlist{flex:0 0 300px;width:300px;height:100%;display:flex;flex-direction:column;gap:8px;padding:8px 8px 0;border-right:1px solid var(--line);background:var(--bg)}
+.srch{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;color:var(--text-faint);font-size:12px;background:var(--bg-raised)}
+.fseg{display:grid;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden}
+.fseg div{display:grid}
+.fseg div+div{border-top:1px solid var(--line-strong)}
+.fseg span{height:26px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text);background:var(--bg-raised)}
+.fseg span+span{border-left:1px solid var(--line-strong)}
+.fseg span.on{background:var(--title);color:var(--bg);font-weight:500}
+.watt{white-space:nowrap;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-muted)}
+.crow{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:4px}
+.crow.on{background:var(--bg-sunken)}
+.av{flex:none;width:32px;height:32px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+.av.a{background:var(--note-pink);color:var(--note-pink-text)}.av.b{background:var(--note-blue);color:var(--note-blue-text)}.av.c{background:var(--note-green);color:var(--note-green-text)}.av.d{background:var(--note-yellow);color:var(--note-yellow-text)}.av.e{background:var(--note-purple);color:var(--note-purple-text)}
+.cx{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cx1{display:flex;align-items:baseline;gap:8px}
+.cx1 b{flex:1 1 0;min-width:0;font-size:13px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cx1 span{font-size:11px;color:var(--text-faint)}
+.cx2{display:flex;align-items:center;gap:6px;font-size:12px;line-height:20px;color:var(--text-muted)}
+.wchip{flex:none;display:inline-flex;align-items:center;gap:4px;max-width:70%;min-width:0}
+.wchip .ct{display:inline-flex;align-items:center;height:20px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken);font-size:12px;line-height:1;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.wchat{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%}
+.whd{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-bottom:1px solid var(--line)}
+.whd b.nm{flex:1 1 0;min-width:0;font-size:14px;line-height:20px;color:var(--title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.selo2{flex:0 1 auto;display:flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 3px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken);font-size:12px;color:var(--accent);min-width:0;white-space:nowrap}
+.selo2 b{color:var(--title)}
+.wtag{flex:none;display:flex;align-items:center;gap:8px;white-space:nowrap;height:44px;padding:0 20px;border-bottom:1px solid var(--line);font-size:12px;color:var(--text-muted)}
+.wmsgs{flex:1 1 0;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:12px 20px}
+.wmsgs.mid{justify-content:center}
+.brow{display:flex;flex-direction:column}
+.brow.hl{margin:0 -20px;padding:6px 20px;background:var(--hl)}
+.bub{max-width:76%;padding:6px 12px;border-radius:6px;font-size:14px;line-height:20px}
+.bub.in{align-self:flex-start;border:1px solid var(--line);background:var(--bg-raised);color:var(--text)}
+.bub.out{align-self:flex-end;background:var(--accent);color:var(--on-accent)}
+.bub small{display:flex;justify-content:flex-end;align-items:center;gap:4px;font-size:11px;line-height:16px;opacity:.8}
+.wcomp{flex:none;padding:8px 20px 12px;border-top:1px solid var(--line)}
+.wcomp .area{height:56px}
+.wcomp .r{display:flex;align-items:center;gap:8px;margin-top:8px}
+
+/* painel Atendimento (AtendimentoPanel.tsx): 300 px, cabeçalho de 44, corpo com px-3 py-3 e gap-4, rodapé com Salvar */
+.wpan{flex:0 0 300px;width:300px;height:100%;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+.wpan .h{flex:none;display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 6px 0 12px;border-bottom:1px solid var(--line)}
+.wpan .h b{font-size:13px;color:var(--title)}
+.wpan .h .x{display:flex;align-items:center;justify-content:center;width:32px;height:32px;color:var(--text-muted)}
+.wpan .b{flex:1 1 0;min-height:0;overflow:hidden;position:relative}
+.wpan .bi{display:flex;flex-direction:column;gap:16px;padding:12px}
+.wpan .f{flex:none;display:flex;align-items:center;gap:8px;padding:12px;border-top:1px solid var(--line);background:var(--bg)}
+.swr{display:flex;flex-direction:column;gap:2px}
+.swr>div{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:500;color:var(--title)}
+.grp{display:flex;flex-direction:column;gap:6px}
+.grp>p{font-size:13px;font-weight:500;color:var(--title)}
+.prow{display:flex;align-items:center;gap:8px}
+
+/* seção nova "Atendimentos desta conversa" */
+.ath{display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+.ath h3{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.atl{display:flex;flex-direction:column}
+.ati{display:flex;align-items:center;gap:8px;margin:0 -8px;padding:8px;border-radius:4px;border-bottom:1px solid var(--line)}
+.ati:last-child{border-bottom-color:transparent}
+.ati.hov,.ati.sel{background:var(--bg-sunken);border-bottom-color:transparent}
+.ati>.ic{color:var(--text-faint)}
+.ati.hov>.ic,.ati.sel>.ic{color:var(--accent)}
+.atc{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px}
+.at1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.at1 .when{font-size:12px;line-height:16px;color:var(--text-faint);white-space:nowrap}
+.at2{font-size:13px;line-height:20px;color:var(--text);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty}
+.at2.faint{color:var(--text-faint);font-size:12px;line-height:16px}
+.at3{font-size:12px;line-height:16px;color:var(--text-muted);text-wrap:pretty}
+.more{align-self:flex-start;font-size:12px;line-height:16px;margin-top:4px}
+.empty{font-size:13px;line-height:20px;color:var(--text-muted);text-wrap:pretty}
+
+/* Automações */
+.amain{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--bg)}
+.ahd{flex:none;padding:24px 32px 0}
+.ahd h1{font-size:20px;line-height:28px;font-weight:700;color:var(--title);letter-spacing:-0.2px}
+.ahd .s{margin-top:2px;font-size:13px;line-height:20px;color:var(--text-muted)}
+.ahd>.btn{margin-top:12px}
+.ask{margin-top:16px;display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.askh{display:flex;align-items:center;justify-content:space-between}
+.askh h2{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.askb{display:flex;align-items:flex-end;gap:8px}
+.askb .area{flex:1 1 0;height:52px}
+.tabs{margin-top:16px;display:flex;gap:20px;border-bottom:1px solid var(--line)}
+.tabs span{height:32px;display:flex;align-items:center;font-size:13px;font-weight:500;color:var(--text-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs span.on{color:var(--title);border-bottom-color:var(--accent)}
+.apanel{flex:1 1 0;min-height:0;overflow:hidden;padding:0 32px 32px}
+.scrolled{display:flex;flex-direction:column;gap:24px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.ag{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);min-width:0}
+.agtop{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.agtx{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px}
+.agtx h3{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.cnums{display:flex;align-items:baseline;gap:12px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;line-height:16px;color:var(--text-muted)}
+.cnums b{font-size:13px;font-weight:700;color:var(--title);margin-right:4px}
+.meta{display:flex;flex-wrap:wrap;gap:0 8px;font-size:12px;line-height:16px;color:var(--text-faint)}
+.acts{display:flex;align-items:center;gap:4px;margin-left:-8px}
+
+/* histórico redesenhado */
+.hist{display:flex;flex-direction:column;gap:12px}
+.hh{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.hh h3{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.filt{display:flex;flex-wrap:wrap;align-items:center;gap:8px 8px}
+.filt .dd{width:200px}
+.filt .dd.set{border-color:var(--accent)}
+.tb{width:100%;border-collapse:collapse;text-align:left;table-layout:fixed}
+.tb th{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted);padding:6px 12px 6px 0;border-bottom:1px solid var(--line-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb td{font-size:13px;line-height:20px;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb th:first-child,.tb td:first-child{padding-left:8px}
+.tb th:last-child,.tb td:last-child{padding-right:0}
+.tb td.m{color:var(--text-muted)}
+.tb td.w{white-space:normal}
+.tb td.w>div{display:-webkit-box;-webkit-line-clamp:2;}
+.tb td.w.d3>div{-webkit-line-clamp:3;}
+.tb td.w>div{-webkit-box-orient:vertical;overflow:hidden;text-wrap:pretty}
+.tb td .ic.chev{color:var(--text-faint);margin-top:3px}
+.tb tr.hov td{background:var(--bg-sunken)}
+.tb tr.hov td .ic.chev{color:var(--accent)}
+</style></head><body><div class="canvas">
+<div class="doc"><h1>Histórico detalhado de cada atendimento</h1>
+<p class="sub">Mockup das “Telas de impacto no usuário” da spec <code>docs/specs/atendimento-historico-detalhado/spec.md</code> (R6 a R9), 10/12/2026, semana 2026-W50, versão alvo 0.34.0. Desenhado sobre as telas da 0.33.0: o painel Atendimento da conversa do WhatsApp (<code>AtendimentoPanel.tsx</code>, 300 px) e o Histórico da aba Atendimento das Automações (<code>AtendimentoLog.tsx</code>). Só tokens de <code>tokens.css</code>, sem sombra, raio de 4 e 6, sem pílula. Dados fictícios: “agora” é 10/12 às 19:45.</p>
+<h2>Quadros</h2><span class="bar"></span>
+<div class="idx" id="idx"></div>
+<h2>Os seis desfechos</h2><span class="bar"></span>
+<table><thead><tr><th style="width:200px">Desfecho</th><th style="width:200px">Ícone e cor do nome</th><th>Conta como</th></tr></thead><tbody id="desf"></tbody></table>
+</div>
+<div id="frames"></div>
+</div>
+<script>
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+var LOGO='<svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg>';
+var NAV=[['house','Início'],['layout-dashboard','Boards'],['bell','Notificações','3'],['notebook-text','Reuniões'],['square-check','Tarefas','2'],['sparkles','Assistente'],['mail','Email','12'],['funnel','Funil'],['at-sign','Redes','1'],['bot','Automações'],['smartphone','WhatsApp','4'],['settings','Configurações']];
+function side(on){
+  var r='<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+LOGO+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav>';
+  NAV.forEach(function(n){r+='<div class="srow'+(n[1]===on?' on':'')+'">'+ic(n[0])+'<span class="fl">'+n[1]+'</span>'+(n[2]?'<span class="n tn">'+n[2]+'</span>':'')+'</div>';});
+  return r+'</nav><div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside>';
+}
+function pf(id,s){return '<span class="pf s'+s+'"><img src="arte/'+id+'.jpg" alt=""></span>';}
+
+/* ---------- desfechos (R2) ---------- */
+var D={
+ R:['send','Respondeu','title','respondido'],
+ P:['sparkles','Propôs','title','respondido (a proposta espera você)'],
+ H:['user-round','Passou para você','accent','respondido (ficou com você)'],
+ N:['message-circle-off','Não respondeu','rec','sem resposta'],
+ C:['ban','Cancelou','muted','sem resposta'],
+ F:['triangle-alert','Falhou','rec','sem resposta']
+};
+function ds(k){var d=D[k];return '<span class="ds '+d[2]+'">'+ic(d[0])+'<span>'+d[1]+'</span></span>';}
+function dur(s){if(s<60)return s+' s';var m=Math.round(s/60);if(m<60)return m+' min';var h=Math.floor(m/60),r=m%60;return h+' h'+(r?' '+r+' min':'');}
+
+/* ---------- os atendimentos (fictícios). esp em segundos; run: ainda esperando; old: linha de antes da 0.34.0 (N4) ---------- */
+var A=[
+ {q:'Hoje, 19:41',p:'Ana Souza',a:'Capi',d:'N',esp:240,run:1,det:'você tinha respondido há pouco (pausa até 20:35)'},
+ {q:'Hoje, 18:12',p:'Bruno Lima',a:'Jaci',d:'R',esp:38,n:2,tema:'Prazo de entrega para Campinas'},
+ {q:'Hoje, 17:30',p:'Carla Nunes',a:'Gui',d:'H',esp:65,tema:'Erro ao abrir o aplicativo no celular novo da empresa',det:'pediu para falar com uma pessoa'},
+ {q:'Hoje, 16:01',p:'Ana Souza',a:'Capi',d:'R',esp:42,n:3,tema:'Prazo de entrega do orçamento'},
+ {q:'Hoje, 14:55',p:'Bruno Lima',a:'Jaci',d:'N',esp:1500,det:'limite de respostas atingido'},
+ {q:'Hoje, 13:20',p:'Diego Prado',a:'Jaci',d:'P',esp:370,tema:'Orçamento de site institucional',det:'você enviou a proposta'},
+ {q:'Hoje, 12:04',p:'Carla Nunes',a:'Gui',d:'N',esp:540,det:'todos os atendimentos pausados'},
+ {q:'Hoje, 11:15',p:'Ana Souza',a:'Capi',d:'C',esp:120,tema:'Horário da reunião de sexta',det:'você escreveu antes de a resposta sair'},
+ {q:'Hoje, 10:02',p:'Diego Prado',a:'Jaci',d:'N',esp:780,det:'conversa pausada até 10:15'},
+ {q:'Hoje, 09:20',p:'Ana Souza',a:'Capi',d:'H',esp:60,tema:'Pedido de desconto no plano anual',det:'pediu para falar com você'},
+ {q:'Hoje, 08:30',p:'Ana Souza',a:'Capi',d:'N',esp:420,det:'mensagem chegou antes de o agente ser ligado'},
+ {q:'Ontem, 23:10',p:'Diego Prado',a:'Jaci',d:'N',esp:33120,det:'fora do horário'},
+ {q:'Ontem, 21:05',p:'Ana Souza',a:'Capi',d:'N',esp:840,det:'atendimento desligado nesta conversa'},
+ {q:'Ontem, 17:48',p:'Ana Souza',a:'Capi',d:'P',esp:360,tema:'Orçamento de site institucional',det:'você enviou a proposta'},
+ {q:'Ontem, 14:20',p:'Ana Souza',a:'Capi',d:'F',esp:720,det:'não foi possível falar com o Claude'},
+ {q:'Ontem, 08:02',p:'Bruno Lima',a:'Jaci',d:'N',esp:1860,det:'mensagem antiga (o app estava fechado)'},
+ {q:'08/12, 15:10',p:'Ana Souza',a:'Capi',d:'R',old:1},
+ {q:'08/12, 10:02',p:'Ana Souza',a:'Capi',d:'R',old:1}
+];
+var ANA=A.filter(function(x){return x.p==='Ana Souza';});
+var RESP={R:1,P:1,H:1};
+/* totais (R7, N6): contam atendimentos; a espera média só usa as esperas que terminaram */
+function totals(list){
+  var ch=list.length,r=0,s=0,sum=0,k=0;
+  list.forEach(function(x){if(RESP[x.d])r++;else s++;if(x.esp&&!x.run){sum+=x.esp;k++;}});
+  var media=k?dur(Math.round(sum/k)):'sem dados';
+  return '<p class="nums tn" data-totais><span><b>'+ch+'</b>'+(ch===1?'chegou':'chegaram')+'</span><span><b>'+r+'</b>'+(r===1?'respondido':'respondidos')+'</span><span><b'+(s?' class="rec"':'')+'>'+s+'</b>sem resposta</span><span><b>'+media+'</b>de espera média</span></p>';
+}
+
+/* ---------- A: painel Atendimento da conversa ---------- */
+var CONVS=[
+ ['a','AS','Ana Souza','19:41','Combinado. Pode ser depois das 9?','atendente','Capi · atendendo'],
+ ['b','BL','Bruno Lima','18:13','Você: Chega na terça, Bruno.','vendas','Jaci · atendendo'],
+ ['c','CN','Carla Nunes','17:31','Obrigada, fico aguardando.','suporte','Gui · atendendo'],
+ ['d','DP','Diego Prado','13:28','Você: Segue a proposta revisada.','vendas','Jaci · atendendo'],
+ ['e','ET','Elisa Torres','19:38','Vou pensar e te aviso.','atendente','Capi · atendendo']
+];
+function wlist(on){
+  var r='<div class="wlist"><div class="srch">'+ic('search',14)+'Buscar conversas e mensagens</div>'+
+   '<div class="fseg"><div style="grid-template-columns:repeat(3,1fr)"><span class="on">Todas</span><span>Não lidas</span><span>Urgentes</span></div><div style="grid-template-columns:repeat(2,1fr)"><span>Pessoal</span><span>Profissional</span></div></div>'+
+   '<div class="watt"><span>5 atendidas</span><span class="btn sec sm2">'+ic('pause',14)+'Pausar todos</span></div>';
+  CONVS.forEach(function(c){r+='<div class="crow'+(c[2]===on?' on':'')+'"><span class="av '+c[0]+'">'+c[1]+'</span><div class="cx"><p class="cx1"><b>'+c[2]+'</b><span class="tn">'+c[3]+'</span></p><p class="cx2"><span class="fl">'+c[4]+'</span><span class="wchip">'+pf(c[5],20)+'<span class="ct">'+c[6]+'</span></span></p></div></div>';});
+  return r+'</div>';
+}
+function bub(dir,txt,meta,hl){var b='<div class="bub '+dir+'">'+txt+'<small class="tn">'+meta+'</small></div>';return hl?'<div class="brow hl" data-alvo>'+b+'</div>':b;}
+function wchat(nome,av,msgs,mid){
+  return '<div class="wchat"><div class="whd"><span class="av '+av[0]+'">'+av[1]+'</span><b class="nm">'+nome+'</b>'+
+   '<span class="selo2">'+pf('atendente',20)+'<b>Capi</b><span>· atendendo</span></span><span class="btn sec sm2" style="background:var(--bg-sunken)">'+ic('bot',14)+'Atendimento</span><span class="btn sec sm2" style="padding:0 7px" title="Detalhes">'+ic('panel-right',14)+'</span></div>'+
+   '<div class="wtag">Etiqueta<div class="seg sm"><span>Pessoal</span><span class="on">Profissional</span><span>Nenhum</span></div><span class="btn sec sm2" style="padding:0 7px" title="Urgente">'+ic('circle-exclamation-point',14)+'</span></div>'+
+   '<div class="wmsgs'+(mid?' mid':'')+'">'+msgs+'</div>'+
+   '<div class="wcomp"><div class="area">Escreva uma mensagem</div><div class="r"><span class="btn sec" style="padding:0 8px">'+ic('paperclip')+'</span><span class="btn sec">'+ic('sparkles')+'Rascunho com o Claude</span><span class="sp"></span><span class="btn pri dis">Enviar</span></div></div></div>';
+}
+/* uma linha da lista do painel: desfecho e quando; tema (ou o motivo, sem tema); espera, mensagens e motivo */
+function item(x,st){
+  var l2,l3=[];
+  if(x.old){l2='<p class="at2 faint">Registro de antes da atualização, sem espera e sem tema.</p>';}
+  else{
+    if(x.tema){l2='<p class="at2" title="'+x.tema+'">'+x.tema+'</p>';}else{l2='<p class="at2">'+x.det+'</p>';}
+    l3.push(x.run?'<span class="run">'+ic('hourglass',12)+'esperando há '+dur(x.esp)+'</span>':'esperou '+dur(x.esp));
+    if(x.n>1)l3.push(x.n+' mensagens');
+    if(x.tema&&x.det)l3.push(x.det);
+  }
+  return '<li class="ati'+(st?' '+st:'')+'" role="button" title="Abrir na conversa"><div class="atc"><p class="at1">'+ds(x.d)+'<span class="when tn">'+x.q+'</span></p>'+l2+(l3.length?'<p class="at3">'+l3.join(' · ')+'</p>':'')+'</div>'+ic('chevron-right',14)+'</li>';
+}
+var SEG_P='<div class="seg sm"><span>Hoje</span><span class="on">7 dias</span><span>30 dias</span></div>';
+function secao(list,opts){
+  opts=opts||{};
+  var h='<section class="ath" data-atendimentos-conversa><h3>Atendimentos desta conversa</h3>';
+  if(!list.length) return h+'<p class="empty">Nenhum atendimento ainda. Cada mensagem que Elisa mandar aparece aqui, com o que o agente fez e quanto ela esperou.</p></section>';
+  h+=SEG_P+totals(list)+'<ul class="atl">';
+  var shown=opts.all?list:list.slice(0,4);
+  shown.forEach(function(x,i){h+=item(x,opts.st&&opts.st[i]);});
+  h+='</ul>';
+  h+=opts.all?'<span class="lnk more">Mostrar menos</span>':'<span class="lnk more">Mostrar mais '+(list.length-4)+'</span>';
+  return h+'</section>';
+}
+var PAUSA='<div class="note" role="status">'+ic('pause')+'<div><p>Pausado até 20:35 porque você respondeu.</p><span class="btn sec">Retomar agora</span></div></div>';
+var APP='<div class="note">'+ic('info')+'<div><p>Só responde com o app aberto e o Mac acordado.</p></div></div>';
+function desde(t){return '<div class="swr"><div>Atender esta conversa<span class="sw on"><i></i></span></div><p class="hint" data-atendendo-desde>Atendendo desde '+t+'. Mensagens anteriores não são respondidas.</p></div>';}
+var FORM='<div class="grp"><p>Agente</p><div class="prow">'+pf('atendente',24)+'<span class="dd" style="flex:1"><span>Capi</span>'+ic('chevron-down',14)+'</span></div></div>'+
+ '<div class="grp"><p>Modo</p><div class="dd" style="height:64px;padding:0;flex-direction:column;align-items:stretch;gap:0"><span style="height:32px;display:flex;align-items:center;padding:0 10px">Rascunho para eu aprovar</span><span style="height:31px;display:flex;align-items:center;padding:0 10px;border-top:1px solid var(--line-strong);background:var(--bg-sunken);font-weight:500;color:var(--title)">Responder sozinho</span></div></div>';
+function painel(inner,scroll){
+  return '<aside class="wpan"><div class="h"><b>Atendimento</b><span class="x">'+ic('x')+'</span></div><div class="b"><div class="bi" style="'+(scroll?'margin-top:-'+scroll+'px':'')+'">'+inner+'</div></div>'+
+   '<div class="f"><span class="btn pri">Salvar</span><span class="btn sec">Cancelar</span><span class="sp"></span><span class="lnk" style="font-size:13px">Ver histórico</span></div></aside>';
+}
+var MSG_ANA=bub('in','Oi! Conseguiu ver o orçamento?','16:01')+bub('in','Preciso fechar até sexta.','16:01')+bub('in','Pode ser por e-mail mesmo.','16:01')+
+ bub('out','Oi, Ana! O orçamento sai até quinta à tarde, por e-mail.',ic('bot',14)+'Capi · 16:02')+
+ bub('out','Ana, te ligo amanhã cedo para acertarmos os detalhes.','19:35')+
+ bub('in','Combinado. Pode ser depois das 9?','19:41');
+function q01(theme){
+  return '<div class="app '+theme+'" style="width:1280px;height:900px">'+side('WhatsApp')+wlist('Ana Souza')+wchat('Ana Souza',['a','AS'],MSG_ANA)+
+   painel(desde('10/12 às 08:37')+PAUSA+APP+secao(ANA,{st:{1:'hov'}})+FORM)+'</div>';
+}
+/* 02: depois do clique em "Ontem, 21:05": a lista aberta inteira, a linha marcada e a conversa rolada até a mensagem, com o realce */
+function q02(){
+  var msgs=bub('out','Te mando a proposta revisada até amanhã.',ic('bot',14)+'Capi · 17:49')+
+   bub('in','Perfeito, obrigada.','17:52')+
+   bub('in','Oi, de novo! Vocês atendem no sábado?','21:05',true)+
+   bub('out','Atendemos sim, das 9h às 13h.','21:19')+
+   bub('in','Oi! Tentei pagar pelo link e não foi.','08:30')+
+   bub('out','Vou verificar o link e te mando outro.','08:37');
+  var st={};ANA.forEach(function(x,i){if(x.q==='Ontem, 21:05')st[i]='sel';});
+  return '<div class="app t-light" style="width:1280px;height:800px">'+side('WhatsApp')+wlist('Ana Souza')+wchat('Ana Souza',['a','AS'],msgs,true)+
+   painel(desde('10/12 às 08:37')+PAUSA+APP+secao(ANA,{all:1,st:st})+FORM,560)+'</div>';
+}
+/* 03: vazio: o agente acabou de ser ligado e Elisa ainda não escreveu depois disso */
+function q03(){
+  var msgs=bub('in','Recebi o material, obrigada.','15:10')+bub('out','Qualquer dúvida, me chama.','15:12')+bub('in','Vou pensar e te aviso.','19:38');
+  return '<div class="app t-light" style="width:1280px;height:800px">'+side('WhatsApp')+wlist('Elisa Torres')+wchat('Elisa Torres',['e','ET'],msgs)+
+   painel(desde('10/12 às 19:40')+APP+secao([])+FORM)+'</div>';
+}
+
+/* ---------- B: Histórico das Automações ---------- */
+var TABS=['Agentes','Agendamentos','Execuções','Atendimento'];
+function auto(theme,w,h,body){
+  var t='<nav class="tabs">';TABS.forEach(function(x){t+='<span'+(x==='Atendimento'?' class="on"':'')+'>'+x+'</span>';});t+='</nav>';
+  return '<div class="app '+theme+'" style="width:'+w+'px;height:'+h+'px">'+side('Automações')+'<main class="amain"><div class="ahd"><h1>Automações</h1><p class="s">Agentes que leem as suas reuniões e, se você deixar, a internet, e respondem na hora ou no horário que você escolher.</p>'+
+  '<span class="btn sec">'+ic('pause')+'Pausar todos os agendamentos</span>'+
+  '<section class="ask"><div class="askh"><h2>Pedir agora</h2><span class="dd" style="width:240px"><span>Resumo da semana</span>'+ic('chevron-down',14)+'</span></div><div class="askb"><div class="area">Peça algo ao agente. Ex.: Quais tarefas ficaram comigo esta semana?</div><span class="btn pri dis">'+ic('arrow-up')+'Pedir</span></div></section>'+t+
+  '</div><div class="apanel">'+body+'</div></main></div>';
+}
+/* o fim dos cartões dos agentes, rolados para cima: só o rodapé aparece */
+function cartoes(){
+  var c=[['Capi','2 conversas',5],['Jaci','2 conversas',4],['Gui','1 conversa',2]];
+  return '<div style="height:72px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;margin-top:-4px"><ul class="grid3">'+c.map(function(x){return '<li class="ag"><p class="cnums"><span class="lbl">Hoje</span><span class="tn"><b>'+x[2]+'</b>atendimentos</span></p><div class="acts"><span class="qb">'+ic('pencil',14)+'Editar</span><span class="qb">'+ic('copy',14)+'Duplicar</span><span class="qb">'+ic('trash',14)+'Excluir</span></div></li>';}).join('')+'</ul></div>';
+}
+function dd(txt,set){return '<span class="dd'+(set?' set':'')+'"><span>'+txt+'</span>'+ic('chevron-down',14)+'</span>';}
+function seg(on){return '<div class="seg">'+['Hoje','7 dias','30 dias'].map(function(x){return '<span'+(x===on?' class="on"':'')+'>'+x+'</span>';}).join('')+'</div>';}
+function row(x,hov){
+  var esp=x.old?'<span class="faint">—</span>':x.run?'<span class="run" title="Esperando há '+dur(x.esp)+'">'+ic('hourglass',12)+'há '+dur(x.esp)+'</span>':dur(x.esp);
+  var det=[];if(x.n>1)det.push(x.n+' mensagens');if(x.det)det.push(x.det);if(x.old)det.push('registro de antes da atualização');
+  var tema=x.tema?'<div title="'+x.tema+'">'+x.tema+'</div>':'<div class="faint">—</div>';
+  return '<tr'+(hov?' class="hov"':'')+' title="Abrir na conversa"><td class="m tn">'+x.q+'</td><td>'+x.p+'</td><td class="m">'+x.a+'</td><td>'+ds(x.d)+'</td><td class="m tn">'+esp+'</td><td class="w">'+tema+'</td><td class="w d3'+(x.old?' faint':'')+'"><div>'+det.join(' · ')+'</div></td><td>'+ic('chevron-right',14).replace('class="ic"','class="ic chev"')+'</td></tr>';
+}
+var COLS='<colgroup><col style="width:104px"><col style="width:120px"><col style="width:72px"><col style="width:148px"><col style="width:84px"><col><col><col style="width:22px"></colgroup>';
+function hist(list,f,hovIdx){
+  f=f||{};
+  var h='<section class="hist" data-atendimento-log><div class="hh"><h3>Histórico</h3><p class="hint">Uma linha por atendimento. Clique para abrir na conversa.</p></div>'+
+   '<div class="filt">'+dd(f.p||'Todas as pessoas',f.p)+dd(f.a||'Todos os agentes',f.a)+dd(f.d||'Todos os desfechos',f.d)+seg(f.per||'7 dias')+(f.p||f.a||f.d?'<span class="lnk" style="margin-left:4px">Limpar filtros</span>':'')+'</div>';
+  if(!list.length) return h+'<p class="empty" data-atendimento-log-empty>Nenhum atendimento com estes filtros. <span class="lnk">Limpar filtros</span></p></section>';
+  h+=totals(list)+'<table class="tb">'+COLS+'<thead><tr><th>Quando</th><th>Pessoa</th><th>Agente</th><th>Desfecho</th><th>Espera</th><th>Tema</th><th>Detalhe</th><th></th></tr></thead><tbody>';
+  list.forEach(function(x,i){h+=row(x,i===hovIdx);});
+  return h+'</tbody></table></section>';
+}
+function q04(theme,w,h){return auto(theme||'t-light',w||1280,h||1360,'<div class="scrolled">'+cartoes()+hist(A,{},3)+'</div>');}
+function q05(){
+  var l=A.filter(function(x){return x.p==='Ana Souza'&&x.d==='N';});
+  return auto('t-light',1280,800,'<div class="scrolled">'+cartoes()+hist(l,{p:'Ana Souza',d:'Não respondeu'})+'</div>');
+}
+function q06(){return auto('t-light',1280,800,'<div class="scrolled">'+cartoes()+hist([],{p:'Bruno Lima',d:'Cancelou',per:'Hoje'})+'</div>');}
+
+var F=[
+ ['01','01-painel-atendimentos',1280,900,'01 · WhatsApp › painel Atendimento com “Atendimentos desta conversa”','A linha “Atendendo desde…” fica sob o interruptor, no lugar de “N respostas hoje”. A seção nova vem depois dos avisos e antes das opções: período (Hoje, 7 dias, 30 dias), os totais e os 4 mais novos, com “Mostrar mais” para o resto do período (o painel rola; as opções continuam logo abaixo). A primeira linha é a mensagem das 19:41, que caiu na pausa de 60 minutos e ainda espera (em --rec, com ampulheta). A das 16:01 está com o ponteiro em cima: fundo --bg-sunken e a seta em --accent. Cada linha abre a conversa na mensagem (R9).',function(){return q01('t-light');}],
+ ['02','02-painel-clique-e-antigos',1280,800,'02 · Depois do clique em “Ontem, 21:05” e com “Mostrar mais” aberto','O painel rolado até o fim da lista inteira: Propôs, Falhou, os motivos “atendimento desligado nesta conversa” e “mensagem chegou antes de o agente ser ligado”, e as duas linhas de antes da atualização (N4), sem espera e sem tema. A linha clicada fica marcada; a conversa rola até a mensagem das 21:05, que ganha uma faixa em --hl por alguns segundos.',q02],
+ ['03','03-painel-vazio',1280,800,'03 · Painel com o agente recém-ligado e nenhum atendimento ainda','Sem período nem totais: só a frase. As mensagens de antes de 19:40 continuam na conversa, e a linha de cima diz que não são respondidas.',q03],
+ ['04','04-painel-escuro',1280,900,'04 · Quadro 01 no tema escuro','Só tokens do escuro: --rec claro para “Não respondeu” e a espera correndo, --accent para “Passou para você”, a seta da linha em --accent sobre --bg-sunken.',function(){return q01('t-dark');}],
+ ['05','05-historico-7-dias',1280,1360,'05 · Automações › Atendimento › Histórico, últimos 7 dias, sem filtro','A aba rolada até o Histórico (o rodapé dos cartões aparece em cima). Filtros por pessoa, agente e desfecho, o período em segmentado, os totais do período e a tabela com uma linha por atendimento. Tema e Detalhe quebram em até duas linhas e cortam com reticências; o resto fica numa linha. A linha das 16:01 está com o ponteiro em cima.',function(){return q04();}],
+ ['06','06-historico-filtrado',1280,800,'06 · Histórico filtrado: Ana Souza e “Não respondeu”','Os filtros ativos ganham a borda em --accent e aparece “Limpar filtros”. Os totais seguem os filtros e batem com a lista (passo 6 da verificação da spec).',q05],
+ ['07','07-historico-vazio',1280,800,'07 · Histórico com filtro sem resultado','Nada com Bruno Lima, Cancelou e Hoje: totais e tabela somem, fica a frase com o atalho para limpar.',q06],
+ ['08','08-historico-1120',1120,740,'08 · Histórico na janela de 1120 × 740','Os três seletores e o período ainda cabem numa linha. As colunas de tamanho fixo (Quando 104, Pessoa 120, Agente 72, Desfecho 148, Espera 84) não mudam; Tema e Detalhe dividem o que sobra (cerca de 150 px cada) e quebram em até duas linhas. Pessoa e Agente cortam com reticências. A tabela nunca passa da largura.',function(){return q04('t-light',1120,740);}],
+ ['09','09-historico-escuro',1280,900,'09 · Quadro 05 no tema escuro','Mesma tabela no escuro, com a linha do ponteiro em --bg-sunken.',function(){return q04('t-dark',1280,900);}]
+];
+var out='';
+F.forEach(function(f){out+='<section class="bd" id="q'+f[0]+'" data-png="'+f[1]+'"><h2>'+f[4]+'</h2><p class="cap">'+f[5]+'</p><span class="tag">'+f[1].toUpperCase()+' · '+f[2]+'×'+f[3]+'</span><div class="fr0">'+f[6]()+'</div></section>';});
+document.getElementById('frames').outerHTML='<div style="display:flex;flex-direction:column;gap:56px">'+out+'</div>';
+if(window.__only){document.getElementById('q'+window.__only).classList.add('sel');}
+document.getElementById('idx').innerHTML=F.map(function(f){return '<p>'+f[4]+'</p>';}).join('');
+document.getElementById('desf').innerHTML=Object.keys(D).map(function(k){var d=D[k];return '<tr><td>'+d[1]+'</td><td>'+d[0]+', --'+(d[2]==='muted'?'text-muted':d[2])+'</td><td>'+d[3]+'</td></tr>';}).join('');
+</script></body></html>

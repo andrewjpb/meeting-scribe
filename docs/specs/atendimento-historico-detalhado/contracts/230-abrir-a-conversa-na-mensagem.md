@@ -61,3 +61,25 @@ Este contrato cria só o mecanismo. Nenhuma tela o chama ainda, a não ser por t
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação; desenho aprovado pelo Andrew)
+
+Erro do contrato: o CA5 falava em "o mesmo destaque temporário que a citação aplica hoje". Não
+existe destaque hoje: `scrollToMessage` só rola. O desenho aprovado
+(`docs/specs/atendimento-historico-detalhado/mockups/png/02-painel-clique-e-antigos.png`) mostra a
+mensagem com uma faixa de realce. Passa a valer:
+
+- CA5 (substitui): Dado `navigate(ROUTE_PATHS.whatsapp, { state: { chatId: 'c1', messageId: 'm' } })`,
+  quando a tela abre, então a conversa `c1` fica selecionada, a mensagem `m` fica visível e o
+  elemento da mensagem recebe o atributo `data-whatsapp-message-foco` por 3 segundos (constante
+  nomeada), depois o perde sozinho.
+- CA10 (novo): O realce é uma faixa na largura inteira da conversa, atrás do balão, com o fundo do
+  token `--hl` de `tokens.css`, sem cor literal, sem sombra, sem raio e sem animação de entrada. O
+  balão não muda de cor. Com `prefers-reduced-motion`, nada muda (não há animação).
+- CA11 (novo): O clique numa citação continua só rolando, sem realce (invariante mantida). O realce
+  é exclusivo da navegação com `messageId`.
+- CA12 (novo): Trocar de conversa ou navegar de novo antes dos 3 segundos tira o realce da mensagem
+  anterior; nunca há duas mensagens realçadas.
+- Invariante "Nenhuma cor, sombra, raio ou estilo novo" passa a ser: nenhum estilo novo além da
+  faixa de realce com `--hl`.
+- Superfície: pode tocar o CSS do renderer onde os estilos da conversa do WhatsApp já vivem.
