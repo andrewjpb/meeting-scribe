@@ -575,7 +575,7 @@ describe('contrato 192: modo, identificar e aceite no cartão de criar', () => {
     expect(calls.order).toEqual(['saveAgent', 'acceptRisk', 'saveBinding'])
     const state = await store.state()
     expect(state.riskAcceptedAt).toBe(new Date(NOW).toISOString())
-    expect(state.bindings).toEqual([{ ...ATENDIMENTO_BINDING_DEFAULTS, chatId: BRUNO, agentId: 'ag-1', mode: 'auto', enabled: true, identify: false, updatedAt: expect.any(String) }])
+    expect(state.bindings).toEqual([{ ...ATENDIMENTO_BINDING_DEFAULTS, chatId: BRUNO, agentId: 'ag-1', mode: 'auto', enabled: true, identify: false, updatedAt: expect.any(String), ligadoEm: expect.any(String) }])
     expect(await cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_AGENTE_MARCADO_AUTO_TEXT, modo: 'auto', identificar: false, aceiteRiscoEm: new Date(NOW).toISOString(), bound: true })
     expect(chatActionSchema.safeParse(await cardOf()).success).toBe(true)
 

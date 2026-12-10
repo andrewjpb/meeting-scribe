@@ -275,3 +275,16 @@ describe('recuperarAoAbrir com o atendimento (contrato 223, CA10)', () => {
     expect(await recuperarAoAbrir({ userData, agentsDir: userData, atendimentoDir: dir, now, log: () => undefined })).toEqual({ agentes: 1, conversas: 2 })
   })
 })
+
+describe('recuperarAtendimento: a data de ligação do vínculo (contrato 227)', () => {
+  it('CA8: o vínculo recuperado volta desligado e com o mesmo `ligadoEm`; o store o entrega com o campo', async () => {
+    const { userData, dir } = pastas()
+    const LIGADO = '2026-11-30T09:00:00.000Z'
+    gravar(dir, ATENDIMENTO_FILE, conteudo([N]))
+    gravar(dir, `${ATENDIMENTO_FILE}.corrupt-200`, conteudo([A], [vinculo(X, 'ag-a', { pausedUntil: PAUSA, ligadoEm: LIGADO })]))
+    expect(await recuperarAtendimento({ dir, userData, now })).toEqual({ agentes: 1, conversas: 1 })
+    const esperado = vinculo(X, 'ag-a', { enabled: false, pausedUntil: null, ligadoEm: LIGADO })
+    expect(ler(dir).bindings).toEqual([esperado])
+    expect((await createAtendimentoStore({ dir, now }).state()).bindings).toEqual([esperado])
+  })
+})

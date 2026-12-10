@@ -19132,10 +19132,10 @@ async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: Brows
       await settle(contents)
       shots.push(await capture(win, ctx.outDir, name))
     }
-    /** O atendimento sem a hora da gravação (o que importa comparar). */
+    /** O atendimento sem a hora da gravação nem a de quando foi ligado (o que importa comparar). */
     const semHora = (item: AtendimentoBinding | undefined): Record<string, unknown> | null => {
       if (!item) return null
-      const { updatedAt: _u, ...rest } = item
+      const { updatedAt: _u, ligadoEm: _l, ...rest } = item
       return rest
     }
     const brunoBinding = async (): Promise<AtendimentoBinding | undefined> => (await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_BRUNO)

@@ -108,13 +108,18 @@ export interface AtendimentoBinding {
   /** Gravado só pelo próprio atendimento (`setPausedUntil`); salvar a conversa não muda. */
   pausedUntil: string | null
   updatedAt: string
+  /**
+   * Contrato 227: quando o vínculo passou de desligado (ou inexistente) para ligado. Gravado só pelo store, como
+   * `updatedAt`; vínculo salvo antes do campo continua sem ele (nenhuma data é inventada).
+   */
+  ligadoEm?: string | undefined
 }
 
 /** O que o painel da conversa manda: `chatId` e `agentId` sempre; o que faltar vale `ATENDIMENTO_BINDING_DEFAULTS`. */
-export type AtendimentoBindingInput = Pick<AtendimentoBinding, 'chatId' | 'agentId'> & Partial<Omit<AtendimentoBinding, 'chatId' | 'agentId' | 'pausedUntil' | 'updatedAt'>>
+export type AtendimentoBindingInput = Pick<AtendimentoBinding, 'chatId' | 'agentId'> & Partial<Omit<AtendimentoBinding, 'chatId' | 'agentId' | 'pausedUntil' | 'updatedAt' | 'ligadoEm'>>
 
 /** Padrões de um atendimento novo. */
-export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'chatId' | 'agentId' | 'updatedAt'>> = Object.freeze({
+export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'chatId' | 'agentId' | 'updatedAt' | 'ligadoEm'>> = Object.freeze({
   enabled: true,
   mode: 'draft',
   ritmo: 'padrao',
@@ -131,7 +136,8 @@ export const ATENDIMENTO_BINDING_DEFAULTS: Readonly<Omit<AtendimentoBinding, 'ch
 })
 
 /**
- * Contrato 192: o atendimento gravado como pedido de `saveBinding`, sem `pausedUntil` e `updatedAt` (que o store mantém).
+ * Contrato 192: o atendimento gravado como pedido de `saveBinding`, sem `pausedUntil`, `updatedAt` e `ligadoEm` (que o
+ * store mantém).
  * O cartão da conversa muda só o que a ação pede e deixa o resto como está.
  */
 export function atendimentoBindingInputDe(binding: AtendimentoBinding): AtendimentoBindingInput {
@@ -236,6 +242,78 @@ export interface AtendimentoLogListRequest {
   chatId?: string
 }
 
+// Contrato 227: o registro de cada atendimento (uma sequência de mensagens de um contato numa conversa com agente) em
+// `atendimentos.jsonl`, separado do histórico de eventos. Atualizar um atendimento é acrescentar uma linha com o mesmo
+// `id`; a mais recente vale. Nenhum texto de mensagem entra no registro.
+
+export const ATENDIMENTOS_FILE = 'atendimentos.jsonl'
+/** Os atendimentos mais recentes que ficam no arquivo. */
+export const ATENDIMENTOS_MAX = 5000
+export const ATENDIMENTOS_LIST_DEFAULT = 200
+export const ATENDIMENTOS_LIST_MAX = 1000
+export const ATENDIMENTO_TEMA_MAX = 60
+
+export const ATENDIMENTO_DESFECHOS = ['respondeu', 'propos', 'passou', 'nao-respondeu', 'cancelou', 'falhou'] as const
+export type AtendimentoDesfecho = (typeof ATENDIMENTO_DESFECHOS)[number]
+
+/** Por que o atendimento com desfecho `nao-respondeu` não teve resposta. */
+export const ATENDIMENTO_SEM_RESPOSTA = ['dono-respondeu', 'pausada', 'desligado', 'pausa-geral', 'fora-do-horario', 'limite', 'antes-de-ligar', 'antiga'] as const
+export type AtendimentoSemResposta = (typeof ATENDIMENTO_SEM_RESPOSTA)[number]
+
+export const ATENDIMENTOS_PERIODOS = ['hoje', '7d', '30d', 'tudo'] as const
+export type AtendimentosPeriodo = (typeof ATENDIMENTOS_PERIODOS)[number]
+
+export interface Atendimento {
+  /** O id da primeira mensagem do contato na sequência. */
+  id: string
+  chatId: string
+  agentId: string
+  desfecho: AtendimentoDesfecho
+  /** A hora da primeira mensagem do contato (ISO). */
+  chegouEm: string
+  /** Inteiro, a partir de 1. */
+  mensagens: number
+  /** A hora em que esta linha foi gravada (ISO). */
+  registradoEm: string
+  /** A saída da primeira parte da resposta (ISO). */
+  respondidoEm?: string | undefined
+  /** A primeira mensagem que saiu na conversa depois de um "não respondeu" (ISO). */
+  encerradoEm?: string | undefined
+  /** Só com o desfecho `nao-respondeu`. */
+  semResposta?: AtendimentoSemResposta | undefined
+  /** O fim da pausa (ISO), para `dono-respondeu` e `pausada`. */
+  ate?: string | undefined
+  /** Para `limite` e `fora-do-horario`. */
+  limite?: AtendimentoMotivo | undefined
+  /** Até `ATENDIMENTO_TEMA_MAX`. */
+  tema?: string | undefined
+  /** Até `ATENDIMENTO_REASON_MAX`, numa linha. */
+  detalhe?: string | undefined
+  /** Só com o desfecho `propos`. */
+  proposta?: 'enviada' | 'descartada' | undefined
+  /** Só com o desfecho `respondeu`. */
+  cortado?: 'dono' | 'contato' | undefined
+}
+
+export type AtendimentoListado = Atendimento & { antigo?: true; abrirEm?: string }
+
+export interface AtendimentosListRequest {
+  chatId?: string
+  agentId?: string
+  desfecho?: AtendimentoDesfecho
+  periodo?: AtendimentosPeriodo
+  limit?: number
+}
+
+export interface AtendimentosTotais {
+  chegaram: number
+  respondidos: number
+  naoRespondidos: number
+  esperaMediaMs: number | null
+}
+
+export type AtendimentosListResult = { ok: true; atendimentos: AtendimentoListado[]; total: number; totais: AtendimentosTotais } | AtendimentoFailure
+
 // Contrato 141: o serviço que liga as mensagens ao agente. O estado de cada conversa em memória (a resposta agendada,
 // a proposta do modo rascunho, a passagem para o dono) não vai para o disco e se perde ao fechar o app.
 
@@ -253,13 +331,18 @@ export interface AtendimentoRuntimeEntry {
   draft: AtendimentoDraft | null
   /** Quando o agente passou a conversa para o dono (ou falhou); zera quando o dono responde. */
   handedOffAt: string | null
+  /** Contrato 227: a sequência de mensagens do contato que ainda espera resposta (desde a primeira, ISO). */
+  aguardando?: { desde: string; mensagens: number }
 }
 
 /** `scribe:atendimento-runtime`: por `chatId`. */
 export type AtendimentoRuntime = Record<string, AtendimentoRuntimeEntry>
 
-/** A decisão do agente: responder com um texto ou passar a conversa para o dono. */
-export type AtendimentoDecision = { acao: 'responder'; texto: string } | { acao: 'passar'; motivo: string }
+/**
+ * A decisão do agente: responder com um texto ou passar a conversa para o dono. Contrato 227: `tema`, quando vier, é o
+ * assunto da conversa em poucas palavras (até `ATENDIMENTO_TEMA_MAX`).
+ */
+export type AtendimentoDecision = { acao: 'responder'; texto: string; tema?: string } | { acao: 'passar'; motivo: string; tema?: string }
 
 /** Mensagem de exemplo do "Testar agente". */
 export const ATENDIMENTO_TEST_MESSAGE_MAX = 2000

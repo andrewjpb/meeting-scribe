@@ -244,7 +244,7 @@ describe('contrato 192: o clique no cartão da conversa', () => {
     expect(calls.bindings).toEqual([{ chatId: BRUNO, agentId: a, enabled: true, mode: 'draft', identify: false }])
     expect(calls.acceptRisk).toBe(0)
     const state = await store.state()
-    expect(state.bindings).toEqual([{ ...ATENDIMENTO_BINDING_DEFAULTS, chatId: BRUNO, agentId: a, updatedAt: expect.any(String) }])
+    expect(state.bindings).toEqual([{ ...ATENDIMENTO_BINDING_DEFAULTS, chatId: BRUNO, agentId: a, updatedAt: expect.any(String), ligadoEm: expect.any(String) }])
     expect(saved.at(-1)).toEqual(state)
     expect(await cardOf()).toMatchObject({ status: 'done', result: 'Atendimento ligado em Rascunho.', modo: 'draft', identificar: false, aceiteRiscoEm: null, error: null })
   })

@@ -194,7 +194,10 @@ export function createAtendimentoStore({ dir, now = Date.now, newId = randomUUID
         const current = draft.bindings.find((binding) => binding.chatId === fields.chatId)
         // A pausa é do próprio atendimento (`setPausedUntil`): salvar o painel ligado não a desfaz, nem trocando o agente.
         // Contrato 221 (D3): desligado, a pausa sai.
-        const binding: AtendimentoBinding = { ...fields, pausedUntil: fields.enabled ? (current?.pausedUntil ?? null) : null, updatedAt: at }
+        // Contrato 227: `ligadoEm` é a hora em que o vínculo passou de desligado (ou inexistente) para ligado; nos demais
+        // salvamentos fica como estava, e o vínculo de antes do campo continua sem ele.
+        const ligadoEm = fields.enabled && !current?.enabled ? at : current?.ligadoEm
+        const binding: AtendimentoBinding = { ...fields, pausedUntil: fields.enabled ? (current?.pausedUntil ?? null) : null, updatedAt: at, ...(ligadoEm === undefined ? {} : { ligadoEm }) }
         draft.bindings = current ? draft.bindings.map((known) => (known.chatId === fields.chatId ? binding : known)) : [...draft.bindings, binding]
         return { ok: true, value: binding }
       })
