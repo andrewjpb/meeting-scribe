@@ -15,10 +15,26 @@ import { QUIET_BUTTON } from '../chat/ChatMessages'
 import { COST_HINT, costLabel } from '../chat/format'
 import type { ChatMeetings } from '../chat/useChatMeetings'
 import { dayLabel, timeLabel } from '../meetings/format'
+import { AgentAvatar } from '../agents/AgentAvatar'
 import { useAutomations } from '../agents/automationsStore'
 import { RunAnswer } from '../agents/parts'
 
 const runTitle = (run: Pick<AutomationRunListItem, 'taskName' | 'trigger' | 'agentName'>): string => run.taskName ?? `${RUN_TRIGGER_LABELS[run.trigger]}: ${run.agentName}`
+
+/**
+ * Contrato 214 (R8, quadro 07): a coluna "Agente" de Execuções e de Agendamentos. Com o agente achado, o personagem em
+ * 20 px (sem personagem, o selo dele) antes do nome; agente excluído ou sem agente (lembrete), só o nome.
+ */
+export function AgenteColuna({ agentId, name }: { agentId: string | null; name: string }) {
+  const agent = useAutomations((state) => (agentId ? state.agents.find((item) => item.id === agentId) : undefined))
+  if (!agent) return <>{name}</>
+  return (
+    <span className="inline-flex items-center gap-2">
+      <AgentAvatar key={agent.character ?? 'sem-personagem'} size={20} character={agent.character} fallback={{ kind: 'automacoes', icon: agent.icon, color: agent.color }} decorative />
+      {name}
+    </span>
+  )
+}
 
 export function RunsTab({ meetings }: { meetings: ChatMeetings }) {
   const runs = useAutomations((state) => state.runs)
@@ -86,7 +102,9 @@ export function RunsTab({ meetings }: { meetings: ChatMeetings }) {
                       {runTitle(run)}
                     </button>
                   </td>
-                  <td className="py-1.5 pr-4 text-text-muted">{run.agentName}</td>
+                  <td className="py-1.5 pr-4 text-text-muted">
+                    <AgenteColuna agentId={run.agentId} name={run.agentName} />
+                  </td>
                   <td className={`py-1.5 pr-4 ${run.status === 'error' || run.status === 'timeout' ? 'text-rec' : 'text-text-muted'}`}>{RUN_STATUS_LABELS[run.status]}</td>
                   <td className="py-1.5 pr-4 text-text-muted tabular">{run.status === 'running' || run.status === 'skipped' ? '—' : durationLabel(run.durationMs)}</td>
                   <td className="py-1.5 pr-4 text-text-muted tabular" title={COST_HINT}>
