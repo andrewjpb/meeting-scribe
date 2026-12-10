@@ -38,3 +38,29 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Relatório final
 Arquivos alterados; resultado dos gates com as contagens do smoke; a tabela da auditoria resumida (quantos conferem, quantos divergem, quais pendências); se `smoke.ts` mudou, o quê e por quê; o prompt do teste navegado inteiro. Não commitar.
+
+## Adendo 1
+
+Da coordenadora, 10/12/2026. Onde diferir do corpo do contrato, vale o adendo.
+
+- A1. Você NÃO roda o smoke nem `pnpm gates` (a tela de verdade está reservada e o script da versão refaz o gate inteiro nesta mesma árvore logo depois). Os prints e o `report.json` do gate verde da ponta (02:41 de 10/12/2026: 369 PNGs, 503 ok, 0 falhas) estão, somente para leitura, em `/Users/andrew/Documents/GitHub/meeting-scribe/.claude/worktrees/agent-a728457192a3e8c7a/apps/desktop/out/smoke/` (os 13 novos começam com `agentes-personagem-`). Abra os 13 com Read para a auditoria, e os mockups correspondentes. Para `docs/telas`, copie de lá os PNGs que o formato da pasta pedir (veja em `docs/telas/README.md` e nas pastas existentes como os prints são guardados e referenciados; siga o mesmo padrão e diga no relatório o tamanho total do que copiou).
+- A2. CA6 muda: você NÃO edita `smoke.ts`. Se a auditoria achar um print "quebrado" por causa do roteiro do smoke, registre em "Pendências" com o nome do print e o que deveria aparecer, e destaque no relatório. Código nenhum é alterado por este contrato.
+- A3. A seção "Pendências" da auditoria tem de trazer, além do que você achar nos prints, estes itens já conhecidos (confirme nos prints os que forem visíveis e diga a severidade):
+  (1) Lista de agentes do Atendimento e o uso de cada um ("1 conversa · Rascunho") não acompanham o que outra janela salva; só o estado ao vivo acompanha (antigo, anterior a esta versão).
+  (2) A passagem "passou para você" de uma conversa sobrevive ao vínculo apagado: um agente novo ligado nela já nasce "Passou para você".
+  (3) WhatsApp com o painel aberto em 1120 px: o selo do agente no cabeçalho sai cortado ("Jaci L… · passou para v…") e a lista de conversas some (print `agentes-personagem-whatsapp-light`).
+  (4) Formulário de agente: texto visível passando por baixo da barra de abas fixa ao rolar (print `agentes-personagem-form-automacoes-light`).
+  (5) Galeria: avatar de 64 em vez de 96 e X na faixa fora do quadro 12 (divergências aceitas: decisão 13 e D15).
+  (6) Cartão da lista: texto extraído "Falhou às HH:MM ·Ver em Execuções" sem espaço antes do link; linha do agente de triagem mostra "A cada mensagem · 1 agendamento" (o quadro 01 não mostra a contagem); tamanhos de texto seguem o contrato (13/600, nome 15/600), não o quadro (12/500, 14/700).
+  (7) Formulário: o rádio "Sem personagem" fica fora do grupo de rádios; depois de "Sem personagem" não há sugestão anterior para comparar.
+  (8) Print `agentes-personagem-execucoes-light`: as execuções do roteiro não ficam à vista; print `agentes-personagem-estados-light`: o terceiro estado sai "Parado" com pose de pausado (o "Pausado até HH:MM" é provado por check, não por print).
+  (9) Smoke: risco remanescente de virar a meia-noite entre semear e conferir a lista de reuniões (`smoke.ts` ~1371); o grupo novo não restaura ids, execuções, conversas do Assistente, notificações nem o histórico do atendimento (por desenho, Adendo 2 do 217).
+- A4. Notas da versão: `versao: 0.32.0`, `data: 2026-12-10`, `semana: 2026-W50`. Linguagem de quem usa, sem termo técnico; diga também, em uma linha, que os agentes só trabalham com o app aberto e o Mac ligado (é a proposta do produto, não uma limitação a pedir desculpa). Não prometa nada que não existe.
+- A5. O prompt do teste navegado NÃO vai no relatório: escreva-o inteiro no arquivo `/private/tmp/claude-501/-Users-andrew-Documents-GitHub-meeting-scribe/f369f2d1-2f0f-41c1-ac09-062722c9cc87/scratchpad/prompt-teste-navegado-0.32.0.md` (fora do repositório; a coordenadora leva para a pasta de entregas). Formato da skill `relatorio-teste-navegado`: app instalado em `/Applications/LAP Reuniões.app` na versão 0.32.0 (conferir processo e versão antes), as duas partes da "Verificação end-to-end" da spec, a lista dos 13 prints esperados, e os quatro defeitos conhecidos (itens 1 a 4 do A3) como pontos a confirmar ou descartar. O teste não envia mensagem real a ninguém e não usa conversa de cliente.
+- A6. Você NÃO arquiva a spec (a coordenadora faz no commit de fechamento) e não escreve nada em `~/Documents/LAP/` nem em cofre nenhum.
+
+## Adendo 2 (10/12/2026, coordenadora, depois da revisão cega)
+
+- O aviso de não voltar de versão deixa de ser o texto fixado no CA4: a revisão mostrou que ele dizia menos do que acontece. Na 0.31.0, todo agente das Automações gravado pela 0.32.0 (com `character`, `tone` ou `fromTemplate`) some da lista, e o `atendimento.json` com campos novos é renomeado para `.corrupt-…`, de modo que o atendimento parte vazio e não volta sozinho ao atualizar de novo. Texto novo, igual no guia, no README e nas notas: "nela, os agentes criados ou editados nesta versão somem da lista, e o atendimento do WhatsApp pode deixar de abrir por inteiro e não voltar sozinho quando você atualizar de novo."
+- O comentário de origem dos 10 artboards novos passa a apontar para `docs/specs/_archive/agentes-personagem/`.
+
