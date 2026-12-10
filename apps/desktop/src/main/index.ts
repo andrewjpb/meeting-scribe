@@ -3644,8 +3644,9 @@ void app.whenReady().then(async () => {
   const instalacao = decidirInstalacao(userData)
   const services = createAppServices(userData, instalacao)
   // Contrato 222 (D7): o que uma versão antiga descartou volta antes de qualquer store ler (os stores leem só no primeiro
-  // uso). O `agents.json` fica na própria pasta de dados. Nunca lança.
-  await recuperarAoAbrir({ userData, agentsDir: userData })
+  // uso). O `agents.json` fica na própria pasta de dados; o `atendimento.json`, na pasta do store do atendimento
+  // (contrato 223). Nunca lança.
+  await recuperarAoAbrir({ userData, agentsDir: userData, atendimentoDir: join(userData, WHATSAPP_DIR) })
   // Contrato 124 (R35): a migração única para tarefas antes do bloqueio, do IPC e das Automações.
   await services.migrarTarefas()
   // Contrato 216 (R14): uma vez por instalação. A nova ganha os seis prontos (os de Automações já vieram pelo `seed`);
