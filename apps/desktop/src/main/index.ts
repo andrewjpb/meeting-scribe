@@ -24,7 +24,8 @@ import type { AgentProfileId, AppSettings } from '../shared/settings-defaults'
 import type { TranscriptDocument } from '../shared/transcription'
 import { WHATSAPP_CHAT_ID_PATTERN, whatsappStateLabel, type WhatsAppMessage } from '../shared/whatsapp'
 import { isBrowserUrl } from './accounts/oauth'
-import { createFileAgentsStore } from './agents/store'
+import { createFileAgentsStore, type AgentsStore } from './agents/store'
+import { AGENTES_PRONTOS_VERSION, decidirInstalacao, estadoDaFaixa, fecharFaixa, gravarMarcador, iniciarAgentesProntos, lerMarcador, seedDaInstalacaoNova, semearAgentesProntos, temMarcador, type Instalacao } from './agents/semear'
 import { netHttp } from './accounts/transport'
 import { createGatewayClient, type FetchInit, type FetchResponse } from './assemblyai/gateway'
 import { createFileTranscriber } from './assemblyai/transcript'
@@ -1108,6 +1109,8 @@ interface AppServices {
   atendimentoService: AtendimentoService
   /** Contrato 211: os fatos ao vivo dos agentes (`scribe:agents-live` e o aviso `scribe:agents-live-changed`). */
   agentesAoVivo: AgentesAoVivoService
+  /** Contrato 216: o store dos agentes das Automações, para a semeadura do boot (antes do IPC, sem avisar janela). */
+  agentsStore: AgentsStore
   /** Contrato 161: o motor da triagem do WhatsApp (etiquetas por conversa; só etiqueta, nunca envia). */
   triagem: TriagemService
   /** Contrato 195: a guarda dos anexos da pergunta do Assistente (os canais `scribe:chat-attach-*`; o envio é do 196). */
@@ -1148,7 +1151,7 @@ function fetchImpl(url: string, init: FetchInit): Promise<FetchResponse> {
   return net.fetch(url, init as RequestInit) as unknown as Promise<FetchResponse>
 }
 
-function createAppServices(userData: string): AppServices {
+function createAppServices(userData: string, instalacao: Instalacao): AppServices {
   const secrets = createSecretStore({
     dir: userData,
     safeStorage: smokeFixtures ? memorySafeStorage() : safeStorage,
@@ -2196,8 +2199,13 @@ function createAppServices(userData: string): AppServices {
   const smokeAutomations = smokeFixtures?.automations
   // Contrato 124: o mesmo store das Automações é o que a migração R35 lê e limpa (um cache só).
   const schedulesStore = createFileSchedulesStore({ dir: userData })
+  // Contrato 216 (D14): na instalação nova (e sem o marcador), os três prontos de Automações no lugar dos exemplos.
+  const agentsStore = createFileAgentsStore({
+    dir: userData,
+    ...(instalacao === 'nova' && !temMarcador(userData) ? { seed: seedDaInstalacaoNova } : {}),
+  })
   const automations = createAutomationsService({
-    agents: createFileAgentsStore({ dir: userData }),
+    agents: agentsStore,
     schedules: schedulesStore,
     runs: createFileRunsStore({ dir: userData }),
     runner: createAgentRunner({
@@ -2779,6 +2787,7 @@ function createAppServices(userData: string): AppServices {
     atendimentoLog,
     atendimentoService,
     agentesAoVivo,
+    agentsStore,
     triagem,
     chatAttachments,
     assistantFolders: {
@@ -3552,6 +3561,9 @@ function registerIpc(services: AppServices): void {
   handle('scribe:automations-pause', appOrigin, (_event, request) => automations.setPaused(request))
   // Contrato 211 (D6): recusado com o app bloqueado (`WHEN_LOCKED`); a tela pede uma vez e depois ouve o aviso.
   handle('scribe:agents-live', appOrigin, () => agentesAoVivo.fatos())
+  // Contrato 216 (D15): a faixa da instalação nova, lida e fechada no marcador; os dois recusados com o app bloqueado.
+  handle('scribe:agentes-prontos-estado', appOrigin, () => estadoDaFaixa(app.getPath('userData')))
+  handle('scribe:agentes-prontos-faixa-fechar', appOrigin, () => fecharFaixa(app.getPath('userData')))
   onEvent('scribe:chat-close', appOrigin, (_event, request) => chat.close((request as { id?: unknown } | undefined)?.id))
   onEvent('scribe:chat-leave', appOrigin, (_event, request) => chat.leave((request as { id?: unknown } | undefined)?.id))
   // Só `https://`, e só depois da confirmação na tela; qualquer outra coisa é ignorada.
@@ -3627,9 +3639,20 @@ void app.whenReady().then(async () => {
   registerDisplayMediaHandler(ses, appOrigin)
   if (!isDev) handleAppScheme(ses, rendererRoot)
   const userData = app.getPath('userData')
-  const services = createAppServices(userData)
+  // Contrato 216 (D13): "instalação nova?" é decidido aqui, antes de qualquer store gravar em `userData`.
+  const instalacao = decidirInstalacao(userData)
+  const services = createAppServices(userData, instalacao)
   // Contrato 124 (R35): a migração única para tarefas antes do bloqueio, do IPC e das Automações.
   await services.migrarTarefas()
+  // Contrato 216 (R14): uma vez por instalação. A nova ganha os seis prontos (os de Automações já vieram pelo `seed`);
+  // a que já existia só grava o marcador. Falha aqui não impede o app de abrir.
+  await iniciarAgentesProntos(userData, instalacao, {
+    agents: services.agentsStore,
+    atendimento: services.atendimento,
+    ...(app.isPackaged ? {} : { log: (message: string) => console.log(message) }),
+  }).catch((error: unknown) => {
+    if (!app.isPackaged) console.warn('[agentes-prontos] a semeadura falhou', error instanceof Error ? error.message : '')
+  })
   chatService = services.chat
   lockService = services.lock
   // Antes da primeira janela: o IPC já recusa o conteúdo se o app abrir bloqueado (CA6).
@@ -3787,6 +3810,22 @@ void app.whenReady().then(async () => {
           broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
           return ok
         },
+      },      // Contrato 216: o gancho da instalação nova (o smoke abre como instalação que já existia). A mesma semeadura do
+      // boot, nos stores vivos: as Automações pelo serviço (que avisa as janelas), o atendimento pelo store e o aviso de
+      // sempre; o marcador vira `nova` com a faixa aberta.
+      prontos: {
+        simularInstalacaoNova: async () => {
+          const criados = await semearAgentesProntos({
+            agents: { list: async () => (await services.automations.listAgents()).agents, save: (input) => services.automations.saveAgent(input) },
+            atendimento: services.atendimento,
+            marcador: () => gravarMarcador(smokeUserData, { version: AGENTES_PRONTOS_VERSION, instalacao: 'nova', decididoEm: new Date().toISOString(), faixaAberta: true }),
+          })
+          services.atendimentoService.stateChanged(await services.atendimento.state())
+          broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
+          services.agentesAoVivo.avisar()
+          return criados
+        },
+        marcador: () => lerMarcador(smokeUserData),
       },
     })
     // `app.exit` não passa por `will-quit`.

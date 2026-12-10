@@ -387,6 +387,8 @@ export interface SmokeContext {
   redes: Pick<RedesService, 'refreshDue' | 'state' | 'tick' | 'publications'>
   /** Contrato 144: o atendimento no WhatsApp (o estado gravado e a pausa da conversa tirada pelo store, com o aviso às janelas). */
   atendimento: Pick<AtendimentoStore, 'state'> & { clearPause: (chatId: string) => Promise<boolean> }
+  /** Contrato 216: o gancho da instalação nova (o smoke abre como instalação que já existia). */
+  prontos: { simularInstalacaoNova: () => Promise<{ automacoes: number; atendimento: number }>; marcador: () => unknown }
 }
 
 interface Check {

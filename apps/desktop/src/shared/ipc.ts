@@ -851,6 +851,12 @@ export interface InvokeChannels {
   /** Contrato 211 (D6): os fatos ao vivo de cada agente (Automações e atendimento); só leitura. */
   'scribe:agents-live': { request: undefined; response: AgentesAoVivo }
   // fim 211
+  // 216: agentes prontos
+  /** Contrato 216 (D15): a faixa da instalação nova está aberta? (o marcador `agentes-prontos.json`); só leitura. */
+  'scribe:agentes-prontos-estado': { request: undefined; response: { faixaAberta: boolean } }
+  /** Contrato 216 (D15): fecha a faixa nas duas abas, de vez. */
+  'scribe:agentes-prontos-faixa-fechar': { request: undefined; response: { ok: boolean } }
+  // fim 216
 }
 
 /** renderer -> main, sem resposta (`__scribeApi.send` / `ipcMain.on`). */
@@ -1392,6 +1398,10 @@ const INVOKE: Record<InvokeChannel, true> = {
   // 211: agentes ao vivo
   'scribe:agents-live': true,
   // fim 211
+  // 216: agentes prontos
+  'scribe:agentes-prontos-estado': true,
+  'scribe:agentes-prontos-faixa-fechar': true,
+  // fim 216
 }
 const RENDERER_EVENTS: Record<RendererEvent, true> = {
   'scribe:csp-violation': true,
@@ -1906,6 +1916,10 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   // 211: agentes ao vivo (recusado, como as Automações e o atendimento)
   'scribe:agents-live': 'refused',
   // fim 211
+  // 216: agentes prontos (recusado, como as Automações e o atendimento)
+  'scribe:agentes-prontos-estado': 'refused',
+  'scribe:agentes-prontos-faixa-fechar': 'refused',
+  // fim 216
 })
 
 /**

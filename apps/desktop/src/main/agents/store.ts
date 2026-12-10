@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { AGENTS_MAX, EXAMPLE_AGENTS, isOfferedModel, type Agent, type AgentSaveResult } from '../../shared/automations'
+import { AGENTS_MAX, EXAMPLE_AGENTS, isOfferedModel, type Agent, type AgentInput, type AgentSaveResult } from '../../shared/automations'
 import { agentInputSchema, agentSchema, automationIdSchema } from '../../shared/automations-schema'
 
 export const AGENTS_FILE = 'agents.json'
@@ -26,6 +26,8 @@ export interface AgentsStoreOptions {
   dir: string
   now?: () => number
   newId?: () => string
+  /** Contrato 216 (D14): os agentes da primeira vez (sem o arquivo); padrão, os exemplos de hoje. */
+  seed?: () => readonly Omit<AgentInput, 'id'>[]
 }
 
 const fileSchema = z.object({ version: z.literal(AGENTS_VERSION), agents: z.array(z.unknown()) })
@@ -33,7 +35,7 @@ const fileSchema = z.object({ version: z.literal(AGENTS_VERSION), agents: z.arra
 /** Nome para comparar: sem espaços nas pontas e sem diferenciar maiúsculas. */
 const nameKey = (name: string): string => name.trim().toLocaleLowerCase('pt-BR')
 
-export function createFileAgentsStore({ dir, now = Date.now, newId = randomUUID }: AgentsStoreOptions): AgentsStore {
+export function createFileAgentsStore({ dir, now = Date.now, newId = randomUUID, seed = () => EXAMPLE_AGENTS }: AgentsStoreOptions): AgentsStore {
   const file = join(dir, AGENTS_FILE)
   let queue: Promise<unknown> = Promise.resolve()
   let cache: Agent[] | null = null
@@ -59,9 +61,9 @@ export function createFileAgentsStore({ dir, now = Date.now, newId = randomUUID 
     try {
       raw = await readFile(file, 'utf8')
     } catch {
-      // Primeira vez: os exemplos.
+      // Primeira vez: os exemplos (ou, na instalação nova, os agentes prontos; contrato 216).
       const at = stamp()
-      const seeded = EXAMPLE_AGENTS.map((example): Agent => ({ ...example, id: newId(), scope: { ...example.scope }, output: { ...example.output }, mcpServers: [], createdAt: at, updatedAt: at }))
+      const seeded = seed().map((example): Agent => ({ ...example, id: newId(), scope: { ...example.scope }, output: { ...example.output }, mcpServers: [], createdAt: at, updatedAt: at }))
       await write(seeded)
       return seeded
     }
