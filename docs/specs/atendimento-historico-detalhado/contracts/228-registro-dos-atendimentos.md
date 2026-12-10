@@ -117,3 +117,10 @@ Substitui o que conflitar acima.
 - **CA11, linhas antigas:** a linha `sent` antiga vira `respondeu` **com** `respondidoEm` = `at` da
   linha e sem contar em `esperaMediaMs` (não há hora de chegada confiável: `chegouEm` = `at`, espera
   zero não entra na média). Para isso a média ignora atendimentos `antigo`.
+
+## Adendo 2 (10/12/2026, errata achada na implementação)
+
+- **CA11:** onde se lê "devolve seis atendimentos", leia-se **sete**. A lista do próprio critério
+  tem sete (respondeu, propos, passou, falhou, cancelou e dois `nao-respondeu`) e é ela que vale.
+- **CA11, o que o contrato não fixava e fica assim:** `registradoEm` da linha antiga = `at` da
+  linha; `drafted` antigo vira `propos` sem `proposta`; `detalhe` só no `handed-off`.

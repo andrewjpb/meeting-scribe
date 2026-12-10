@@ -119,3 +119,11 @@ ligou(chatId, agentId, ultimas: readonly { id: string; at: number; fromMe: boole
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação; vem da revisão do contrato 229)
+
+- **CA18, acréscimo:** o `tema` que chega do modelo pode trazer caractere de controle que não é
+  espaço (o `parseReplyDecision` só junta espaços e corta em 60). Antes de gravar, o acompanhamento
+  troca todo caractere de controle (código menor que 0x20, e 0x7f) por espaço, junta espaços
+  repetidos, apara as pontas e só então aplica o corte em `ATENDIMENTO_TEMA_MAX`; se sobrar vazio,
+  o registro fica sem `tema`. Teste com `"Or\u0007çamento\u0000  novo"` → `"Or çamento novo"`.
