@@ -2,6 +2,7 @@
 // (confirma; recusado se um agendamento usa o agente, com a lista dos agendamentos). O formulário abre no lugar da lista.
 // Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
 // Contrato 216: "Agentes prontos" antes de "Novo agente" abre a galeria no lugar da lista; a faixa da instalação nova.
+// Contrato 225: a faixa da recuperação na volta de versão, acima da faixa dos prontos.
 import { Copy, LayoutGrid, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AGENT_MODEL_LABELS, SCOPE_LABELS, type Agent, type AgentInput } from '@shared/automations'
@@ -14,6 +15,7 @@ import { AgentForm, blankAgent, copyName } from './AgentForm'
 import { useAoVivo, useAoVivoTicker, useVisaoAutomacao } from './aoVivoStore'
 import { useAutomations } from './automationsStore'
 import { CartaoAgente } from './CartaoAgente'
+import { FaixaRecuperacao, useFaixaRecuperacao, useTextoRecuperacao } from './FaixaRecuperacao'
 import { devolverFocoNaAba, FaixaProntos, GaleriaProntos, useFaixaProntos, useGaleriaProntos } from './GaleriaProntos'
 
 /** Agente em edição: `null` é a lista. */
@@ -39,11 +41,13 @@ export function AgentsTab({ meetings }: { meetings: ChatMeetings }) {
   const devolverFoco = useGaleriaProntos((state) => (state.devolverFoco === 'automacoes' ? state.origem.automacoes : null))
   const raiz = useRef<HTMLDivElement>(null)
   const faixaAberta = useFaixaProntos((state) => state.faixaAberta)
+  const textoRecuperacao = useTextoRecuperacao()
   useAoVivoTicker()
 
   useEffect(() => {
     void useAoVivo.getState().carregar()
     void useFaixaProntos.getState().carregar()
+    void useFaixaRecuperacao.getState().carregar()
     // Como o formulário, a galeria não fica aberta ao sair da aba.
     return () => useGaleriaProntos.getState().fechar('automacoes')
   }, [])
@@ -72,6 +76,7 @@ export function AgentsTab({ meetings }: { meetings: ChatMeetings }) {
           </Button>
         </div>
       </div>
+      {textoRecuperacao && <FaixaRecuperacao texto={textoRecuperacao} />}
       {faixaAberta && <FaixaProntos onAbrir={() => useGaleriaProntos.getState().abrir('automacoes', 'agentes-prontos-faixa-abrir')} />}
       {agents.length === 0 ? (
         <p data-agents-empty className="text-13 text-text-muted">

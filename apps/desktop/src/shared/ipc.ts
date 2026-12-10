@@ -127,6 +127,7 @@ import type {
 } from './whatsapp'
 import type { WhatsAppAttachPickResult, WhatsAppSendMediaRequest, WhatsAppSendMediaResult } from './whatsapp-attach'
 import type { WhatsAppRitmoSettings } from './whatsapp-ritmo'
+import type { EstadoRecuperacao } from './recuperacao'
 
 export interface AppInfo {
   name: string
@@ -857,6 +858,12 @@ export interface InvokeChannels {
   /** Contrato 216 (D15): fecha a faixa nas duas abas, de vez. */
   'scribe:agentes-prontos-faixa-fechar': { request: undefined; response: { ok: boolean } }
   // fim 216
+  // 225: faixa da recuperação
+  /** Contrato 225 (D12): a faixa da recuperação na volta de versão (o marcador `recuperacao.json`); só leitura. */
+  'scribe:recuperacao-estado': { request: undefined; response: EstadoRecuperacao }
+  /** Contrato 225 (D12): fecha a faixa nas duas abas e zera as contagens; devolve o estado novo. */
+  'scribe:recuperacao-faixa-fechar': { request: undefined; response: EstadoRecuperacao }
+  // fim 225
 }
 
 /** renderer -> main, sem resposta (`__scribeApi.send` / `ipcMain.on`). */
@@ -1402,6 +1409,10 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:agentes-prontos-estado': true,
   'scribe:agentes-prontos-faixa-fechar': true,
   // fim 216
+  // 225: faixa da recuperação
+  'scribe:recuperacao-estado': true,
+  'scribe:recuperacao-faixa-fechar': true,
+  // fim 225
 }
 const RENDERER_EVENTS: Record<RendererEvent, true> = {
   'scribe:csp-violation': true,
@@ -1920,6 +1931,10 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:agentes-prontos-estado': 'refused',
   'scribe:agentes-prontos-faixa-fechar': 'refused',
   // fim 216
+  // 225: faixa da recuperação (recusado, como a faixa dos agentes prontos)
+  'scribe:recuperacao-estado': 'refused',
+  'scribe:recuperacao-faixa-fechar': 'refused',
+  // fim 225
 })
 
 /**

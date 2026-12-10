@@ -3,6 +3,7 @@
 // formulário abre no lugar da lista. A conversa em que cada agente atua é marcada na tela do WhatsApp (contrato 143).
 // Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
 // Contrato 216: "Agentes prontos" antes de "Novo agente" abre a galeria no lugar da lista; a faixa da instalação nova.
+// Contrato 225: a faixa da recuperação na volta de versão, acima da faixa dos prontos.
 import { Copy, LayoutGrid, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { AtendimentoAgent, AtendimentoAgentInput, AtendimentoBinding } from '@shared/atendimento'
@@ -11,6 +12,7 @@ import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
 import { useAoVivo, useAoVivoTicker, useVisaoAtendimento } from '../agents/aoVivoStore'
 import { CartaoAgente } from '../agents/CartaoAgente'
+import { FaixaRecuperacao, useFaixaRecuperacao, useTextoRecuperacao } from '../agents/FaixaRecuperacao'
 import { devolverFocoNaAba, FaixaProntos, GaleriaProntos, useFaixaProntos, useGaleriaProntos } from '../agents/GaleriaProntos'
 import { QUIET_BUTTON } from '../chat/ChatMessages'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
@@ -50,6 +52,7 @@ export function AtendimentoTab() {
   const devolverFoco = useGaleriaProntos((state) => (state.devolverFoco === 'atendimento' ? state.origem.atendimento : null))
   const raiz = useRef<HTMLDivElement>(null)
   const faixaAberta = useFaixaProntos((state) => state.faixaAberta)
+  const textoRecuperacao = useTextoRecuperacao()
   useAoVivoTicker()
 
   useEffect(() => {
@@ -57,6 +60,7 @@ export function AtendimentoTab() {
     void useAtendimento.getState().load()
     void useAtendimento.getState().loadLog()
     void useFaixaProntos.getState().carregar()
+    void useFaixaRecuperacao.getState().carregar()
     // Como o formulário, a galeria não fica aberta ao sair da aba.
     return () => useGaleriaProntos.getState().fechar('atendimento')
   }, [])
@@ -97,6 +101,7 @@ export function AtendimentoTab() {
             </Button>
           </div>
         </div>
+        {textoRecuperacao && <FaixaRecuperacao texto={textoRecuperacao} />}
         {faixaAberta && <FaixaProntos onAbrir={() => useGaleriaProntos.getState().abrir('atendimento', 'agentes-prontos-faixa-abrir')} />}
         {agents.length === 0 ? (
           <p data-atendimento-empty className="text-13 text-text-muted">

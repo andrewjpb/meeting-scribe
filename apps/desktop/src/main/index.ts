@@ -85,6 +85,8 @@ import { avisoMostrado, createDestinoPendente } from './tarefas/lembretes'
 import { tarefasMarkdown } from './tarefas/markdown'
 import { migrarTarefas } from './tarefas/migracao'
 import { recuperarAoAbrir } from './recuperacao'
+import { fecharAviso, lerMarcador as lerMarcadorRecuperacao, type MarcadorRecuperacao } from './recuperacao/marcador'
+import type { EstadoRecuperacao } from '../shared/recuperacao'
 import { createTarefasService, type TarefasService } from './tarefas/service'
 import { createTarefasStore } from './tarefas/store'
 // 182: boards
@@ -3565,6 +3567,10 @@ function registerIpc(services: AppServices): void {
   // Contrato 216 (D15): a faixa da instalação nova, lida e fechada no marcador; os dois recusados com o app bloqueado.
   handle('scribe:agentes-prontos-estado', appOrigin, () => estadoDaFaixa(app.getPath('userData')))
   handle('scribe:agentes-prontos-faixa-fechar', appOrigin, () => fecharFaixa(app.getPath('userData')))
+  // Contrato 225 (D12): a faixa da recuperação, lida e fechada no `recuperacao.json`; os dois recusados com o app bloqueado.
+  const estadoRecuperacao = ({ avisoAberto, agentes, conversas }: MarcadorRecuperacao): EstadoRecuperacao => ({ aberta: avisoAberto, agentes, conversas })
+  handle('scribe:recuperacao-estado', appOrigin, () => estadoRecuperacao(lerMarcadorRecuperacao(app.getPath('userData'))))
+  handle('scribe:recuperacao-faixa-fechar', appOrigin, async () => estadoRecuperacao(await fecharAviso(app.getPath('userData'))))
   onEvent('scribe:chat-close', appOrigin, (_event, request) => chat.close((request as { id?: unknown } | undefined)?.id))
   onEvent('scribe:chat-leave', appOrigin, (_event, request) => chat.leave((request as { id?: unknown } | undefined)?.id))
   // Só `https://`, e só depois da confirmação na tela; qualquer outra coisa é ignorada.

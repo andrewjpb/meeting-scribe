@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EMAIL_PRELOAD_ONLY_EVENTS,
@@ -13,6 +16,7 @@ import {
   type RendererEvent,
 } from '../src/shared/ipc'
 import { createRecordingSessions, leaveButtons } from '../src/main/lock/recording-session'
+import { fecharAviso, lerMarcador, RECUPERACAO_FILE, registrarRecuperacao } from '../src/main/recuperacao/marcador'
 
 // O registro do main (`main/ipc.ts`) com um `ipcMain` falso: cada canal registrado fica aqui para o teste chamar.
 const invokeHandlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
@@ -459,7 +463,7 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
 
   it('contrato 216 (CA9): o estado e o fechar da faixa dos agentes prontos são recusados bloqueado, antes do handler', async () => {
     const canais = ['scribe:agentes-prontos-estado', 'scribe:agentes-prontos-faixa-fechar'] as const
-    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(286)
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(288)
     locked = true
     for (const channel of canais) {
       expect(INVOKE_CHANNELS).toContain(channel)
@@ -470,6 +474,40 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     locked = false
     for (const channel of canais) await expect(invoke(channel)).resolves.toBe('resposta')
     expect(calls).toEqual([...canais])
+  })
+
+  it('contrato 225 (CA7): fechar a faixa da recuperação e o estado são recusados bloqueado, e o marcador não muda', async () => {
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(288)
+    expect(INVOKE_CHANNELS).toContain('scribe:recuperacao-estado')
+    expect(INVOKE_CHANNELS).toContain('scribe:recuperacao-faixa-fechar')
+    expect(WHEN_LOCKED['scribe:recuperacao-estado']).toBe('refused')
+    expect(WHEN_LOCKED['scribe:recuperacao-faixa-fechar']).toBe('refused')
+    // O handler de verdade (o de `main/index.ts`) sobre um marcador aberto numa pasta à parte.
+    const dir = mkdtempSync(join(tmpdir(), 'lock-recuperacao-'))
+    try {
+      await registrarRecuperacao(dir, { agentes: 3, conversas: 2 })
+      const antes = readFileSync(join(dir, RECUPERACAO_FILE), 'utf8')
+      handle('scribe:recuperacao-faixa-fechar', ORIGIN, async () => {
+        calls.push('scribe:recuperacao-faixa-fechar')
+        const marcador = await fecharAviso(dir)
+        return { aberta: marcador.avisoAberto, agentes: marcador.agentes, conversas: marcador.conversas }
+      })
+      locked = true
+      await expect(invoke('scribe:recuperacao-estado')).rejects.toThrow(/^locked$/)
+      await expect(invoke('scribe:recuperacao-faixa-fechar')).rejects.toThrow(/^locked$/)
+      expect(calls).toEqual([])
+      expect(readFileSync(join(dir, RECUPERACAO_FILE), 'utf8')).toBe(antes)
+      locked = false
+      await expect(invoke('scribe:recuperacao-faixa-fechar')).resolves.toEqual({ aberta: false, agentes: 0, conversas: 0 })
+      expect(lerMarcador(dir)).toMatchObject({ avisoAberto: false, agentes: 0, conversas: 0 })
+    } finally {
+      // Os outros casos voltam a ver o handler falso.
+      handle('scribe:recuperacao-faixa-fechar', ORIGIN, (() => {
+        calls.push('scribe:recuperacao-faixa-fechar')
+        return 'resposta'
+      }) as never)
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('contrato 202 (CA7): gravar o ritmo do WhatsApp é recusado bloqueado, antes do handler (nada é gravado)', async () => {
