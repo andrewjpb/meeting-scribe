@@ -118,7 +118,7 @@ describe('renderer: o histórico com uma linha por atendimento (contrato 235)', 
 
     // Sem nome na lista, o número; agente apagado; a linha antiga com o detalhe apagado.
     expect(texto(celula(antiga ?? '', 'pessoa'))).toBe('5511933330000')
-    expect(texto(celula(antiga ?? '', 'agente'))).toBe('Agente excluído')
+    expect(texto(celula(antiga ?? '', 'agente'))).toBe('Excluído')
     expect(texto(celula(antiga ?? '', 'espera'))).toBe('—')
     expect(texto(celula(antiga ?? '', 'detalhe'))).toBe('registro de antes da atualização')
     expect(classes(/<div[^>]*>/.exec(celula(antiga ?? '', 'detalhe'))?.[0] ?? '')).toContain('text-text-faint')

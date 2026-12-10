@@ -135,7 +135,7 @@ export function AtendimentoLog() {
                   key={`${atendimento.id}-${atendimento.chatId}`}
                   atendimento={atendimento}
                   pessoa={chatLabel(atendimento.chatId, chats)}
-                  agente={agentName.get(atendimento.agentId) ?? 'Agente excluído'}
+                  agente={agentName.get(atendimento.agentId) ?? 'Excluído'}
                   quando={logWhen(atendimento.chegouEm, agora)}
                   detalhe={textoDetalhe(atendimento, hora)}
                   agora={now}
@@ -214,10 +214,10 @@ function Linha({
       <td data-atendimento-log-cell="quando" className={`${celula} truncate pl-2 text-text-muted tabular`}>
         {quando}
       </td>
-      <td data-atendimento-log-cell="pessoa" className={`${celula} truncate text-text`}>
+      <td data-atendimento-log-cell="pessoa" title={pessoa} className={`${celula} truncate text-text`}>
         {pessoa}
       </td>
-      <td data-atendimento-log-cell="agente" className={`${celula} truncate text-text-muted`}>
+      <td data-atendimento-log-cell="agente" title={agente} className={`${celula} truncate text-text-muted`}>
         {agente}
       </td>
       <td data-atendimento-log-cell="desfecho" className={`${celula} truncate`}>

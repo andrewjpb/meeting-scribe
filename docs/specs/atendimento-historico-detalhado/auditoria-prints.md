@@ -18,7 +18,7 @@ isso Tema e Detalhe ficam mais estreitos e quebram em mais linhas), a faixa "Nov
 barra, a foto da Ana como um quadrado azul, o agente "Recados" no lugar de Capi (sem personagem), o tema fixo "Assunto de
 teste" do agente falso e os horários (tudo "Hoje, HH:MM", com segundos de espera, pela escala de tempo do smoke). A lista
 e os totais incluem os atendimentos dos grupos anteriores do smoke na conversa da Ana; os agentes desses grupos já foram
-excluídos, então a coluna Agente mostra "Agente excluído" cortado em "Agente …".
+excluídos, então a coluna Agente mostrava "Agente excluído" cortado em "Agente …"; corrigido depois desta auditoria: a célula passou a dizer "Excluído" e as células de pessoa e agente ganharam o nome completo na dica.
 
 | Print | Quadro | O que conferir | Visto no print |
 |---|---|---|---|
