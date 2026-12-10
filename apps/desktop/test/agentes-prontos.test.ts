@@ -1,5 +1,5 @@
 // Contrato 216 (CA1, CA2 e o adendo A2): os 18 agentes prontos como conteúdo fixo. O texto é comparado com o anexo
-// `docs/specs/agentes-personagem/agentes-prontos.md` (o teste lê o arquivo); cada pedido passa pelo mesmo esquema de
+// `docs/specs/_archive/agentes-personagem/agentes-prontos.md` (o teste lê o arquivo); cada pedido passa pelo mesmo esquema de
 // entrada de um agente feito à mão e nasce com as fontes desligadas, sem agendamento e sem conversa.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -11,7 +11,7 @@ import { AGENT_NAME_MAX, isOfferedModel } from '../src/shared/automations'
 import { agentInputSchema } from '../src/shared/automations-schema'
 import { CHARACTER_IDS, characterById, type CharacterId } from '../src/shared/personagens'
 
-const ANEXO = readFileSync(resolve(import.meta.dirname, '../../../docs/specs/agentes-personagem/agentes-prontos.md'), 'utf8')
+const ANEXO = readFileSync(resolve(import.meta.dirname, '../../../docs/specs/_archive/agentes-personagem/agentes-prontos.md'), 'utf8')
 
 /** Do anexo, por id: o jeito, a descrição, as instruções (primeiro bloco `text`) e o "Nunca diga ou prometa". */
 const secoes = new Map(

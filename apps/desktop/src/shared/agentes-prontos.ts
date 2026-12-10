@@ -1,7 +1,7 @@
 // Agentes prontos (contrato 216, D12): os 18 modelos, um por personagem, como conteúdo fixo do app (N7). O main semeia
 // os seis da instalação nova e o renderer mostra a galeria e cria pelo mesmo dado, pelo canal de salvar de sempre: o
 // agente criado é um agente comum, cópia do modelo (R13, R15). Os textos vêm palavra por palavra de
-// `docs/specs/agentes-personagem/agentes-prontos.md` (uma linha em branco separa os parágrafos). Nenhum modelo liga
+// `docs/specs/_archive/agentes-personagem/agentes-prontos.md` (uma linha em branco separa os parágrafos). Nenhum modelo liga
 // fonte, cria agendamento, liga conversa ou aceita risco (N8). Sem zod e sem Node.
 import { ATENDIMENTO_NAME_MAX, type AtendimentoAgentInput, type AtendimentoModel } from './atendimento'
 import { AGENT_NAME_MAX, type AgentInput, type AgentModel, type AgentScopeKind } from './automations'

@@ -8,7 +8,7 @@ import { CHARACTER_IDS, CHARACTER_POSES, CHARACTERS, characterAlt, characterById
 
 const ROOT = resolve(__dirname, '..')
 const IMAGES = join(ROOT, 'src/renderer/public/personagens')
-const SPEC = resolve(ROOT, '../../docs/specs/agentes-personagem/spec.md')
+const SPEC = resolve(ROOT, '../../docs/specs/_archive/agentes-personagem/spec.md')
 
 /** Largura e altura de um WebP pelo cabeçalho: VP8 (com perda), VP8L (sem perda) ou VP8X (estendido). */
 function webpSize(bytes: Buffer): { width: number; height: number } {
