@@ -99,3 +99,25 @@ mensagem de grupo, conversa sem vínculo.
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, na implementação; o que o contrato não fixava)
+
+- **"Dono respondeu" x "pausada" (precisa o CA3):** o serviço guarda em memória, por conversa, o
+  `pausedUntil` que o `onMine` gravou. O motivo é `dono-respondeu` só quando o `pausedUntil` em
+  vigor é exatamente esse valor; em qualquer outro caso, `pausada`.
+- **Base do `ligadoEm` (precisa o CA5):** com acompanhamento, o serviço lê o estado uma vez ao ser
+  criado só para guardar os `ligadoEm` de base; se um `stateChanged` chegar antes dessa leitura,
+  ele vira a base. Assim a primeira ligação feita depois de abrir o app chama `ligou`.
+- **Leituras extras permitidas, e só com acompanhamento:** essa leitura inicial do estado; uma
+  leitura do estado por mensagem de contato barrada pela idade (fora de grupo); uma leitura das
+  últimas mensagens por vínculo que acabou de ser ligado. Sem acompanhamento, nenhuma acontece.
+- **Mensagem minha barrada pela idade:** o "há vínculo" vem do último estado visto, sem ler o
+  estado de novo; o eco é conferido sem consumir nada.
+- **Mensagem antiga com vínculo desligado:** avisa `pulou` com `antiga` do mesmo jeito (basta haver
+  vínculo com `ligadoEm`; posterior a `ligadoEm` em sentido estrito; até 7 dias, inclusive).
+- **Aviso a mais, aceito:** quando o dono responde com a execução entre as partes de uma resposta,
+  o serviço avisa `cortou(chatId, 'dono')` antes do `cancelou(chatId, 'dono')`.
+- **Ordem:** o aviso vem antes do `handOff`, `limitHandOff` ou `emit` da mesma ação. Como é
+  síncrono e nunca esperado, não muda o que o serviço faz.
+- **Fora da tabela, não avisado:** proposta descartada pelo `stateChanged` (vínculo desligado ou
+  agente trocado) não chama `propostaDescartada`.

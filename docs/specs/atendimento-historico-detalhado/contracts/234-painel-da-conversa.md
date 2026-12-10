@@ -92,3 +92,24 @@ smoke. Não commitar.
   troca o realce; nunca há dois.
 - **CA9, o item atual:** `data-atendimento-item-atual` fica no último item clicado enquanto a
   conversa estiver aberta; sai ao trocar de conversa. Não depende do relógio de 3 s do realce.
+
+## Adendo 2 (10/12/2026, na implementação; o estado vazio)
+
+O quadro 03 do desenho mostra a conversa que **nunca teve** atendimento: só a frase, sem período e
+sem totais. O contrato (CA3 e CA8) não separava esse caso de "nenhum atendimento neste período",
+que o desenho não cobre. Fica assim:
+
+- **CA8a (nunca houve):** quando o período pedido vem vazio, a seção faz um segundo pedido com
+  `{ chatId, periodo: 'tudo', limit: 1 }`. Se também vier vazio, vale o quadro 03 à risca: só o
+  título e a frase "Nenhum atendimento ainda. Cada mensagem que <primeiro nome> mandar aparece aqui,
+  com o que o agente fez e quanto esperou.", **sem** o período e sem totais
+  (`data-atendimentos-vazio="nunca"`). A frase não usa "ele" nem "ela" (o app não sabe o gênero do
+  contato); sem nome, "esta pessoa".
+- **CA8b (nada neste período):** se o segundo pedido trouxer algum atendimento, o período continua
+  visível, não há totais, e a frase é "Nenhum atendimento neste período."
+  (`data-atendimentos-vazio="periodo"`), para a pessoa poder trocar para um período maior.
+- O segundo pedido só acontece quando o primeiro vem vazio; segue a mesma proteção contra resposta
+  fora de ordem e o mesmo tratamento de erro do primeiro.
+- **Fixado o que o contrato não dizia:** vínculo desligado fica sem dica; "Atendendo desde" vem do
+  vínculo salvo, não do rascunho; sem tema e sem motivo a segunda linha não aparece; a espera só
+  entra na terceira linha quando existe; o botão do item é `data-action="atendimentos-abrir"`.

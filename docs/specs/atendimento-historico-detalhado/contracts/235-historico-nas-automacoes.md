@@ -98,3 +98,24 @@ smoke. Não commitar.
   messageId: abrirEm } })` (`WhatsAppNavigationState.messageId`, de `src/shared/routes.ts`). A tela
   do WhatsApp cuida do resto (carregar até a mensagem, rolar, realçar por 3 s); este contrato não
   chama nada da loja do WhatsApp.
+
+## Adendo 2 (10/12/2026, na implementação; o que o contrato não fixava ou dizia errado)
+
+- **Cor do detalhe da linha antiga (corrige o CA2):** `--text-faint`, como no desenho aprovado
+  (`.faint`), e não `--text-muted`.
+- **Onde fica `data-atendimento-log` (corrige o CA1):** na `<section>` do histórico, como hoje e
+  como no desenho (o smoke rola até ele). A tabela leva `data-atendimento-log-table`.
+- **Vazio (precisa o CA6):** "Nada aconteceu ainda." só com o período padrão (`7d`) e sem pessoa,
+  agente nem desfecho. Com qualquer filtro ou com o período trocado, e nada achado, "Nenhum
+  atendimento com estes filtros." com o "Limpar filtros". Nos dois vazios os totais não aparecem.
+  O "Limpar filtros" da barra só aparece com filtro além do período.
+- **Motivo na linha:** `data-atendimento-log-motivo={semResposta}` fica no `<tr>`. Cada célula leva
+  `data-atendimento-log-cell="quando|pessoa|agente|desfecho|espera|tema|detalhe"`.
+- **Detalhe:** o texto vem de `textoDetalhe` (motivo antes de "N mensagens"), como no contrato 232.
+- **Aceito como está:** o período usa o `Segmented` do app (28 px; o desenho tem 32); só Enter abre
+  a linha pelo teclado; a aba deixa de chamar `loadLog` (o histórico lê sozinho).
+- **Superfície ampliada:** `test/renderer/atendimento-panel-ritmo.test.tsx` pode perder os blocos
+  que renderizavam a tabela antiga (contratos 206 e 220), desde que o que eles provavam continue
+  provado por teste da tabela nova ou tenha deixado de existir (linha "pausou"/"retomado").
+- **Smoke (CA13):** a verificação que separava "Horário de silêncio" de "Fora do horário" sai,
+  porque os dois têm o mesmo motivo e o mesmo texto na tabela nova.
