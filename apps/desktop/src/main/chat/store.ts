@@ -105,6 +105,7 @@ import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_RECIPIENTS_MAX, EMAIL_SUBJECT_MAX, EMAI
 import { AGENT_INSTRUCTIONS_MAX, AGENT_MODELS } from '../../shared/automations'
 import { automationIdSchema, scheduleSchema } from '../../shared/automations-schema'
 import { MCP_SERVERS_MAX } from '../../shared/mcp'
+import { CHARACTER_IDS } from '../../shared/personagens'
 import { PUBLICATION_ID_PATTERN, REDES_ACCOUNT_ID_PATTERN } from '../../shared/redes'
 import { CHAT_MODELS } from '../../shared/settings-defaults'
 import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_DEFAULT_SCOPE_DAYS, WHATSAPP_DOWNLOADABLE_KINDS, WHATSAPP_MESSAGE_ID_PATTERN, WHATSAPP_SCOPE_CHATS_MAX, WHATSAPP_SCOPE_DAYS, WHATSAPP_SEND_TEXT_MAX } from '../../shared/whatsapp'
@@ -546,6 +547,9 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       permissoes: z.array(z.string().max(100)).max(5),
       instrucoesPreview: z.string().max(200),
       avisos: z.array(z.enum(TRIAGEM_AGENTE_AVISOS)).max(TRIAGEM_AGENTE_AVISOS.length),
+      // Contrato 215 (D11): o personagem do cartão; um id estranho tira só o campo, e a conversa antiga abre igual.
+      personagem: z.enum(CHARACTER_IDS).nullable().optional().catch(undefined),
+      personagemSugerido: z.boolean().optional(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),
@@ -632,6 +636,9 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
       modo: z.enum(ATENDIMENTO_MODES).default('draft'),
       identificar: z.boolean().default(false),
       aceiteRiscoEm: isoDate.nullable().default(null),
+      // Contrato 215 (D11): o personagem do cartão; um id estranho tira só o campo, e a conversa antiga abre igual.
+      personagem: z.enum(CHARACTER_IDS).nullable().optional().catch(undefined),
+      personagemSugerido: z.boolean().optional(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .strict(),

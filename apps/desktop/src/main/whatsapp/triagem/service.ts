@@ -12,6 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { isGroupChat } from '../../../shared/atendimento'
 import { dayKey, type Agent, type AutomationRun, type RunTrigger, type ScheduledTask } from '../../../shared/automations'
+import type { CharacterId } from '../../../shared/personagens'
 import { CHAT_MODELS, type ChatModel } from '../../../shared/settings-defaults'
 import type { ChatMessage } from '../../../shared/chat'
 import type { Contato } from '../../../shared/funil'
@@ -52,7 +53,8 @@ export interface TriagemServiceDeps {
     triagemAtiva(): Promise<{ task: ScheduledTask; agent: Agent } | null>
     triagemSituacao(): Promise<{ task: ScheduledTask | null; agent: Agent | null; motivo: 'sem-agente' | 'pausado' | null }>
     salvarExecucaoExterna(run: AutomationRun): Promise<void>
-    criarTriagemDoModelo(): Promise<TriagemCreateResult>
+    /** Contrato 215: `character` só vale para o agente criado nessa chamada. */
+    criarTriagemDoModelo(character?: CharacterId | null): Promise<TriagemCreateResult>
   }
   whatsapp: {
     /** As últimas `n` mensagens da conversa, em ordem cronológica. */
@@ -93,7 +95,8 @@ export interface TriagemService {
   /** A escolha do dono (`aplicarManual`). */
   set(chatId: unknown, patch: unknown): Promise<TriagemSetResult>
   status(): Promise<TriagemStatus>
-  createFromTemplate(): Promise<TriagemCreateResult>
+  /** Contrato 215: o personagem do agente criado agora (o reaproveitado fica como está). */
+  createFromTemplate(character?: CharacterId | null): Promise<TriagemCreateResult>
   /** Saída do app: temporizadores e chamadas em curso saem; nada é gravado depois. */
   dispose(): void
 }
@@ -414,8 +417,8 @@ export function createTriagemService(deps: TriagemServiceDeps): TriagemService {
 
     status: () => refreshStatus(),
 
-    async createFromTemplate() {
-      const result = await deps.automations.criarTriagemDoModelo()
+    async createFromTemplate(character) {
+      const result = await deps.automations.criarTriagemDoModelo(character)
       refresh()
       return result
     },

@@ -27,7 +27,7 @@
 // tela, para voltarem ao reabrir a conversa. Os bytes vão ao main pelo `scribe:chat-attach-add`; o clipe abre o seletor no
 // main (`scribe:chat-attach-pick`). A pergunta leva só os ids.
 import { create } from 'zustand'
-import type { ChatActionAtendimentoRequest, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos } from '@shared/assistant'
+import type { ChatActionAtendimentoRequest, ChatActionEventFields, ChatActionOportunidadeCampos, ChatActionRef, ChatActionResult, ChatActionStateRequest, ChatActionTarefaCampos, ChatActionTriagemRequest } from '@shared/assistant'
 import {
   DEFAULT_CHAT_SCOPE,
   type Chat,
@@ -145,7 +145,8 @@ interface ChatState {
   /** Contrato 127: "Criar", "Concluir" e "Adiar" num cartão das tarefas (`campos`: o que o cartão de criar tarefa mudou). */
   tarefaAction: (ref: ChatActionRef, campos?: ChatActionTarefaCampos) => Promise<ChatActionResult>
   /** Contrato 163: "Criar agente", "Salvar", "Pausar", "Retomar" e "Aplicar" num cartão da triagem do WhatsApp. */
-  triagemAction: (ref: ChatActionRef) => Promise<ChatActionResult>
+  /** Contrato 215: `personagem`, o escolhido no cartão de criar (`null` = sem personagem). */
+  triagemAction: (ref: ChatActionRef, request?: Omit<ChatActionTriagemRequest, keyof ChatActionRef>) => Promise<ChatActionResult>
   /** Contrato 187: "Confirmar" num cartão dos boards (criar ou editar). */
   boardAction: (ref: ChatActionRef) => Promise<ChatActionResult>
   /**
@@ -588,9 +589,14 @@ export const useChat = create<ChatState>()((set, get) => {
       }
     },
 
-    triagemAction: async (ref) => {
+    triagemAction: async (ref, request = {}) => {
       try {
-        const result = await window.__scribeApi.invoke('scribe:chat-action-triagem', { chatId: ref.chatId, index: ref.index, actionId: ref.actionId })
+        const result = await window.__scribeApi.invoke('scribe:chat-action-triagem', {
+          chatId: ref.chatId,
+          index: ref.index,
+          actionId: ref.actionId,
+          ...(request.personagem !== undefined ? { personagem: request.personagem } : {}),
+        })
         if (result.ok) keepChat(result.chat)
         return result
       } catch {
@@ -635,6 +641,8 @@ export const useChat = create<ChatState>()((set, get) => {
           ...(request.identificar !== undefined ? { identificar: request.identificar } : {}),
           // Contrato 193: o aceite só vai marcado (a caixa do cartão); nunca `false`.
           ...(request.aceiteRisco === true ? { aceiteRisco: true as const } : {}),
+          // Contrato 215: o personagem escolhido no cartão de criar (`null` = sem personagem).
+          ...(request.personagem !== undefined ? { personagem: request.personagem } : {}),
         })
         if (result.ok) keepChat(result.chat)
         return result

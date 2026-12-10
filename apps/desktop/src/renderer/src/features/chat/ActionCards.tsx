@@ -107,6 +107,7 @@ import {
   type ChatActionTarefaConcluir,
   type ChatActionTarefaCriar,
   type ChatActionTriagemAgente,
+  type ChatActionTriagemRequest,
   type ChatActionTriagemEtiqueta,
   type TriagemAgenteAcao,
   type ChatCalendarAccess,
@@ -126,6 +127,7 @@ import { EMAIL_TEXT_MAX } from '@shared/email'
 import { AGENT_MODEL_LABELS, describeSchedule, TASK_TIMEOUT_DEFAULT_S, TRIAGEM_TEMPLATE } from '@shared/automations'
 import { chipsDe, etiquetaVazia, TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG } from '@shared/triagem'
 import { formatarBRL } from '@shared/funil-logic'
+import { CHARACTER_DEFAULT, type CharacterId } from '@shared/personagens'
 import { boardsPath, emailPath, funilPath, meetingPath, redesPath, ROUTE_PATHS, settingsPath, isSettingsTab, tarefasPath, type EmailNavigationState, type WhatsAppNavigationState } from '@shared/routes'
 import { TAREFA_TITULO_MAX } from '@shared/tarefas'
 import { CAPTION_MAX, captionStats } from '@shared/redes-rules'
@@ -153,6 +155,7 @@ import { useRedes } from '../redes/redesStore'
 import { macTimeZone } from '../schedules/TaskForm'
 import { BoardCriarCard, BoardEditarCard } from './BoardCards'
 import { PdfBaixarCard } from './PdfCards'
+import { PersonagemNoCartao } from './PersonagemNoCartao'
 import { QUIET_BUTTON } from './ChatMessages'
 import {
   aceiteAposMudanca,
@@ -2208,14 +2211,14 @@ const TRIAGEM_AVISOS: Readonly<Record<string, string>> = {
 }
 
 /** Clique num cartão da triagem, com o erro do canal no próprio cartão. */
-function useTriagemClick(actionRef: ChatActionRef): { busy: boolean; failure: string | null; run: () => Promise<void> } {
+function useTriagemClick(actionRef: ChatActionRef): { busy: boolean; failure: string | null; run: (request?: Omit<ChatActionTriagemRequest, keyof ChatActionRef>) => Promise<void> } {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const run = async (): Promise<void> => {
+  const run = async (request?: Omit<ChatActionTriagemRequest, keyof ChatActionRef>): Promise<void> => {
     if (busy) return
     setBusy(true)
     setFailure(null)
-    const result = await useChat.getState().triagemAction(actionRef)
+    const result = await useChat.getState().triagemAction(actionRef, request)
     setBusy(false)
     if (!result.ok) setFailure(TRIAGEM_CARD_ERRORS[result.error] ?? TRIAGEM_CARD_ERRORS['invalid'] ?? '')
   }
@@ -2272,6 +2275,9 @@ function TriagemAgenteCard({ action, actionRef }: { action: ChatActionTriagemAge
   const semAgente = action.avisos.includes('sem-agente')
   // O "criar" de um agente que já existe, sem nada a mudar: o botão leva ao agente (e o clique registra que nada mudou).
   const nadaAMudar = action.avisos.includes('ja-existe') && action.pedido.instrucoes === null && action.pedido.esperaSeg === null && action.pedido.grupos === null
+  // Contrato 215 (D11): no "Criar agente", o personagem do cartão (o sugerido ou o da triagem), trocável antes do clique.
+  const [personagem, setPersonagem] = useState<CharacterId | null>(() => (action.personagem !== undefined ? action.personagem : CHARACTER_DEFAULT.triagem))
+  const criar = action.acao === 'criar'
   const abrirAgente = async (): Promise<void> => {
     await run()
     useAutomations.getState().setTab('agentes')
@@ -2283,6 +2289,16 @@ function TriagemAgenteCard({ action, actionRef }: { action: ChatActionTriagemAge
         <Icon icon={Bot} size={16} className="mt-0.5 shrink-0 text-text-muted" />
         <span data-chat-action-title>{TRIAGEM_TITULOS[action.acao]}</span>
       </p>
+      {criar && action.status === 'proposed' && (
+        <div className="pl-[22px]">
+          <PersonagemNoCartao valor={personagem} sugerido={Boolean(action.personagemSugerido) && personagem === action.personagem} tipo="triagem" disabled={busy} onChange={setPersonagem} />
+        </div>
+      )}
+      {criar && action.status === 'done' && action.personagem !== undefined && (
+        <div className="pl-[22px]">
+          <PersonagemNoCartao valor={action.personagem} sugerido={false} tipo="triagem" />
+        </div>
+      )}
       <dl data-chat-triagem-pares className="flex flex-col gap-2 pl-[22px]">
         <TriagemPar campo="nome" rotulo="Nome">
           {action.agente?.nome ?? TRIAGEM_AGENT_NAME}
@@ -2305,7 +2321,7 @@ function TriagemAgenteCard({ action, actionRef }: { action: ChatActionTriagemAge
               Abrir agente
             </Button>
           ) : (
-            <Button action={`chat-action-triagem-${action.acao}`} icon={botao.icon} onClick={() => void run()} disabled={busy || semAgente}>
+            <Button action={`chat-action-triagem-${action.acao}`} icon={botao.icon} onClick={() => void run(criar ? { personagem } : undefined)} disabled={busy || semAgente}>
               {botao.label}
             </Button>
           )}
@@ -2562,12 +2578,15 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
   const modelo = ATENDIMENTO_MODEL_LABELS[action.modelo]
   // Contrato 193: sem pedido (Responder sozinho sem a caixa), "Criar agente" fica desabilitado.
   const pedido = atendimentoPedido(action, open && editing ? form : null, bind, escolha)
+  // Contrato 215 (D11): o personagem do cartão (o sugerido ou o padrão), trocável antes do clique; só aparência (N2).
+  const [personagem, setPersonagem] = useState<CharacterId | null>(() => (action.personagem !== undefined ? action.personagem : CHARACTER_DEFAULT.atendimento))
 
   const create = async (): Promise<void> => {
     if (busy || nomeBloqueado || invalido || !pedido) return
     setBusy(true)
     setFailure(null)
-    const result = await useChat.getState().atendimentoAction(actionRef, pedido)
+    // O personagem só vai no clique que cria o agente; o "Tentar de novo" só marca a conversa.
+    const result = await useChat.getState().atendimentoAction(actionRef, open ? { ...pedido, personagem } : pedido)
     setBusy(false)
     if (!result.ok) setFailure(ATENDIMENTO_CARD_ERRORS[result.error] ?? ATENDIMENTO_CARD_ERRORS['invalid'] ?? '')
   }
@@ -2594,6 +2613,18 @@ function AtendimentoCriarCard({ action, actionRef }: { action: ChatActionAtendim
         <Icon icon={Bot} size={14} className="shrink-0 text-text-muted" />
         <span data-chat-action-title>Criar agente de atendimento</span>
       </p>
+      {open ? (
+        <div className="pl-[22px]">
+          <PersonagemNoCartao valor={personagem} sugerido={Boolean(action.personagemSugerido) && personagem === action.personagem} tipo="atendimento" disabled={busy} onChange={setPersonagem} />
+        </div>
+      ) : (
+        (action.status === 'done' || retry) &&
+        action.personagem !== undefined && (
+          <div className="pl-[22px]">
+            <PersonagemNoCartao valor={action.personagem} sugerido={false} tipo="atendimento" />
+          </div>
+        )
+      )}
       {open && editing ? (
         <div className="flex flex-col gap-2.5 pl-[22px]">
           <AtendimentoCampo id={`${ids}-nome`} rotulo="Nome">

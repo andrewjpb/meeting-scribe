@@ -65,3 +65,25 @@ Na frase "Tipos de bloco": em `atendimento-agente-criar` e em `triagem-agente`, 
 
 ## Relatório final
 Arquivos alterados (inclusive a linha de `schedules/service.ts`); testes existentes ajustados mecanicamente; resultado dos gates com as contagens do smoke. Não commitar.
+
+## Adendo 1
+
+Da coordenadora, 10/12/2026. O contrato foi escrito antes das versões 0.30.0 e 0.31.0, que mexeram em arquivos da sua superfície. O que vale hoje, e você confirma no código antes de usar:
+- A1. `src/shared/assistant.ts`, `src/main/chat/actions.ts` e `features/chat/ActionCards.tsx` mudaram: a 0.30.0 trouxe os anexos do Assistente e a 0.31.0 trouxe o ritmo nos blocos e cartões de atendimento (campos de ritmo e opções no bloco de atendimento da conversa, a linha do ritmo e as cinco linhas do risco nos cartões). Nada disso muda: você só acrescenta o `personagem` onde o contrato manda, sem reordenar nem remover campos, linhas ou `data-*` existentes.
+- A2. O valor de `personagem` vem do MODELO (saída do Assistente), que é entrada não confiável: só é aceito se for uma chave do catálogo do 209; valor desconhecido, de tipo errado, vazio ou com caracteres estranhos (`../`, `<`, espaços) nunca é gravado como veio e nunca vira caminho de arquivo, atributo ou classe: cai no que o contrato definir (o padrão do tipo de agente, ou sem personagem) e o bloco continua válido, sem derrubar a proposta inteira. O mesmo vale para o que a pessoa troca no cartão antes de confirmar: o pedido que vai ao main passa de novo pelo esquema de entrada do 210. Prove com testes (valor fora da lista, tipo errado, tentativa de caminho).
+- A3. Se o bloco do Assistente puder propor também o Jeito (`tone`), ele entra como texto livre com o limite do esquema do 210 (acima do limite: aparado ou recusado, como o contrato mandar, sem derrubar a proposta) e é só estilo; a criação do agente continua passando pelas mesmas confirmações de hoje (o Assistente propõe, a pessoa confirma no cartão). Nenhum caminho novo cria ou altera agente sem a confirmação que já existe.
+- A4. As instruções que o Assistente recebe sobre os personagens (em `src/main/claude-cli/chat.ts` ou onde o contrato mandar) listam só chave, nome e papel dos 18, tirados do catálogo em tempo de execução (não uma lista escrita à mão que pode ficar velha). Um teste garante que as 18 chaves do catálogo aparecem nas instruções.
+- A5. Use `key={character}` no `AgentAvatar` do cartão, onde o personagem pode mudar com o cartão montado.
+- A6. Smoke: neste contrato você NÃO edita `src/main/smoke.ts`. O smoke existente lê os cartões de ação do Assistente (textos exatos, `data-action-card*`, botões de confirmar e cancelar, contagens). Antes de mudar `ActionCards.tsx`, procure o que o smoke lê ali e leia os trechos: preserve cada `data-*`, cada texto exato e cada `textContent` que o smoke compara (uma imagem com `alt` vazio não muda `textContent`; um rótulo novo dentro do mesmo nó muda). Os modelos falsos do smoke (`test/fixtures/fake-acp-agent.mjs`, `fake-claude.mjs`) devolvem blocos SEM `personagem`: o cartão tem de funcionar com o campo ausente. Liste no relatório o que o smoke lê nos cartões que você tocou e confirme, item por item, que continua lá. Se for impossível cumprir o mockup sem quebrar um check, PARE e relate.
+
+## Adendo 2 (10/12/2026)
+
+Devolução única da revisão cega (os 7 critérios aprovados):
+- B1 (bloqueador). O clique nunca muda o personagem de um agente de triagem que já existia. `agenteNovo = !agent` em `actions.ts` não quer dizer "criado neste clique": `triagemSituacao` só acha o agente pela tarefa `whatsapp-message`, e `criarTriagemDoModelo` reaproveita pelo nome um agente "Triagem do WhatsApp" que exista. Correção, com autorização para sair da Superfície só nestas linhas:
+  - `src/main/index.ts`: `createFromTemplate: (character) => triagem.createFromTemplate(character),` (só essa linha).
+  - `src/main/whatsapp/triagem/service.ts`: `createFromTemplate(character?: CharacterId | null)` repassa para `deps.automations.criarTriagemDoModelo(character)` (e os tipos).
+  - `criarTriagemDoModelo(character)`: o personagem vale somente quando o agente é criado nessa chamada; o agente reaproveitado fica exatamente como está, e a função continua só religando a tarefa.
+  - Apagar o `saveAgent` extra em `actions.ts` e o que só existia por causa dele.
+  - O cartão depois do clique mostra o personagem que o agente de fato tem.
+  Testes: (a) sem agente e sem tarefa, o agente nasce com o personagem escolhido em um salvamento; (b) agente existente com `juridico` e sem tarefa continua `juridico`, nenhum campo muda, a tarefa é religada e o cartão mostra `juridico`; (c) agente existente sem personagem continua sem; (d) `createFromTemplate` sem argumento cria com o personagem padrão da triagem; (e) os testes de `whatsapp/triagem` e `assistant-triagem` continuam passando sem asserção mudada.
+- B2. "Sugerido pelo Assistente" só aparece sob o personagem que o Assistente sugeriu: ao guardar um personagem diferente do sugerido, `personagemSugerido` vira `false` em todos os caminhos (triagem e atendimento; falha, `ja-atendida`, "Tentar de novo"). Teste.
