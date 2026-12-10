@@ -38,8 +38,9 @@ Caminhos abaixo são relativos a `apps/desktop/`.
   conversa, enquanto o atendimento anterior não foi encerrado, somam no mesmo atendimento
   (`mensagens` cresce, mesma linha por `id`). O caminho é próprio: não passa por `handOff`,
   `limitHandOff` nem `skipLog`, que notificam e têm o corte de 10 minutos (N1).
-- **D7 — Encerramento do "Não respondeu".** Quando sai a primeira mensagem na conversa depois dele
-  (do dono ou do agente), o atendimento ganha `encerradoEm`. A tela mostra "esperando há X" sem
+- **D7 — Encerramento de quem ficou sem resposta.** Todo atendimento sem `respondidoEm` (não
+  respondeu, passou, falhou, cancelou, proposta sem decisão) fica "aberto". Quando sai a primeira
+  mensagem na conversa depois dele (do dono ou do agente), ganha `encerradoEm`. A tela mostra "esperando há X" sem
   `encerradoEm` e "esperou X" com ele (R4).
 - **D8 — Desfechos que evoluem.** "Propôs" ganha `proposta: 'enviada' | 'descartada'` quando o dono
   decide; enviada preenche `respondidoEm`. "Respondeu" cortado no meio continua "Respondeu", com
@@ -88,14 +89,15 @@ Caminhos abaixo são relativos a `apps/desktop/`.
 | 228 | Registro dos atendimentos: arquivo, lista, totais, canal | `src/main/whatsapp/atendimento/registro.ts` (novo), `src/shared/ipc.ts`, `src/main/index.ts`, `src/preload/*`, testes | 227 | 2 |
 | 229 | Tema na resposta do modelo | `src/main/whatsapp/atendimento/reply.ts`, `test/fixtures/fake-claude.mjs`, `test/fixtures/fake-acp-agent.mjs`, testes | 227 | 2 |
 | 230 | Abrir a conversa numa mensagem | `src/shared/routes.ts`, `src/renderer/src/features/whatsapp/WhatsAppScreen.tsx`, `whatsappStore.ts`, testes | — | 2 |
-| 231 | Serviço registra cada atendimento | `src/main/whatsapp/atendimento/service.ts`, `src/main/index.ts` (só a injeção), testes | 228, 229 | 3 |
+| 231 | Acompanhamento: de eventos da conversa a atendimentos gravados | `src/main/whatsapp/atendimento/acompanhamento.ts` (novo), teste | 227, 228 | 3 |
 | 232 | Textos do atendimento e store da tela | `src/shared/atendimento-texto.ts` (novo), `src/renderer/src/features/atendimento/atendimentoStore.ts`, testes | 228 | 3 |
-| 233 | Painel da conversa | `AtendimentoPanel.tsx`, `WhatsAppScreen.tsx` (só o gancho de dados), testes | 230, 231, 232, **ok do desenho** | 4 |
-| 234 | Histórico nas Automações | `AtendimentoLog.tsx`, `AtendimentoTab.tsx`, `format.ts`, testes | 230, 231, 232, **ok do desenho** | 4 |
-| 235 | Smoke, documentação e fechamento | `src/main/smoke.ts`, `README.md`, `resources/assistente/guia-do-app.md`, `docs/telas/*`, notas da versão | 233, 234 | 5 |
+| 233 | Serviço chama o acompanhamento | `src/main/whatsapp/atendimento/service.ts`, `src/main/index.ts` (só a injeção), testes | 229, 231 | 4 |
+| 234 | Painel da conversa | `AtendimentoPanel.tsx`, `WhatsAppScreen.tsx` (só o gancho de dados), testes | 230, 232, **ok do desenho** | 4 |
+| 235 | Histórico nas Automações | `AtendimentoLog.tsx`, `AtendimentoTab.tsx`, `format.ts`, testes | 230, 232, **ok do desenho** | 4 |
+| 236 | Smoke, documentação e fechamento | `src/main/smoke.ts`, `README.md`, `resources/assistente/guia-do-app.md`, `docs/telas/*`, notas da versão | 233, 234, 235 | 5 |
 
-Sem sobreposição de arquivo dentro de cada wave. `src/main/index.ts` aparece em 228 (wave 2) e 231
-(wave 3); `WhatsAppScreen.tsx` em 230 (wave 2) e 233 (wave 4).
+Sem sobreposição de arquivo dentro de cada wave. `src/main/index.ts` aparece em 228 (wave 2) e 233
+(wave 4); `WhatsAppScreen.tsx` em 230 (wave 2) e 234 (wave 4).
 
 ## Gates desta feature
 
@@ -114,3 +116,15 @@ Sem sobreposição de arquivo dentro de cada wave. `src/main/index.ts` aparece e
   coberta por teste de serviço com relógio injetado.
 - O `respond` substituído em `preparing` não gera atendimento próprio: as mensagens dele entram no
   seguinte (é o comportamento de hoje, as pendências são carregadas).
+
+## Revisão do plano em 10/12/2026 (depois do contrato 227)
+
+- A lógica de transformar eventos em atendimentos saiu do serviço e virou um módulo à parte
+  (contrato 231, `acompanhamento.ts`), testável sozinho. O serviço só chama (contrato 233). Porquê:
+  o serviço é o arquivo de maior risco para a regra N1; assim a mudança nele fica fina e a revisão
+  cega de cada parte cabe num contrato.
+- Numeração: 231 acompanhamento, 232 textos e store, 233 serviço, 234 painel, 235 histórico,
+  236 smoke e fechamento.
+- `cortado` vale também para "Cancelou" (quem interrompeu antes de a resposta sair).
+- Trocar o agente de uma conversa já ligada não renova `ligadoEm` (decisão a partir de um opcional
+  da revisão do 227).

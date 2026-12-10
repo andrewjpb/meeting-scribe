@@ -99,3 +99,21 @@ O molde é `src/main/whatsapp/atendimento/log.ts` (fila serial, `0o600`, compact
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação)
+
+Substitui o que conflitar acima.
+
+- **`abertos(chatId)`** devolve todo atendimento da conversa **sem `respondidoEm` e sem
+  `encerradoEm`**, de qualquer desfecho (não respondeu, passou, falhou, cancelou, proposta sem
+  decisão), na versão mais recente de cada `id`. O CA10 passa a ser: dado em `c1` um
+  `nao-respondeu` aberto, um `passou` aberto, um `propos` sem `proposta`, um `nao-respondeu` com
+  `encerradoEm` e um `respondeu`, então `abertos('c1')` devolve os três primeiros e só eles.
+- **Totais (CA9):** `respondidos` = desfecho `respondeu` mais `propos` com `proposta: 'enviada'`
+  (a resposta chegou ao contato). `naoRespondidos` = `chegaram − respondidos`, de modo que a soma
+  sempre fecha. `esperaMediaMs` continua sendo só dos que têm `respondidoEm`.
+- **`cortado`** pode aparecer também em atendimento `cancelou` (quem interrompeu antes de a
+  resposta sair); o módulo não valida combinações de campos, só o esquema do contrato 227.
+- **CA11, linhas antigas:** a linha `sent` antiga vira `respondeu` **com** `respondidoEm` = `at` da
+  linha e sem contar em `esperaMediaMs` (não há hora de chegada confiável: `chegouEm` = `at`, espera
+  zero não entra na média). Para isso a média ignora atendimentos `antigo`.
