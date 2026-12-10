@@ -24,6 +24,8 @@ import {
   ATENDIMENTO_TIME_PATTERN,
   ATENDIMENTO_TONE_MAX,
   ATENDIMENTO_VERSION,
+  type AtendimentoAgent,
+  type AtendimentoBinding,
 } from './atendimento'
 import { AGENT_TEMPLATE_IDS_ATENDIMENTO } from './automations'
 import { CHARACTER_IDS } from './personagens'
@@ -49,9 +51,10 @@ const agentFields = {
 }
 
 // Contrato 210: no arquivo, um id fora da lista tira só o campo, nunca o agente (nem manda o arquivo para `.corrupt`).
+// Contrato 224 (D11): a chave desconhecida (de uma versão mais nova) também não; ela volta ao arquivo na regravação.
 export const atendimentoAgentSchema = z
   .object({ id: atendimentoIdSchema, ...agentFields, character: agentFields.character.catch(undefined), fromTemplate: agentFields.fromTemplate.catch(undefined), createdAt: isoDate, updatedAt: isoDate })
-  .strict()
+  .passthrough()
 
 export const atendimentoAgentInputSchema = z
   .object({ id: atendimentoIdSchema.nullable(), ...agentFields, tone: agentFields.tone.default(''), never: agentFields.never.default('') })
@@ -68,6 +71,8 @@ export const atendimentoHoursSchema = z
     end: z.string().regex(ATENDIMENTO_TIME_PATTERN),
   })
   .strict()
+/** Contrato 224 (D11): os horários gravados no arquivo; o pedido do painel continua com o estrito. */
+const atendimentoHoursFileSchema = atendimentoHoursSchema.passthrough()
 
 // Contrato 202: o atraso em segundos, de 5 a 7200; os minutos de antes não são mais aceitos.
 const delaySeconds = z.number().int().min(ATENDIMENTO_DELAY_MIN_SECONDS).max(ATENDIMENTO_DELAY_MAX_SECONDS)
@@ -88,7 +93,7 @@ export const atendimentoBindingSchema = z
     typing: z.boolean(),
     identify: z.boolean(),
     about,
-    hours: atendimentoHoursSchema.nullable(),
+    hours: atendimentoHoursFileSchema.nullable(),
     maxPerHour,
     pauseOnMyReplyMinutes: pauseOnMyReply,
     // Contrato 150: arquivo de antes do campo vale `false`.
@@ -96,8 +101,23 @@ export const atendimentoBindingSchema = z
     pausedUntil: isoDate.nullable(),
     updatedAt: isoDate,
   })
-  .strict()
+  // Contrato 224 (D11): chave desconhecida passa e volta ao arquivo.
+  .passthrough()
   .refine(delayOrder, 'atraso máximo menor que o mínimo')
+
+/** As chaves de `objeto` que estão em `shape`. */
+const soConhecidas = <T extends object>(objeto: T, shape: object): T => Object.fromEntries(Object.entries(objeto).filter(([chave]) => Object.hasOwn(shape, chave))) as T
+
+/**
+ * Contrato 224 (adendo 1): o agente e o vínculo lidos do arquivo como o store entrega ao app, só com as chaves que esta
+ * versão conhece (no vínculo, também nos horários). A chave desconhecida fica no store, para a regravação; fora dele, um
+ * pedido feito a partir do estado (`atendimentoBindingInputDe`, o formulário) bateria nos esquemas de entrada, que a recusam.
+ */
+export const atendimentoAgenteConhecido = (agent: AtendimentoAgent): AtendimentoAgent => soConhecidas(agent, atendimentoAgentSchema.shape)
+export const atendimentoVinculoConhecido = (binding: AtendimentoBinding): AtendimentoBinding => ({
+  ...soConhecidas(binding, atendimentoBindingSchema.shape),
+  hours: binding.hours ? soConhecidas(binding.hours, atendimentoHoursSchema.shape) : null,
+})
 
 /** O pedido do painel: o que faltar vale o padrão de um atendimento novo. */
 export const atendimentoBindingInputSchema = z
@@ -147,7 +167,8 @@ export const atendimentoFileSchema = z.preprocess(
       pausedAll: z.boolean(),
       riskAcceptedAt: isoDate.nullable(),
     })
-    .strict(),
+    // Contrato 224 (D11): chave desconhecida no topo não manda o arquivo para `.corrupt`.
+    .passthrough(),
 )
 
 export const atendimentoLogEntrySchema = z

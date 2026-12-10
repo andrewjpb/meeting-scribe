@@ -10,8 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { CHATS_DIR, createFileChatStore } from '../src/main/chat/store'
 import { createAtendimentoLog } from '../src/main/whatsapp/atendimento/log'
 import { createAtendimentoStore } from '../src/main/whatsapp/atendimento/store'
-import { ATENDIMENTO_LOG_MAX, type AtendimentoAgentSaveResult, type AtendimentoBindingSaveResult, type AtendimentoLogEntry, type AtendimentoResult } from '../src/shared/atendimento'
-import { atendimentoLogEntrySchema } from '../src/shared/atendimento-schema'
+import { ATENDIMENTO_LOG_MAX, atendimentoBindingInputDe, type AtendimentoAgentSaveResult, type AtendimentoBindingSaveResult, type AtendimentoLogEntry, type AtendimentoResult } from '../src/shared/atendimento'
+import { atendimentoAgentInputSchema, atendimentoBindingInputSchema, atendimentoLogEntrySchema } from '../src/shared/atendimento-schema'
 import { INVOKE_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 
 const NOW = Date.parse('2026-11-23T15:00:00.000Z')
@@ -507,5 +507,98 @@ describe('store do atendimento: a pausa acompanha o vínculo (contrato 221)', ()
       { enabled: false, pausedUntil: null },
     ])
     expect([gravado(file, CHAT), gravado(file, OUTRO)].map((item) => item?.pausedUntil)).toEqual([null, null])
+  })
+})
+
+describe('store do atendimento: chave desconhecida no arquivo (contrato 224, CA3 e CA6)', () => {
+  const at = new Date(NOW).toISOString()
+  const FUTURO = { a: 1 }
+  const doFuturo = () => ({
+    version: 2,
+    futuro: FUTURO,
+    agents: [{ id: 'ag-1', name: 'Recados', instructions: 'Anote o recado.', tone: '', never: '', model: 'haiku', createdAt: at, updatedAt: at, futuro: FUTURO }],
+    bindings: [
+      {
+        chatId: CHAT,
+        agentId: 'ag-1',
+        enabled: true,
+        mode: 'draft',
+        ritmo: 'padrao',
+        delayMinSeconds: 120,
+        delayMaxSeconds: 300,
+        typing: true,
+        identify: false,
+        about: '',
+        hours: { days: [1, 2, 3], start: '08:00', end: '18:00', futuro: FUTURO },
+        maxPerHour: 6,
+        pauseOnMyReplyMinutes: 60,
+        media: false,
+        pausedUntil: null,
+        updatedAt: at,
+        futuro: FUTURO,
+      },
+    ],
+    pausedAll: false,
+    riskAcceptedAt: null,
+  })
+
+  it('CA3: com a chave no agente, no vínculo, nos horários e no topo, lê sem `.corrupt`; salvar outro vínculo mantém as quatro', async () => {
+    const { dir, file } = setup()
+    const antes = doFuturo()
+    writeFileSync(file, JSON.stringify(antes))
+    const { store } = setup(dir)
+    const state = await store.state()
+    expect(state.agents.map((agent) => agent.id)).toEqual(['ag-1'])
+    expect(state.bindings.map((binding) => binding.chatId)).toEqual([CHAT])
+    expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(false)
+
+    bindingOk(await store.saveBinding({ chatId: OUTRO, agentId: 'ag-1' }))
+    const gravado = JSON.parse(readFileSync(file, 'utf8')) as ReturnType<typeof doFuturo>
+    expect(gravado.futuro).toEqual(FUTURO)
+    expect(gravado.agents).toEqual(antes.agents)
+    expect(gravado.bindings[0]).toEqual(antes.bindings[0])
+    expect(gravado.bindings.map((binding) => binding.chatId)).toEqual([CHAT, OUTRO])
+    // A chave do topo fica no arquivo, não no estado.
+    expect('futuro' in (await store.state())).toBe(false)
+  })
+
+  it('CA10 (adendo 1): o estado sai sem as chaves; o pedido feito do vínculo passa; salvar outro mantém as chaves no arquivo', async () => {
+    const { dir, file } = setup()
+    const antes = doFuturo()
+    writeFileSync(file, JSON.stringify(antes))
+    const { store } = setup(dir)
+    const state = await store.state()
+    const vinculo = state.bindings[0]
+    if (!vinculo) throw new Error('o vínculo não foi lido')
+    const { futuro: _vinculo, ...vinculoConhecido } = antes.bindings[0] ?? {}
+    const { futuro: _horarios, ...horariosConhecidos } = antes.bindings[0]?.hours ?? {}
+    expect(vinculo).toEqual({ ...vinculoConhecido, hours: horariosConhecidos })
+    const { futuro: _agente, ...agenteConhecido } = antes.agents[0] ?? {}
+    expect(state.agents).toEqual([agenteConhecido])
+    // O que o cartão da conversa faz para desligar, trocar o modo e trocar o agente.
+    expect(atendimentoBindingInputSchema.safeParse({ ...atendimentoBindingInputDe(vinculo), enabled: false }).success).toBe(true)
+    expect(atendimentoBindingInputSchema.safeParse({ ...atendimentoBindingInputDe(vinculo), mode: 'auto' }).success).toBe(true)
+    // O formulário do agente, feito do agente do estado.
+    const { createdAt: _c, updatedAt: _u, ...pedidoAgente } = state.agents[0] ?? {}
+    expect(atendimentoAgentInputSchema.safeParse(pedidoAgente).success).toBe(true)
+    // Os resultados das mutações também saem sem as chaves.
+    const salvo = bindingOk(await store.saveBinding({ chatId: OUTRO, agentId: 'ag-1' }))
+    expect(salvo.state.bindings[0]).toEqual(vinculo)
+    const gravado = JSON.parse(readFileSync(file, 'utf8')) as ReturnType<typeof doFuturo>
+    expect(gravado.bindings[0]).toEqual(antes.bindings[0])
+    expect(gravado.agents).toEqual(antes.agents)
+    // Desligar pelo pedido feito do estado grava; o vínculo editado pode perder a chave.
+    bindingOk(await store.saveBinding({ ...atendimentoBindingInputDe(vinculo), enabled: false }))
+    expect((await store.state()).bindings.find((item) => item.chatId === CHAT)?.enabled).toBe(false)
+  })
+
+  it('CA6: valor inválido num campo conhecido continua mandando o arquivo para `.corrupt-<ms>`', async () => {
+    const { dir, file } = setup()
+    const ruim = doFuturo()
+    writeFileSync(file, JSON.stringify({ ...ruim, agents: [{ ...ruim.agents[0], model: 'gpt-9' }] }))
+    const { store, logs } = setup(dir)
+    expect(await store.state()).toEqual({ agents: [], bindings: [], pausedAll: false, riskAcceptedAt: null })
+    expect(readdirSync(dir)).toEqual([`atendimento.json.corrupt-${NOW}`])
+    expect(logs.some((message) => message.includes('inválido'))).toBe(true)
   })
 })

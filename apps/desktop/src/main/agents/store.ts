@@ -9,7 +9,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { AGENTS_MAX, EXAMPLE_AGENTS, isOfferedModel, type Agent, type AgentInput, type AgentSaveResult } from '../../shared/automations'
-import { agentInputSchema, agentSchema, automationIdSchema } from '../../shared/automations-schema'
+import { agenteConhecido, agentInputSchema, agentSchema, automationIdSchema } from '../../shared/automations-schema'
 
 export const AGENTS_FILE = 'agents.json'
 export const AGENTS_VERSION = 1
@@ -132,12 +132,15 @@ export function createFileAgentsStore({ dir, now = Date.now, newId = randomUUID,
   }
 
   return {
-    list: () => serial(async () => [...(await load())]),
+    // Contrato 224 (adendo 1): o cache guarda o agente como veio do arquivo (para a regravação); o app recebe só as chaves
+    // conhecidas.
+    list: () => serial(async () => (await load()).map(agenteConhecido)),
 
     get: (id) =>
       serial(async () => {
         const agents = await load()
-        return agents.find((agent) => agent.id === id) ?? null
+        const agent = agents.find((known) => known.id === id)
+        return agent ? agenteConhecido(agent) : null
       }),
 
     save: (input) =>

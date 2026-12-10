@@ -416,7 +416,8 @@ describe('contrato 192: o clique no cartão da conversa', () => {
     for (const patch of [{}, { status: 'done', result: 'Atendimento ligado em Rascunho.' }, { status: 'failed', error: ATENDIMENTO_CONVERSA_MUDOU_TEXT }, { status: 'dismissed', result: 'Descartado' }, { aceiteRiscoEm: new Date(NOW).toISOString(), modo: 'auto' }])
       expect(chatActionSchema.safeParse({ ...action, ...patch }).success, JSON.stringify(patch)).toBe(true)
     expect(chatActionSchema.safeParse({ ...action, acao: 'apagar' }).success).toBe(false)
-    expect(chatActionSchema.safeParse({ ...action, aceite: true }).success).toBe(false)
+    // Contrato 224 (D11): no disco, a chave desconhecida passa e fica no cartão.
+    expect(chatActionSchema.safeParse({ ...action, aceite: true }).data).toMatchObject({ aceite: true })
     const antigo = {
       id: 'a1',
       status: 'done',
