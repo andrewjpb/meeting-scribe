@@ -25,6 +25,8 @@ import {
   ATENDIMENTO_TONE_MAX,
   ATENDIMENTO_VERSION,
 } from './atendimento'
+import { AGENT_TEMPLATE_IDS_ATENDIMENTO } from './automations'
+import { CHARACTER_IDS } from './personagens'
 import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_SEND_TEXT_MAX } from './whatsapp'
 import { ritmoDeMinutosLegados } from './whatsapp-ritmo'
 
@@ -41,10 +43,14 @@ const agentFields = {
   tone: z.string().trim().max(ATENDIMENTO_TONE_MAX),
   never: z.string().trim().max(ATENDIMENTO_NEVER_MAX),
   model: z.enum(ATENDIMENTO_MODELS),
+  // Contrato 210 (D2, N1): o personagem e o modelo pronto só da lista fechada do catálogo.
+  character: z.enum(CHARACTER_IDS).nullable().optional(),
+  fromTemplate: z.enum(AGENT_TEMPLATE_IDS_ATENDIMENTO).optional(),
 }
 
+// Contrato 210: no arquivo, um id fora da lista tira só o campo, nunca o agente (nem manda o arquivo para `.corrupt`).
 export const atendimentoAgentSchema = z
-  .object({ id: atendimentoIdSchema, ...agentFields, createdAt: isoDate, updatedAt: isoDate })
+  .object({ id: atendimentoIdSchema, ...agentFields, character: agentFields.character.catch(undefined), fromTemplate: agentFields.fromTemplate.catch(undefined), createdAt: isoDate, updatedAt: isoDate })
   .strict()
 
 export const atendimentoAgentInputSchema = z
