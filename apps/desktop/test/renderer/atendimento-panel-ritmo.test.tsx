@@ -1,15 +1,15 @@
 // Contrato 206 (CA1, CA2, CA3, CA6 na tela, CA7, CA8, CA9): o painel da conversa com "Usar o ritmo padrão" (mockups 04 e
-// 05) e o histórico com os motivos novos (mockup 08, Decisão 4 do plan). Renderizado com `react-dom/server`, sem DOM:
-// o clique no "Mudar o ritmo padrão" é o `href` do link levado a um roteador em memória, como o `Link` faz no app.
+// 05). Renderizado com `react-dom/server`, sem DOM: o clique no "Mudar o ritmo padrão" é o `href` do link levado a um
+// roteador em memória, como o `Link` faz no app. Contrato 235: os testes do histórico com uma linha por ação (os motivos
+// do 206 e a resposta dividida do 220) saíram com a tabela; o histórico novo está em `atendimento-historico.test.tsx`.
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoState } from '../../src/shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoBinding, type AtendimentoState } from '../../src/shared/atendimento'
 import { DEFAULT_SETTINGS } from '../../src/shared/settings-defaults'
 import type { WhatsAppRitmoSettings } from '../../src/shared/whatsapp-ritmo'
 import type { WhatsAppChat } from '../../src/shared/whatsapp'
 import { useSettings } from '../../src/renderer/src/app/settingsStore'
-import { AtendimentoLog } from '../../src/renderer/src/features/atendimento/AtendimentoLog'
 import { AtendimentoPanel } from '../../src/renderer/src/features/atendimento/AtendimentoPanel'
 import { useAtendimento } from '../../src/renderer/src/features/atendimento/atendimentoStore'
 import { untilLabel } from '../../src/renderer/src/features/atendimento/status'
@@ -157,76 +157,5 @@ describe('painel da conversa: o ritmo (contrato 206)', () => {
     expect(aviso).toContain('data-action="atendimento-resume"')
     expect(texto(aviso)).toContain('Retomar agora')
     expect(out).toContain('data-atendimento-ritmo="true"')
-  })
-})
-
-describe('histórico: os motivos novos (contrato 206)', () => {
-  const linha = (patch: Partial<AtendimentoLogEntry>): AtendimentoLogEntry => ({ at: AT, chatId: ANA, agentId: 'ag-1', action: 'rate-limited', ...patch })
-  const historico = (log: AtendimentoLogEntry[]): string => {
-    useAtendimento.setState({ log })
-    return renderToStaticMarkup(<AtendimentoLog />)
-  }
-  /** "O que fez" e "Detalhe" de cada linha, e o motivo marcado na célula do Detalhe. */
-  const celulas = (out: string) =>
-    [...out.matchAll(/<tr data-atendimento-log-row[\s\S]*?<\/tr>/g)].map(([row]) => {
-      const tds = [...row.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/g)]
-      const detalhe = tds[4]
-      return { fez: texto(tds[3]?.[2] ?? ''), detalhe: texto(detalhe?.[2] ?? ''), motivo: /data-atendimento-log-motivo="([^"]*)"/.exec(detalhe?.[1] ?? '')?.[1] ?? null, cor: /text-text(-muted)?\b/.exec(detalhe?.[1] ?? '')?.[0] }
-    })
-
-  it('CA6: limites e silêncio com o rótulo, o detalhe palavra por palavra e o atributo do motivo em --text', () => {
-    const out = historico([linha({ motivo: 'dia' }), linha({ motivo: 'geral-hora' }), linha({ action: 'out-of-hours', motivo: 'silencio' }), linha({ motivo: 'conversa-hora' })])
-    expect(celulas(out)).toEqual([
-      { fez: 'Limite atingido', detalhe: 'Limite do dia atingido: passei a conversa para você', motivo: 'dia', cor: 'text-text' },
-      { fez: 'Limite atingido', detalhe: 'Limite geral da hora: passei a conversa para você', motivo: 'geral-hora', cor: 'text-text' },
-      { fez: 'Horário de silêncio', detalhe: 'Horário de silêncio: passei a conversa para você', motivo: 'silencio', cor: 'text-text' },
-      { fez: 'Limite atingido', detalhe: 'Limite da conversa na hora: passei a conversa para você', motivo: 'conversa-hora', cor: 'text-text' },
-    ])
-  })
-
-  it('CA7: linhas antigas sem motivo e o "Retomado por você", sem o atributo e em --text-muted', () => {
-    const out = historico([linha({ action: 'out-of-hours' }), linha({ action: 'handed-off', reason: 'pediu desconto' }), linha({ action: 'resumed' })])
-    expect(out).not.toContain('data-atendimento-log-motivo')
-    expect(celulas(out)).toEqual([
-      { fez: 'Fora do horário', detalhe: '', motivo: null, cor: 'text-text-muted' },
-      { fez: 'Passou para você', detalhe: 'pediu desconto', motivo: null, cor: 'text-text-muted' },
-      { fez: 'Retomado por você', detalhe: '', motivo: null, cor: 'text-text-muted' },
-    ])
-  })
-})
-
-describe('histórico: a resposta dividida numa linha só (contrato 220)', () => {
-  const linha = (action: AtendimentoLogEntry['action'], second: number, messageId?: string): AtendimentoLogEntry => ({
-    at: `2026-12-09T10:00:0${second}.000Z`,
-    chatId: ANA,
-    agentId: 'ag-1',
-    action,
-    ...(messageId ? { messageId } : {}),
-  })
-  /** Da mais nova para a mais antiga, como o canal devolve: a `sent` e as duas `sent-part` de uma resposta em 3 partes. */
-  const DIVIDIDA: AtendimentoLogEntry[] = [linha('sent-part', 3, 'env-3'), linha('sent-part', 2, 'env-2'), linha('sent', 1, 'env-1')]
-  const linhas = (out: string): string[] => [...out.matchAll(/<tr[^>]*data-atendimento-log-row="([^"]+)"/g)].map((match) => match[1] ?? '')
-
-  it.each([
-    ['das Automações', null],
-    ['da conversa ("Ver histórico")', ANA],
-  ])('CA7: no histórico %s, sent e sent-part da mesma resposta viram uma linha só, "Respondeu"', (_nome, logChatId) => {
-    useAtendimento.setState({ log: DIVIDIDA, logChatId })
-    const out = renderToStaticMarkup(<AtendimentoLog />)
-    expect(linhas(out)).toEqual(['sent'])
-    const linhaSent = /<tr data-atendimento-log-row="sent"[\s\S]*?<\/tr>/.exec(out)?.[0] ?? ''
-    expect(texto(linhaSent)).toContain('Bia')
-    expect(texto(linhaSent)).toContain('Respondeu')
-    expect(texto(out)).not.toContain('Parte da resposta')
-    expect(out).not.toContain('env-')
-  })
-
-  it('CA7: log antigo, sem sent-part, aparece como antes; só sent-part não vira linha e fica "Nada aconteceu ainda."', () => {
-    useAtendimento.setState({ log: [linha('sent', 1, 'env-1'), linha('paused', 0)] })
-    expect(linhas(renderToStaticMarkup(<AtendimentoLog />))).toEqual(['sent', 'paused'])
-    useAtendimento.setState({ log: [linha('sent-part', 2, 'env-2')] })
-    const out = renderToStaticMarkup(<AtendimentoLog />)
-    expect(linhas(out)).toEqual([])
-    expect(texto(out)).toContain('Nada aconteceu ainda.')
   })
 })

@@ -8496,7 +8496,9 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
     })
 
     // CA8: uma resposta minha que não saiu do app (o celular falso) pausa a conversa; o painel diz até quando, e "Retomar
-    // agora" (contrato 219) tira a pausa na hora, com a linha "Retomado por você" no histórico.
+    // agora" (contrato 219) tira a pausa na hora, com a linha "Retomado por você" no log antigo. Contrato 235: na tabela de
+    // uma linha por atendimento a retomada não é linha; a aba mostra a proposta da Ana do passo anterior e nenhuma linha
+    // com ação do log antigo.
     await atendimentoStep(checks, 'pausaMinha', async () => {
       await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: ATENDIMENTO_TEXTS.mine })
       const paused = await waitFor(contents, `${WA_BADGE}.startsWith('Recados · pausado até ')`, 8000)
@@ -8517,7 +8519,7 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       const tab = await openAtendimentoTab()
       const historyRow = await waitFor(
         contents,
-        `[...document.querySelectorAll('[data-atendimento-log-row="resumed"][data-atendimento-log-chat="${WA_ANA}"]')].some((row) => row.cells[3]?.textContent === 'Retomado por você')`,
+        `document.querySelector('[data-atendimento-log-row="propos"][data-atendimento-log-chat="${WA_ANA}"]') && !document.querySelector('[data-atendimento-log-row="resumed"], [data-atendimento-log-row="paused"]')`,
         8000,
       )
       const back = await openChat(WA_ANA)
@@ -8536,7 +8538,7 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
           tab &&
           historyRow &&
           back,
-        detail: `selo "${badgeTitle}" (pausa gravada ${until}, ${minutes} min); nota no painel "Pausado até ${label} porque você respondeu."=${note}; "Retomar agora"=${button}, selo de volta=${resumed}, nota sumiu=${noteGone}; histórico ${JSON.stringify(logged)}, "Retomado por você" na aba=${tab && historyRow}; conversa de volta=${back}`,
+        detail: `selo "${badgeTitle}" (pausa gravada ${until}, ${minutes} min); nota no painel "Pausado até ${label} porque você respondeu."=${note}; "Retomar agora"=${button}, selo de volta=${resumed}, nota sumiu=${noteGone}; histórico ${JSON.stringify(logged)}, a aba com a proposta da Ana e sem linha de retomada=${tab && historyRow}; conversa de volta=${back}`,
       }
     })
 
@@ -8566,23 +8568,40 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       }
     })
 
-    // CA10: o histórico da aba, com o que aconteceu na conversa da Ana e sem o texto de nenhuma mensagem.
+    // CA10: o histórico da aba, com o que aconteceu na conversa da Ana e sem o texto de nenhuma mensagem. Contrato 235: uma
+    // linha por atendimento: a resposta sozinha (`respondeu`), a proposta enviada (`propos`, "você enviou a proposta") e a
+    // mensagem que chegou com todos os atendimentos pausados (`nao-respondeu`, motivo `pausa-geral`, no lugar do "Pausou",
+    // que deixou de ser linha).
     await atendimentoStep(checks, 'historico', async () => {
       const tab = await openAtendimentoTab()
-      const rowsShown = await waitFor(contents, `document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]').length >= 4`, 8000)
-      const rows = await invoke<{ chat: string; cells: string[] }[]>(
-        `[...document.querySelectorAll('[data-atendimento-log-row]')].map((row) => ({ chat: row.dataset.atendimentoLogChat, cells: [...row.cells].map((cell) => cell.textContent) }))`,
+      const rowsShown = await waitFor(
+        contents,
+        ['respondeu', 'propos', 'nao-respondeu'].map((desfecho) => `document.querySelector('[data-atendimento-log-row="${desfecho}"][data-atendimento-log-chat="${WA_ANA}"]')`).join(' && '),
+        8000,
+      )
+      const rows = await invoke<{ chat: string; desfecho: string; motivo: string; cells: string[]; pessoa: string; agente: string; detalhe: string }[]>(
+        `[...document.querySelectorAll('[data-atendimento-log-row]')].map((row) => { const cell = (name) => row.querySelector('[data-atendimento-log-cell="' + name + '"]')?.textContent ?? ''; return { chat: row.dataset.atendimentoLogChat, desfecho: row.dataset.atendimentoLogRow, motivo: row.dataset.atendimentoLogMotivo ?? '', cells: [...row.cells].map((c) => c.textContent), pessoa: cell('pessoa'), agente: cell('agente'), detalhe: cell('detalhe') } })`,
       )
       const ana = rows.filter((row) => row.chat === WA_ANA)
-      const actions = new Set(ana.map((row) => row.cells[3]))
+      const actions = new Set(ana.map((row) => row.desfecho))
+      const proposta = ana.some((row) => row.desfecho === 'propos' && row.detalhe.includes('você enviou a proposta'))
+      const pausaGeral = ana.some((row) => row.desfecho === 'nao-respondeu' && row.motivo === 'pausa-geral')
       const forbidden = [...Object.values(ATENDIMENTO_TEXTS), ATENDIMENTO_REPLY, ATENDIMENTO_RULES]
       const leaked = rows.flatMap((row) => row.cells).filter((cell) => forbidden.some((value) => cell.includes(value)))
       const usage = await text(contents, '[data-atendimento-agent-name="Recados"] [data-atendimento-agent-usage]')
       await evaluate(contents, `document.querySelector('[data-atendimento-log]')?.scrollIntoView({ block: 'start' }), true`)
       await shot('automacoes-atendimento-historico-light')
       return {
-        ok: tab && rowsShown && ['Respondeu', 'Propôs', 'Você enviou a proposta', 'Pausou'].every((label) => actions.has(label)) && ana.every((row) => row.cells[1] === 'Ana Souza' && row.cells[2] === 'Recados') && leaked.length === 0 && usage === '1 conversa · Rascunho',
-        detail: `aba=${tab}; linhas da Ana ${ana.length} (${[...actions].join(', ')}); conversa/agente ${JSON.stringify([...new Set(ana.map((row) => `${row.cells[1]}/${row.cells[2]}`))])}; células com texto de mensagem ${JSON.stringify(leaked)}; cartão "${usage}"`,
+        ok:
+          tab &&
+          rowsShown &&
+          ['respondeu', 'propos', 'nao-respondeu'].every((desfecho) => actions.has(desfecho)) &&
+          proposta &&
+          pausaGeral &&
+          ana.every((row) => row.pessoa === 'Ana Souza' && row.agente === 'Recados') &&
+          leaked.length === 0 &&
+          usage === '1 conversa · Rascunho',
+        detail: `aba=${tab}; linhas da Ana ${ana.length} (${[...actions].join(', ')}); proposta enviada=${proposta}; sem resposta na pausa geral=${pausaGeral}; pessoa/agente ${JSON.stringify([...new Set(ana.map((row) => `${row.pessoa}/${row.agente}`))])}; células com texto de mensagem ${JSON.stringify(leaked)}; cartão "${usage}"`,
       }
     })
 
@@ -8720,10 +8739,11 @@ async function atendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
       const rows = newRows(logBefore, logAfter)
       const leakedIpc = (await anaLog()).some((entry) => JSON.stringify(entry).includes(SMOKE_AUDIO_TRANSCRIPT))
       // O histórico na tela (Automações › Atendimento): "Respondeu" na linha mais nova da Ana e nenhuma célula com a transcrição.
-      // A aba pode abrir ainda com a lista lida num passo anterior: a espera só termina quando a tela tem as linhas da Ana
-      // que o histórico tem depois desta resposta (adendo 2 do contrato 201), e não com qualquer linha antiga dela.
+      // A aba pode abrir ainda com a lista lida num passo anterior (adendo 2 do contrato 201). Contrato 235: o atendimento
+      // mais novo da Ana antes deste era o áudio que passou para mim (`midiaDesligada`); a espera termina quando a linha
+      // mais nova dela é `respondeu`.
       const tab = await openAtendimentoTab()
-      const fresh = await waitFor(contents, `document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]').length >= ${logAfter.length}`, 8000)
+      const fresh = await waitFor(contents, `document.querySelector('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')?.getAttribute('data-atendimento-log-row') === 'respondeu'`, 8000)
       const cells = await invoke<string[][]>(`[...document.querySelectorAll('[data-atendimento-log-row][data-atendimento-log-chat="${WA_ANA}"]')].map((row) => [...row.cells].map((cell) => cell.textContent))`)
       const leakedUi = cells.flat().some((cell) => cell.includes(SMOKE_AUDIO_TRANSCRIPT))
       const reopened = await openChat(WA_ANA)
@@ -19812,22 +19832,23 @@ async function ritmoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => voi
       return { ok: result.ligado && result.nadaSaiu && result.notificacoes === 1 && !result.textoNaNotificacao && result.linhaSilencio && result.desligado, detail: JSON.stringify(result) }
     })
 
+    // Contrato 235: uma linha por atendimento. O limite do dia do Bruno e o silêncio da Ana são atendimentos sem resposta
+    // (`nao-respondeu`) com o motivo `limite` e `fora-do-horario`; o "Horário de silêncio" deixou de ter rótulo próprio.
     await step('historico', async () => {
       const aba = await openAtendimentoTab()
-      const linha = (chatId: string, action: string, motivo: string): string =>
-        `[...document.querySelectorAll('[data-atendimento-log-row="${action}"][data-atendimento-log-chat="${chatId}"]')].find((row) => row.querySelector('[data-atendimento-log-motivo="${motivo}"]'))`
-      const linhas = await waitFor(contents, `${linha(WA_BRUNO, 'rate-limited', 'dia')} && ${linha(WA_ANA, 'out-of-hours', 'silencio')}`, 8000)
+      const linha = (chatId: string, motivo: string): string =>
+        `document.querySelector('[data-atendimento-log-row="nao-respondeu"][data-atendimento-log-chat="${chatId}"][data-atendimento-log-motivo="${motivo}"]')`
+      const linhas = await waitFor(contents, `${linha(WA_BRUNO, 'limite')} && ${linha(WA_ANA, 'fora-do-horario')}`, 8000)
       const view = await invoke<{ dia: string[]; silencio: string[] }>(
-        `(() => { const cells = (row) => (row ? [...row.cells].map((cell) => cell.textContent) : []); return { dia: cells(${linha(WA_BRUNO, 'rate-limited', 'dia')}), silencio: cells(${linha(WA_ANA, 'out-of-hours', 'silencio')}) } })()`,
+        `(() => { const cells = (row) => (row ? ['desfecho', 'detalhe'].map((name) => row.querySelector('[data-atendimento-log-cell="' + name + '"]')?.textContent ?? '') : []); return { dia: cells(${linha(WA_BRUNO, 'limite')}), silencio: cells(${linha(WA_ANA, 'fora-do-horario')}) } })()`,
       )
       await evaluate(contents, `document.querySelector('[data-atendimento-log]')?.scrollIntoView({ block: 'start' }), true`)
       await shot('whatsapp-ritmo-historico-motivos-light')
       const result = {
         aba,
         linhas,
-        limiteAtingido: view.dia[3] === 'Limite atingido' && view.dia[4] === 'Limite do dia atingido: passei a conversa para você',
-        horarioDeSilencio: view.silencio[3] === 'Horário de silêncio' && view.silencio[4] === 'Horário de silêncio: passei a conversa para você',
-        naoForaDoHorario: view.silencio[3] !== 'Fora do horário',
+        limiteAtingido: view.dia[0] === 'Não respondeu' && (view.dia[1] ?? '').includes('limite de respostas atingido'),
+        horarioDeSilencio: view.silencio[0] === 'Não respondeu' && (view.silencio[1] ?? '').includes('fora do horário'),
       }
       return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
     })
