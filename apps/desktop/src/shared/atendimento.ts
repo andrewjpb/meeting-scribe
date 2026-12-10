@@ -2,6 +2,7 @@
 // sozinho, as conversas individuais marcadas uma a uma (o "atendimento" da conversa). Separado dos agentes das
 // Automações (`automations.ts`): este não lê dado nenhum do app nem usa ferramenta. O esquema zod fica em
 // `atendimento-schema.ts`, para o renderer não carregar o zod. Nenhum texto de mensagem entra no histórico.
+import type { CharacterId } from './personagens'
 
 /** Arquivos em `userData/whatsapp/`. */
 export const ATENDIMENTO_FILE = 'atendimento.json'
@@ -52,6 +53,10 @@ export interface AtendimentoAgent {
   /** "Nunca diga ou prometa". */
   never: string
   model: AtendimentoModel
+  // Contrato 210: o personagem (só aparência, nunca vai para o WhatsApp) e o modelo pronto de onde veio; agente salvo
+  // antes lê sem os dois.
+  character?: CharacterId | null | undefined
+  fromTemplate?: CharacterId | undefined
   createdAt: string
   updatedAt: string
 }
@@ -64,6 +69,8 @@ export interface AtendimentoAgentInput {
   tone?: string
   never?: string
   model: AtendimentoModel
+  character?: CharacterId | null | undefined
+  fromTemplate?: CharacterId | undefined
 }
 
 /** Horário de atendimento: `days` de 0 a 6 (0 = domingo), `start` e `end` em "HH:MM". */

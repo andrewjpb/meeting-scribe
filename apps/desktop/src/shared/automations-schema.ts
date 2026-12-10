@@ -12,6 +12,8 @@ import {
   AGENT_NAME_MAX,
   AGENT_OUTPUT_KINDS,
   AGENT_SCOPE_KINDS,
+  AGENT_TEMPLATE_IDS_AUTOMACOES,
+  AGENT_TONE_MAX,
   EVERY_MAX_MINUTES,
   EVERY_MIN_MINUTES,
   isValidTimeZone,
@@ -37,6 +39,7 @@ import { REMINDER_TEXT_MAX } from './assistant'
 import { CHAT_SCOPE_MEETINGS_MAX, CHAT_TEXT_MAX } from './chat'
 import { EMAIL_ACCOUNT_ID_PATTERN, EMAIL_SUBJECT_MAX } from './email'
 import { RUN_ORGANIZE_REFUSED_MAX } from './email-organize'
+import { CHARACTER_IDS } from './personagens'
 import { AGENT_PROFILES } from './settings-defaults'
 import { TRIAGEM_ESPERA_SEG } from './triagem'
 import { allowEntryValid, normalizeAllowEntry, RUN_EMAILS_MAX, TASK_EMAIL_ALLOW_MAX, TASK_EMAIL_ALLOW_MIN, TASK_EMAIL_MAX_PER_RUN_MAX, type RunEmail, type TaskEmailInput, type TaskEmailPermission } from './task-email'
@@ -81,10 +84,17 @@ const agentFields = {
   // Contrato 21 (MCP) ainda não existe: nenhuma conexão é aceita.
   mcpServers: z.array(z.string()).max(0),
   output: agentOutputSchema,
+  // Contrato 210 (D2, N1): o personagem e o modelo pronto só da lista fechada do catálogo; o Jeito até 500 caracteres.
+  character: z.enum(CHARACTER_IDS).nullable().optional(),
+  fromTemplate: z.enum(AGENT_TEMPLATE_IDS_AUTOMACOES).optional(),
+  tone: z.string().trim().max(AGENT_TONE_MAX).optional(),
 }
 
 export const agentInputSchema = z.object({ id: automationIdSchema.nullable(), ...agentFields }).strict()
-export const agentSchema = z.object({ id: automationIdSchema, ...agentFields, createdAt: isoDate, updatedAt: isoDate }).strict()
+// Contrato 210: no arquivo, um id fora da lista ou um Jeito inválido tira só o campo, nunca o agente (adendo 2).
+export const agentSchema = z
+  .object({ id: automationIdSchema, ...agentFields, character: agentFields.character.catch(undefined), fromTemplate: agentFields.fromTemplate.catch(undefined), tone: agentFields.tone.catch(undefined), createdAt: isoDate, updatedAt: isoDate })
+  .strict()
 
 const timeSchema = z.string().regex(TIME_PATTERN)
 

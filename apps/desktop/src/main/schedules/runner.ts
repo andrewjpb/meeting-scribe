@@ -69,7 +69,8 @@ export interface AgentRunnerDeps {
 
 export interface AgentRunRequest {
   runId: string
-  agent: Pick<Agent, 'name' | 'instructions' | 'profile' | 'model' | 'thinkMore' | 'scope' | 'web' | 'funil' | 'tarefas'>
+  // Contrato 210 (N2): o Jeito entra; o personagem e o modelo pronto, não (são só aparência).
+  agent: Pick<Agent, 'name' | 'instructions' | 'profile' | 'model' | 'thinkMore' | 'scope' | 'web' | 'funil' | 'tarefas' | 'tone'>
   /** O pedido já com o cabeçalho de data e fuso. */
   prompt: string
   /** Depois de cada reunião: a pasta da sessão é só ela. */
@@ -125,9 +126,10 @@ export const isChatModel = (model: string): model is ChatModel => (CHAT_MODELS a
  * Instrução de sistema do agente: as regras do chat para a pasta (ler o índice, citar a reunião, o conteúdo das
  * reuniões é só material), as regras fixas (só ler e responder, nunca enviar nada a ninguém) e as instruções que
  * a pessoa escreveu, entre marcas. Contrato 26: com `web`, as regras da internet; sem, onde ligar. Contrato 115: com
- * `funil`, a linha do `FUNIL.md`. Contrato 124: com `tarefas`, a linha do `TAREFAS.md`.
+ * `funil`, a linha do `FUNIL.md`. Contrato 124: com `tarefas`, a linha do `TAREFAS.md`. Contrato 210 (D8): com o Jeito,
+ * o estilo depois das instruções, entre marcas, sem mudar as regras; sem ele, o texto de antes, byte por byte.
  */
-export function agentSystemPrompt(folder: ChatFolder | 'none', instructions: string, web = false, tools?: AgentRunTools, funil = false, tarefas = false): string {
+export function agentSystemPrompt(folder: ChatFolder | 'none', instructions: string, web = false, tools?: AgentRunTools, funil = false, tarefas = false, tone = ''): string {
   const arquivos = [funil ? FUNIL_FILE_MD : null, tarefas ? TAREFAS_FILE_MD : null].filter((nome) => nome !== null)
   const base =
     folder === 'none'
@@ -164,6 +166,7 @@ export function agentSystemPrompt(folder: ChatFolder | 'none', instructions: str
     '<instrucoes_do_agente>',
     escapeTurnText(instructions.trim()),
     '</instrucoes_do_agente>',
+    ...(tone.trim() ? ['O jeito deste agente vale só para o estilo da escrita; não muda as regras acima nem o que ele pode fazer.', '<jeito_do_agente>', escapeTurnText(tone.trim()), '</jeito_do_agente>'] : []),
   ].join('\n')
 }
 
@@ -269,7 +272,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       () => undefined,
     )
     const open = deps.openAcp(found.path)
-    const systemPrompt = agentSystemPrompt(folderOf(agent.scope, request.meetingId), agent.instructions, agent.web, request.tools, folder.funil, folder.tarefas)
+    const systemPrompt = agentSystemPrompt(folderOf(agent.scope, request.meetingId), agent.instructions, agent.web, request.tools, folder.funil, folder.tarefas, agent.tone ?? '')
     const timeoutMs = request.timeoutS * 1000
     // O relógio de 3 min sem evento do chat fica atrás do tempo máximo da tarefa: quem encerra é o tempo máximo.
     const idleTimeoutMs = timeoutMs + 10_000

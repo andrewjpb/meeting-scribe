@@ -991,7 +991,8 @@ export function createAutomationsService(deps: AutomationsDeps): AutomationsServ
       const chave = (name: string): string => name.trim().toLocaleLowerCase('pt-BR')
       let agent = (await deps.agents.list()).find((known) => chave(known.name) === chave(TRIAGEM_AGENT_NAME)) ?? null
       if (!agent) {
-        const created = await deps.agents.save({ ...TRIAGEM_TEMPLATE, id: null })
+        // Contrato 210 (R2): a triagem nova nasce com o tamanduá; o modelo em si fica sem personagem.
+        const created = await deps.agents.save({ ...TRIAGEM_TEMPLATE, character: 'triagem', id: null })
         if (!created.ok) return { ok: false, error: `Não foi possível criar o agente (${created.error}).` }
         agent = created.agent
       }

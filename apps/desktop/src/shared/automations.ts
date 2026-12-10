@@ -10,6 +10,7 @@
 // envia email, só da conta e para os destinatários que a pessoa permitiu antes (`task-email.ts`).
 import type { ChatDetail, ChatMessage } from './chat'
 import { NOTE_COLORS, type NoteColor } from './meeting-notes'
+import { CHARACTERS, type CharacterId } from './personagens'
 import type { AgentProfileId } from './settings-defaults'
 import type { RunEmail, TaskEmailInput, TaskEmailPermission } from './task-email'
 import { TRIAGEM_AGENT_NAME, TRIAGEM_ESPERA_SEG } from './triagem'
@@ -20,6 +21,12 @@ export const AGENT_INSTRUCTIONS_MAX = 8_000
 /** Contador do campo de instruções aparece acima disto. */
 export const AGENT_INSTRUCTIONS_COUNTER_FROM = 6_000
 export const AGENTS_MAX = 100
+/** Contrato 210 (R4): o "Jeito" do agente, como o "Tom" do atendimento. */
+export const AGENT_TONE_MAX = 500
+
+/** Contrato 210 (D2): os modelos prontos de cada aba, pelo `tipo` do catálogo. Fora da lista, o pedido é recusado. */
+export const AGENT_TEMPLATE_IDS_AUTOMACOES: readonly CharacterId[] = CHARACTERS.filter((character) => character.tipo === 'automacoes').map((character) => character.id)
+export const AGENT_TEMPLATE_IDS_ATENDIMENTO: readonly CharacterId[] = CHARACTERS.filter((character) => character.tipo === 'atendimento').map((character) => character.id)
 
 export const TASK_NAME_MAX = 60
 export const TASK_MESSAGE_MAX = 4_000
@@ -110,6 +117,10 @@ export interface Agent {
   /** Conexões MCP (contrato 21). O 21 ainda não existe: fica sempre vazio e escondido. */
   mcpServers: string[]
   output: AgentOutput
+  // Contrato 210: o personagem (só aparência), o modelo pronto de onde veio e o Jeito; agente salvo antes lê sem os três.
+  character?: CharacterId | null | undefined
+  fromTemplate?: CharacterId | undefined
+  tone?: string | undefined
   /** ISO 8601. */
   createdAt: string
   updatedAt: string
