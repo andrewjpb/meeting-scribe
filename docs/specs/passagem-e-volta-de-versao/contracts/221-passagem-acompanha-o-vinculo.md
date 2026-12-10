@@ -44,3 +44,7 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Relatório final
 Arquivos alterados; como `stateChanged` decide o descarte; resultado de cada gate com a contagem de testes; qualquer comportamento atual que contradiga um critério. Não commitar.
+
+## Adendo 1 (10/12/2026)
+
+ADENDO DA COORDENADORA: `test/assistant-atendimento-conversa.test.ts` entra na Superfície só para o caso "CA15: trocar o modo, o agente, desligar e pausar…", que esperava a pausa mantida ao desligar o vínculo. A regra nova (R5, D3, CA5) é o contrário: desligar zera a pausa. Ajuste a expectativa desse caso (o vínculo desligado passa a ter `pausedUntil: null`) e nada mais nesse arquivo. Confirme também que os testes novos do CA3, do CA7 e do CA8 falham sobre o código anterior (guardando as mudanças de `src/` à parte e rodando só esses testes) e diga o resultado no relatório.
