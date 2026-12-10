@@ -142,6 +142,7 @@ import { BRIDGE_FAKE_FILE, BRIDGE_FILES, nodeExec, PYTHON_CANDIDATES, WHATSAPP_D
 import { createWhatsAppFiles, quarantineValue, type WhatsAppFiles } from './whatsapp/files'
 import { INSTALL_TEST_ENV, runInstallTest } from './whatsapp/install-test'
 import { createAtendimentoLog, type AtendimentoLog } from './whatsapp/atendimento/log'
+import { createAtendimentosRegistro, listarAtendimentosPedido, type AtendimentosRegistro } from './whatsapp/atendimento/registro'
 import { generateReply } from './whatsapp/atendimento/reply'
 import { createAtendimentoService, type AtendimentoService } from './whatsapp/atendimento/service'
 import { ATENDIMENTO_SMOKE_TIME_SCALE } from './whatsapp/atendimento/scheduler'
@@ -1108,6 +1109,8 @@ interface AppServices {
   atendimento: AtendimentoStore
   /** Contrato 138: o histórico do atendimento (`whatsapp/atendimento-log.jsonl`). */
   atendimentoLog: AtendimentoLog
+  /** Contrato 228: o registro dos atendimentos (`whatsapp/atendimentos.jsonl`), com as linhas antigas do histórico. */
+  atendimentosRegistro: AtendimentosRegistro
   /** Contrato 141: o serviço que responde as conversas marcadas (agenda, motor, envio do agente, propostas). */
   atendimentoService: AtendimentoService
   /** Contrato 211: os fatos ao vivo dos agentes (`scribe:agents-live` e o aviso `scribe:agents-live-changed`). */
@@ -1645,6 +1648,8 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
   // Contrato 138: só os dados e a configuração do atendimento; nada aqui lê mensagem nem envia.
   const atendimento = createAtendimentoStore({ dir: join(userData, WHATSAPP_DIR), ...devLog })
   const atendimentoLog = createAtendimentoLog({ dir: join(userData, WHATSAPP_DIR) })
+  // Contrato 228: o registro dos atendimentos; o histórico antigo entra na lista como as linhas anteriores ao registro.
+  const atendimentosRegistro = createAtendimentosRegistro({ dir: join(userData, WHATSAPP_DIR), antigas: () => atendimentoLog.read() })
   // Contrato 141: o serviço do atendimento. A autoridade da prova de envio do agente nasce aqui e vai só para ele; o
   // motor é o do contrato 139, com o `claude` encontrado (como o rascunho). A passagem para o dono notifica pelo mesmo
   // mecanismo das mensagens do WhatsApp; o aviso às janelas só sai com o app desbloqueado.
@@ -2788,6 +2793,7 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
     emailDashboard,
     atendimento,
     atendimentoLog,
+    atendimentosRegistro,
     atendimentoService,
     agentesAoVivo,
     agentsStore,
@@ -3022,7 +3028,7 @@ function openExternal(url: string): void {
 }
 
 function registerIpc(services: AppServices): void {
-  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappFiles, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentoService, agentesAoVivo } = services
+  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappFiles, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentosRegistro, atendimentoService, agentesAoVivo } = services
   /** Reunião salva, renomeada ou com anotações novas: o `.md` dela no acervo do chat é reescrito. */
   const touched = (meetingId: string): void => void corpus.sync(meetingId).catch(() => undefined)
   /**
@@ -3543,6 +3549,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:atendimento-pause-all', appOrigin, async (_event, request) => atendimentoSaved(await atendimento.pauseAll(request)))
   handle('scribe:atendimento-risk-accept', appOrigin, () => atendimento.acceptRisk())
   handle('scribe:atendimento-log-list', appOrigin, (_event, request) => atendimentoLog.list(request))
+  // Contrato 228: a lista e os totais dos atendimentos, calculados aqui sobre todo o filtro; pedido inválido não lê nada.
+  handle('scribe:atendimentos-list', appOrigin, (_event, request) => listarAtendimentosPedido(atendimentosRegistro, request))
   // Contrato 141: o runtime, o "Testar agente" e a proposta. Enviar a proposta é envio com clique: o token vem do preload
   // (`atendimentoDraftSend`) e o serviço do WhatsApp o gasta, como no `scribe:whatsapp-send`.
   handle('scribe:atendimento-runtime', appOrigin, () => atendimentoService.runtime())
