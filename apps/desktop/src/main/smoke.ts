@@ -159,6 +159,12 @@
 // por uma versão antiga ao lado do espelho, o `atendimento.json.corrupt-<ms>` e a chave desconhecida, cada um numa pasta à
 // parte com `recuperarAoAbrir` e stores novos; e a faixa da recuperação nas abas Agentes e Atendimento, aberta e fechada
 // no marcador do smoke. Termina com o aviso fechado e sem a pasta à parte.
+//
+// Contrato 236: logo depois da volta de versão, o histórico detalhado dos atendimentos (`atendimentosChecks`) com o WhatsApp
+// falso e o `claude` falso: a conversa da Ana ligada pelo painel com "Atendendo desde", duas mensagens respondidas de uma vez,
+// a mensagem sem resposta pela pausa da minha resposta, os atendimentos no painel e no Histórico das Automações (com os
+// filtros e os totais), o clique e o Enter que abrem a conversa na mensagem e o arquivo dos atendimentos sem texto de
+// mensagem. Termina sem o agente e o vínculo que criou. Depois do bloqueio, o canal da lista recusado (`atendimentosBloqueioCheck`).
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -244,8 +250,8 @@ import { originOf } from './security'
 import type { WhatsAppService } from './whatsapp/service'
 import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
 import { createAtendimentoStore, type AtendimentoStore } from './whatsapp/atendimento/store'
-import type { AtendimentoBinding, AtendimentoBindingInput, AtendimentoLogEntry } from '../shared/atendimento'
-import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_FILE, atendimentoBindingInputDe } from '../shared/atendimento'
+import type { AtendimentoBinding, AtendimentoBindingInput, AtendimentoListado, AtendimentoLogEntry, AtendimentosListRequest, AtendimentosListResult } from '../shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_FILE, ATENDIMENTOS_FILE, atendimentoBindingInputDe } from '../shared/atendimento'
 import { ritmoDeAte, ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_AVISO, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../shared/whatsapp-ritmo'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
@@ -21254,6 +21260,373 @@ async function recuperacaoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) 
   }
 }
 
+/** Contrato 236 (D da spec, passos 1 a 3 e 6): os passos do grupo `atendimentos`, na ordem do roteiro; o `travado` roda depois do bloqueio. */
+const ATENDIMENTOS_CHECKS = ['desde', 'respondeu', 'pausaDoDono', 'abrirDoPainel', 'historico', 'abrir', 'abrirPeloTeclado', 'privado', 'limpo', 'travado'] as const
+/** Contrato 236: as mensagens do roteiro, que nunca podem aparecer no arquivo dos atendimentos nem no detalhe dos checks. */
+const ATENDIMENTOS_TEXTOS = {
+  primeira: 'A mesa de centro ainda está disponível?',
+  segunda: 'E vocês entregam em Campinas?',
+  minha: 'Já vi, te respondo daqui a pouco.',
+  depois: 'Fico no aguardo então.',
+  fim: 'Combinado, falo com você mais tarde.',
+} as const
+/** Contrato 236 (CA1): a dica do interruptor depois de ligar. */
+const ATENDIMENTOS_DESDE = /^Atendendo desde \d{2}\/\d{2} às \d{2}:\d{2}\. Mensagens anteriores não são respondidas\.$/
+/** Contrato 236 (CA3): o motivo do atendimento sem resposta porque eu tinha respondido. */
+const ATENDIMENTOS_DONO = /^você tinha respondido há pouco \(pausa até \d{2}:\d{2}\)$/
+
+/**
+ * Contrato 236 (atendimento-historico-detalhado), logo depois da volta de versão e antes dos anexos, numa janela que troca de
+ * tema no lugar, com o WhatsApp falso, o `claude` falso pela linha de comando (que devolve sempre o tema "Assunto de teste")
+ * e a escala de tempo do smoke. O grupo cria o próprio agente e liga a conversa da Ana em "Responder sozinho":
+ * - `desde`: depois de ligar pelo painel, a dica "Atendendo desde DD/MM às HH:MM…";
+ * - `respondeu`: duas mensagens seguidas da Ana e uma resposta; pelo canal, um `respondeu` com 2 mensagens, tema e
+ *   `respondidoEm` não antes de `chegouEm`; no painel, o item com o tema, "2 mensagens" e a espera encerrada;
+ * - `pausaDoDono`: uma mensagem minha do celular falso e a Ana de novo; pelo canal, `nao-respondeu` com `dono-respondeu` e
+ *   `ate`, sem `encerradoEm`; no painel, o motivo com a pausa e a espera correndo; nenhuma resposta sai (prints claro e
+ *   escuro do painel, com o período, os totais e os dois itens);
+ * - `abrirDoPainel`: o clique no item do `respondeu` marca o item e realça a mensagem na conversa;
+ * - `historico`: Automações › Atendimento sem filtro (prints claro e escuro) e com a Ana e "Não respondeu" (print): só linhas
+ *   dela sem resposta, "chegaram" igual ao número de linhas e "Limpar filtros" à vista;
+ * - `abrir` e `abrirPeloTeclado`: o clique e o Enter na linha do `pausaDoDono` levam à conversa da Ana com a mensagem
+ *   realçada (print depois do clique);
+ * - `privado`: `whatsapp/atendimentos.jsonl` com 0600 e sem nenhum texto de mensagem ou resposta;
+ * - `limpo`: sem o agente e o vínculo do grupo, o estado do atendimento igual ao de antes, o ritmo, a conexão do Claude e o
+ *   tema como estavam, e a última mensagem da Ana minha de novo.
+ * A resposta cortada por uma mensagem minha entre as partes (CA3b do adendo) fica de fora: o serviço falso só arma mensagem
+ * da pessoa, e acertar a mensagem minha entre as partes consultando os envios seria uma corrida.
+ * Os `detail` só com números e booleanos.
+ */
+async function atendimentosChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const startedAt = Date.now()
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  const themeSourceBefore = nativeTheme.themeSource
+  const ritmoAtual = (): WhatsAppRitmoSettings => (readSettings(ctx.userDataDir).whatsappRitmo ?? DEFAULT_SETTINGS.whatsappRitmo) as WhatsAppRitmoSettings
+  const ritmoBefore = ritmoAtual()
+  const estadoBefore = JSON.stringify(await ctx.atendimento.state())
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  if (themeBefore !== 'system') await api('scribe:settings-update', { theme: 'system' })
+  await api('scribe:settings-update', { claudeTransport: 'cli' })
+  // O limite geral por hora no teto: as respostas dos grupos anteriores na mesma hora não podem barrar a deste (o limite
+  // não é o que o grupo prova). Volta ao de antes no `limpo`.
+  await api('scribe:whatsapp-ritmo-save', { ...ritmoBefore, maxPerHour: 60 })
+  const step = async (name: (typeof ATENDIMENTOS_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  const shot = async (name: string): Promise<void> => {
+    await invoke(`document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    // O `scrollIntoView` também rola os ancestrais sem barra (a janela inteira subia no print): só as áreas com rolagem
+    // própria ficam roladas.
+    await invoke(
+      `(() => { for (const el of [document.scrollingElement, ...document.querySelectorAll('*')]) { if (el && el.scrollTop && (el === document.scrollingElement || !['auto', 'scroll'].includes(getComputedStyle(el).overflowY))) el.scrollTop = 0 } return true })()`,
+    )
+    await settle(contents)
+    shots.push(await capture(win, ctx.outDir, name))
+  }
+  const tema = async (theme: 'light' | 'dark'): Promise<boolean> => {
+    nativeTheme.themeSource = theme
+    return waitFor(contents, `document.documentElement.dataset.theme === '${theme}'`)
+  }
+  const openAtendimentoTab = async (): Promise<boolean> => {
+    await clickNav(contents, 'automacoes')
+    await waitFor(contents, `${routeIs('automacoes')} && document.querySelector('#automations-tab-atendimento')`, 8000)
+    await clickSelector(contents, '#automations-tab-atendimento')
+    return waitFor(contents, `document.querySelector('[data-automations-tab="atendimento"] [data-atendimento-tab]')`, 8000)
+  }
+  const openChat = async (chatId: string): Promise<boolean> => {
+    await clickNav(contents, 'whatsapp')
+    await waitFor(contents, `${routeIs('whatsapp')} && document.querySelectorAll('[data-whatsapp-chat]').length === 3`, 8000)
+    await clickSelector(contents, `[data-whatsapp-chat="${chatId}"]`)
+    return waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${chatId}"] [data-whatsapp-message]')`, 8000)
+  }
+  const openPanel = async (): Promise<boolean> => {
+    if (!(await invoke<boolean>(`Boolean(document.querySelector('[data-wa-atendimento]'))`))) await clickSelector(contents, '[data-action="toggle-whatsapp-atendimento"]')
+    return waitFor(contents, WA_PANEL_FORM, 8000)
+  }
+  const closePanel = async (): Promise<boolean> => {
+    if (await invoke<boolean>(`Boolean(document.querySelector('[data-wa-atendimento]'))`)) await clickSelector(contents, '[data-action="whatsapp-atendimento-close"]')
+    return waitFor(contents, `!document.querySelector('[data-wa-atendimento]')`)
+  }
+  const bindingDaAna = async (): Promise<AtendimentoBinding | undefined> => (await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_ANA)
+  const listar = (request: AtendimentosListRequest): Promise<AtendimentosListResult> => api<AtendimentosListResult>('scribe:atendimentos-list', request)
+  /** O atendimento da Ana que começou na mensagem `id`, esperando até cumprir `pronto` ou o prazo. */
+  const atendimentoDe = async (id: string, pronto: (a: AtendimentoListado) => boolean, ms = 10_000): Promise<AtendimentoListado | undefined> => {
+    const prazo = Date.now() + ms
+    for (;;) {
+      const lido = await listar({ chatId: WA_ANA, periodo: 'hoje' })
+      const achado = lido.ok ? lido.atendimentos.find((item) => item.id === id) : undefined
+      if ((achado && pronto(achado)) || Date.now() >= prazo) return achado
+      await wait(100)
+    }
+  }
+  /** Os itens da seção do painel, na ordem da tela. */
+  const ITENS = `[...document.querySelectorAll('[data-wa-atendimento] [data-atendimentos-lista] [data-atendimento-item]')]`
+  const itemVisto = (indice: number): Promise<{ desfecho: string; segunda: string; terceira: string; espera: string; botao: boolean }> =>
+    invoke(
+      `(() => { const li = ${ITENS}[${indice}]; return { desfecho: li?.dataset.atendimentoItem ?? '', segunda: li?.querySelector('[data-atendimento-segunda]')?.textContent ?? '', terceira: li?.querySelector('[data-atendimento-terceira]')?.textContent ?? '', espera: li?.querySelector('[data-atendimento-espera]')?.getAttribute('data-atendimento-espera') ?? '', botao: Boolean(li?.querySelector('[data-action="atendimentos-abrir"]')) } })()`,
+    )
+  /** A mensagem realçada na conversa da Ana é a `id`. */
+  const realce = (id: string): string => `document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message-foco]')?.getAttribute('data-whatsapp-message') === ${JSON.stringify(id)}`
+  let agentId = ''
+  let primeiraId = ''
+  let depoisId = ''
+
+  try {
+    await step('desde', async () => {
+      const saved = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: 'Recados', instructions: ATENDIMENTO_RULES, model: 'haiku' })
+      agentId = saved.agent?.id ?? ''
+      const semAtendimento = !(await bindingDaAna())
+      const aberta = await openChat(WA_ANA)
+      const painel = await openPanel()
+      const semDesdeAntes = await invoke<boolean>(`!document.querySelector('[data-atendimento-desde]')`)
+      await setValue(contents, '[data-wa-atendimento] [data-atendimento-form] select', agentId, 'change')
+      await clickSelector(contents, '[data-atendimento-mode="auto"]')
+      // O limite da conversa no teto do vínculo: as respostas dos grupos anteriores para a Ana na mesma hora não barram estas.
+      await setValue(contents, '[data-atendimento-max-per-hour]', '30')
+      await clickSelector(contents, '[data-action="atendimento-binding-save"]')
+      // O aceite do risco já foi gravado pelo `atendimentoChecks`; se não estiver, a caixa aparece e é aceita aqui.
+      await waitFor(contents, `document.querySelector('[data-atendimento-saved]') || document.querySelector('[data-atendimento-risk]')`, 8000)
+      if (await invoke<boolean>(`Boolean(document.querySelector('[data-atendimento-risk]'))`)) {
+        await clickSelector(contents, '[data-atendimento-risk-check]')
+        await clickSelector(contents, '[data-action="atendimento-risk-accept"]')
+      }
+      const salvo = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
+      await waitFor(contents, `document.querySelector('[data-atendimento-desde]')`, 5000)
+      const desde = await invoke<string>(`document.querySelector('[data-atendimento-desde]')?.textContent ?? ''`)
+      const binding = await bindingDaAna()
+      const ligadoAgora = binding?.ligadoEm !== undefined && Math.abs(Date.parse(binding.ligadoEm) - Date.now()) < 120_000
+      const result = {
+        agente: saved.ok && Boolean(agentId),
+        semAtendimento,
+        conversaAberta: aberta && painel,
+        semDesdeAntes,
+        salvo,
+        gravado: binding?.enabled === true && binding.mode === 'auto' && binding.agentId === agentId && binding.maxPerHour === 30,
+        ligadoAgora,
+        desde: ATENDIMENTOS_DESDE.test(desde),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('respondeu', async () => {
+      const fechado = await closePanel()
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const primeira = (await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: ATENDIMENTOS_TEXTOS.primeira })) as { id?: string }
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: ATENDIMENTOS_TEXTOS.segunda })
+      primeiraId = primeira.id ?? ''
+      await waSentTo(ctx, WA_ANA, sentBefore + 1, 30_000)
+      // Um segundo a mais: "uma resposta" quer dizer que nada sai depois.
+      await wait(1000)
+      const enviados = (await waSentTo(ctx, WA_ANA)).slice(sentBefore)
+      const registro = primeiraId ? await atendimentoDe(primeiraId, (a) => a.desfecho === 'respondeu') : undefined
+      const pelaCanal = {
+        respondeu: registro?.desfecho === 'respondeu',
+        mensagens: registro?.mensagens ?? 0,
+        tema: Boolean(registro?.tema?.trim()),
+        esperaValida: Boolean(registro?.respondidoEm) && Date.parse(registro?.respondidoEm ?? '') >= Date.parse(registro?.chegouEm ?? ''),
+      }
+      await openPanel()
+      await invoke(`document.querySelector('[data-atendimentos-conversa]')?.scrollIntoView({ block: 'start' }), true`)
+      // O item mais novo da seção é este atendimento.
+      const noPainel = await waitFor(
+        contents,
+        `(() => { const li = ${ITENS}[0]; return li?.dataset.atendimentoItem === 'respondeu' && (li.querySelector('[data-atendimento-segunda]')?.textContent ?? '') === ${JSON.stringify(registro?.tema ?? '')} && (li.querySelector('[data-atendimento-terceira]')?.textContent ?? '').includes('2 mensagens') && li.querySelector('[data-atendimento-espera]')?.getAttribute('data-atendimento-espera') === 'encerrada' })()`,
+        8000,
+      )
+      const result = { fechado, primeira: Boolean(primeiraId), respostas: enviados.length, ...pelaCanal, noPainel }
+      return {
+        ok: result.fechado && result.primeira && result.respostas === 1 && result.respondeu && result.mensagens === 2 && result.tema && result.esperaValida && result.noPainel,
+        detail: JSON.stringify(result),
+      }
+    })
+
+    await step('pausaDoDono', async () => {
+      const fechado = await closePanel()
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: ATENDIMENTOS_TEXTOS.minha })
+      let pausada = false
+      for (let tentativa = 0; tentativa < 50 && !pausada; tentativa++) {
+        pausada = Boolean((await bindingDaAna())?.pausedUntil)
+        if (!pausada) await wait(100)
+      }
+      const sentBefore = (await waSentTo(ctx, WA_ANA)).length
+      const depois = (await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, text: ATENDIMENTOS_TEXTOS.depois })) as { id?: string }
+      depoisId = depois.id ?? ''
+      const registro = depoisId ? await atendimentoDe(depoisId, (a) => a.desfecho === 'nao-respondeu') : undefined
+      // Um segundo a mais: com a conversa pausada nada é agendado, e nada sai.
+      await wait(1000)
+      const runtime = await api<Record<string, { dueAt: unknown; draft: unknown }>>('scribe:atendimento-runtime')
+      const nadaSaiu = (await waSentTo(ctx, WA_ANA)).length === sentBefore && !runtime[WA_ANA]?.dueAt && !runtime[WA_ANA]?.draft
+      const pelaCanal = {
+        naoRespondeu: registro?.desfecho === 'nao-respondeu',
+        donoRespondeu: registro?.semResposta === 'dono-respondeu',
+        ate: Boolean(registro?.ate),
+        semEncerradoEm: registro !== undefined && registro.encerradoEm === undefined,
+      }
+      await openPanel()
+      await invoke(`document.querySelector('[data-atendimentos-conversa]')?.scrollIntoView({ block: 'start' }), true`)
+      const comOsDois = await waitFor(contents, `${ITENS}.length >= 2 && ${ITENS}[0]?.dataset.atendimentoItem === 'nao-respondeu'`, 8000)
+      const novo = await itemVisto(0)
+      const anterior = await itemVisto(1)
+      const secao = await invoke<{ periodo: string; totais: boolean; vazio: boolean }>(
+        `({ periodo: document.querySelector('[data-wa-atendimento] [data-atendimentos-periodo][aria-pressed="true"]')?.getAttribute('data-atendimentos-periodo') ?? '', totais: Boolean(document.querySelector('[data-wa-atendimento] [data-atendimentos-conversa] [data-atendimento-totais]')), vazio: Boolean(document.querySelector('[data-wa-atendimento] [data-atendimentos-vazio]')) })`,
+      )
+      await shot('whatsapp-atendimentos-painel-light')
+      const escuro = await tema('dark')
+      await shot('whatsapp-atendimentos-painel-dark')
+      const claro = await tema('light')
+      const result = {
+        fechado,
+        pausada,
+        nadaSaiu,
+        ...pelaCanal,
+        comOsDois,
+        motivo: ATENDIMENTOS_DONO.test(novo.segunda),
+        correndo: novo.espera === 'correndo',
+        anteriorRespondeu: anterior.desfecho === 'respondeu' && anterior.espera === 'encerrada',
+        periodo: secao.periodo === '7d',
+        totais: secao.totais && !secao.vazio,
+        temas: escuro && claro,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('abrirDoPainel', async () => {
+      // O item do `respondeu` (o segundo da lista, logo abaixo do sem resposta).
+      const clicou = await invoke<boolean>(
+        `(() => { const botao = ${ITENS}[1]?.dataset.atendimentoItem === 'respondeu' ? ${ITENS}[1].querySelector('[data-action="atendimentos-abrir"]') : null; if (!botao) return false; botao.click(); return true })()`,
+      )
+      const atual = await waitFor(contents, `${ITENS}[1]?.hasAttribute('data-atendimento-item-atual') && ${ITENS}.filter((li) => li.hasAttribute('data-atendimento-item-atual')).length === 1`, 5000)
+      const realcada = await waitFor(contents, realce(primeiraId), 8000)
+      const result = { clicou, atual, realcada }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('historico', async () => {
+      await closePanel()
+      const aba = await openAtendimentoTab()
+      const linhas = await waitFor(contents, `document.querySelectorAll('[data-atendimento-log-row]').length >= 3 && document.querySelector('[data-atendimento-log] [data-atendimento-totais]') && document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`, 8000)
+      const semFiltro = await invoke<boolean>(`!document.querySelector('[data-atendimento-log-filtro-ativo]') && !document.querySelector('[data-action="atendimento-log-limpar"]')`)
+      await invoke(`document.querySelector('[data-atendimento-log]')?.scrollIntoView({ block: 'start' }), true`)
+      await shot('automacoes-atendimentos-historico-light')
+      const escuro = await tema('dark')
+      await shot('automacoes-atendimentos-historico-dark')
+      const claro = await tema('light')
+      await setValue(contents, '#atendimento-log-pessoa', WA_ANA, 'change')
+      await waitFor(contents, `document.querySelector('[data-atendimento-log-filtro="pessoa"][data-atendimento-log-filtro-ativo]')`, 5000)
+      await setValue(contents, '#atendimento-log-desfecho', 'nao-respondeu', 'change')
+      const ROWS = `[...document.querySelectorAll('[data-atendimento-log-row]')]`
+      const filtrado = await waitFor(
+        contents,
+        `document.querySelector('[data-atendimento-log-filtro="desfecho"][data-atendimento-log-filtro-ativo]') && ${ROWS}.length >= 1 && ${ROWS}.every((row) => row.dataset.atendimentoLogRow === 'nao-respondeu' && row.dataset.atendimentoLogChat === '${WA_ANA}') && document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`,
+        8000,
+      )
+      const view = await invoke<{ linhas: number; chegaram: number; limpar: boolean }>(
+        `({ linhas: ${ROWS}.length, chegaram: Number(document.querySelector('[data-atendimento-log] [data-atendimento-totais] b')?.textContent ?? '-1'), limpar: (() => { const b = document.querySelector('[data-atendimento-log-filtros] [data-action="atendimento-log-limpar"]'); const r = b?.getBoundingClientRect(); return Boolean(b && r && r.width > 0 && r.height > 0 && b.textContent === 'Limpar filtros') })() })`,
+      )
+      await invoke(`document.querySelector('[data-atendimento-log]')?.scrollIntoView({ block: 'start' }), true`)
+      await shot('automacoes-atendimentos-filtrado-light')
+      const result = { aba, linhas, semFiltro, temas: escuro && claro, filtrado, linhasFiltradas: view.linhas, totalIgual: view.chegaram === view.linhas, limpar: view.limpar }
+      return { ok: result.aba && result.linhas && result.semFiltro && result.temas && result.filtrado && result.totalIgual && result.limpar, detail: JSON.stringify(result) }
+    })
+
+    await step('abrir', async () => {
+      const LINHA = `document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`
+      const linha = await waitFor(contents, LINHA, 5000)
+      await invoke(`${LINHA}?.click(), true`)
+      const rota = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message]')`, 8000)
+      const realcada = await waitFor(contents, realce(depoisId), 8000)
+      // O realce dura 3 s: o print sai logo.
+      await shot('whatsapp-atendimentos-mensagem-light')
+      const result = { linha, rota, realcada }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('abrirPeloTeclado', async () => {
+      // Os filtros da aba continuam (a loja da janela): a mesma linha, agora pelo teclado.
+      const aba = await openAtendimentoTab()
+      const LINHA = `document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`
+      const linha = await waitFor(contents, LINHA, 8000)
+      const focada = await invoke<boolean>(`(() => { const row = ${LINHA}; row?.focus(); return Boolean(row) && document.activeElement === row })()`)
+      await invoke(`document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), true`)
+      const rota = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message]')`, 8000)
+      const realcada = await waitFor(contents, realce(depoisId), 8000)
+      const result = { aba, linha, focada, rota, realcada }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('privado', async () => {
+      const arquivo = join(ctx.userDataDir, WHATSAPP_DIR, ATENDIMENTOS_FILE)
+      const existe = existsSync(arquivo)
+      const modo = existe ? statSync(arquivo).mode & 0o777 : -1
+      const conteudo = existe ? readFileSync(arquivo, 'utf8') : ''
+      const proibidos = [...Object.values(ATENDIMENTOS_TEXTOS), ATENDIMENTO_REPLY]
+      const result = { existe, modo0600: modo === 0o600, comAsDuas: conteudo.includes(primeiraId) && conteudo.includes(depoisId), textos: proibidos.filter((texto) => conteudo.includes(texto)).length }
+      return { ok: result.existe && result.modo0600 && result.comAsDuas && result.textos === 0, detail: JSON.stringify(result) }
+    })
+  } finally {
+    await step('limpo', async () => {
+      await api('scribe:atendimento-binding-delete', { chatId: WA_ANA }).catch(() => undefined)
+      if (agentId) await api('scribe:atendimento-agent-delete', { id: agentId }).catch(() => undefined)
+      // A última mensagem da Ana volta a ser minha (como os grupos anteriores a deixam), para os roteiros seguintes.
+      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: ATENDIMENTOS_TEXTOS.fim })
+      const ritmoSalvo = await api<{ ok: boolean }>('scribe:whatsapp-ritmo-save', ritmoBefore)
+      await api('scribe:settings-update', { claudeTransport: transportBefore === 'acp' ? 'acp' : 'cli' })
+      if (themeBefore !== 'system') await api('scribe:settings-update', { theme: themeBefore }).catch(() => undefined)
+      const estado = await ctx.atendimento.state()
+      const result = {
+        semAgente: !estado.agents.some((agent) => agent.id === agentId),
+        semVinculo: !estado.bindings.some((binding) => binding.chatId === WA_ANA),
+        estadoDeAntes: JSON.stringify(estado) === estadoBefore,
+        ritmoDeAntes: ritmoSalvo.ok && JSON.stringify(ritmoAtual()) === JSON.stringify(ritmoBefore),
+        transporte: readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+    nativeTheme.themeSource = themeSourceBefore
+    win.destroy()
+    console.log(`atendimentos: histórico detalhado em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+  }
+}
+
+/**
+ * Contrato 236 (CA7), depois do bloqueio do app (com a senha já criada): `scribe:atendimentos-list` está entre os canais que
+ * o bloqueio recusa (a lista do `lockChecks` sai de `WHEN_LOCKED`) e, chamado com o app bloqueado, é recusado.
+ */
+async function atendimentosBloqueioCheck(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>): Promise<void> {
+  const win = ctx.openWindow({ theme: 'light' })
+  watch(win)
+  try {
+    await loadAndWait(win)
+    const contents = win.webContents
+    const canal = 'scribe:atendimentos-list'
+    const naRegra = INVOKE_CHANNELS.includes(canal) && WHEN_LOCKED[canal] === 'refused'
+    const antes = await evaluate<boolean>(contents, `window.__scribeApi.invoke('${canal}', { periodo: 'hoje' }).then((r) => r.ok === true, () => false)`)
+    await evaluate(contents, "window.__scribeApi.invoke('scribe:lock-now').then(() => true)")
+    const bloqueado = await waitFor(contents, LOCK_LAYER)
+    const recusado = await evaluate<boolean>(contents, `window.__scribeApi.invoke('${canal}', { periodo: 'hoje' }).then(() => false, (error) => String(error?.message ?? error).endsWith('Error: ${LOCKED_ERROR}'))`)
+    await typeLockPassword(contents, LOCK_PASSWORD)
+    const desbloqueado = await waitFor(contents, `!${LOCK_LAYER}`)
+    const depois = await evaluate<boolean>(contents, `window.__scribeApi.invoke('${canal}', { periodo: 'hoje' }).then((r) => r.ok === true, () => false)`)
+    const result = { naRegra, antes, bloqueado, recusado, desbloqueado, depois }
+    checks['travado'] = { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+  } catch (error) {
+    checks['travado'] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+  } finally {
+    if (!win.isDestroyed()) win.destroy()
+  }
+}
+
 /** Contrato 200: os checks dos anexos do Assistente, na ordem do roteiro. */
 const ANEXOS_CHECKS = [
   'campo',
@@ -23198,6 +23571,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const personagem: Record<string, Check> = {}
   /** Contrato 226: a recuperação na volta de versão (os agentes, o atendimento, a leitura tolerante e a faixa). */
   const recuperacao: Record<string, Check> = {}
+  /** Contrato 236: o histórico detalhado dos atendimentos (o painel, o Histórico, o clique, o arquivo e o bloqueio). */
+  const atendimentos: Record<string, Check> = {}
   /** Contrato 126: as reuniões gravadas no laço por tema (uma por tema, com o resumo falso), para o Resumo com as tarefas. */
   const gravadas: Meeting[] = []
   let analysisMeasured: AnalysisMeasured | null = null
@@ -23786,6 +24161,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // antes dos anexos. Termina com o aviso fechado no marcador do smoke e sem a pasta à parte.
     await recuperacaoChecks(ctx, watch, recuperacao, screenshots)
 
+    // Contrato 236: o histórico detalhado dos atendimentos, depois da volta de versão (0 agentes e 0 atendimentos) e antes
+    // dos anexos. Termina do mesmo jeito, com o ritmo, a conexão do Claude e o tema como estavam.
+    await atendimentosChecks(ctx, watch, atendimentos, screenshots)
+
     // Contrato 200: os anexos do Assistente, com o agente ACP falso, o WhatsApp e o email falsos ainda conectados; antes do
     // bloqueio (que recusa os 4 canais novos). Termina sem as conversas que criou e sem a pasta que adicionou.
     await anexosChecks(ctx, watch, anexos, screenshots, cspViolations)
@@ -23798,6 +24177,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
 
     // Contrato 217 (A3 f): com a senha criada, os três canais dos agentes com personagem recusados e o estado de volta.
     await personagemBloqueioCheck(ctx, watch, personagem)
+
+    // Contrato 236 (CA7): com a senha criada, a lista dos atendimentos recusada com o app bloqueado.
+    await atendimentosBloqueioCheck(ctx, watch, atendimentos)
 
     // Contrato 40: as notificações do WhatsApp, por último (o app já desbloqueado, o serviço falso conectado).
     await whatsappNotifyCheck(ctx, watch, whatsapp)
@@ -23878,6 +24260,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of PERSONAGEM_CHECKS) if (!personagem[name]) failures.push(`personagem ${name}: não executado`)
   for (const [name, check] of Object.entries(recuperacao)) if (!check.ok) failures.push(`recuperacao ${name}: ${check.detail}`)
   for (const name of RECUPERACAO_CHECKS) if (!recuperacao[name]) failures.push(`recuperacao ${name}: não executado`)
+  for (const [name, check] of Object.entries(atendimentos)) if (!check.ok) failures.push(`atendimentos ${name}: ${check.detail}`)
+  for (const name of ATENDIMENTOS_CHECKS) if (!atendimentos[name]) failures.push(`atendimentos ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -24033,7 +24417,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 217: +13 (agentes com personagem: Agentes claro e escuro, Atendimento e os estados, os dois formulários, WhatsApp,
   // Assistente, Execuções, Agendamentos, as duas galerias e a instalação nova)
   // Contrato 226: +3 (a faixa da recuperação: Agentes claro e escuro, Atendimento claro)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3
+  // Contrato 236: +6 (o histórico detalhado: o painel da conversa claro e escuro, a mensagem aberta pelo Histórico, o
+  // Histórico claro e escuro e o Histórico filtrado)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3 + 6
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -24096,6 +24482,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     personagem,
     // Contrato 226: só números e booleanos.
     recuperacao,
+    // Contrato 236: só números e booleanos.
+    atendimentos,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,
