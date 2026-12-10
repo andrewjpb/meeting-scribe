@@ -124,3 +124,32 @@ Substitui o que conflitar acima.
   tem sete (respondeu, propos, passou, falhou, cancelou e dois `nao-respondeu`) e é ela que vale.
 - **CA11, o que o contrato não fixava e fica assim:** `registradoEm` da linha antiga = `at` da
   linha; `drafted` antigo vira `propos` sem `proposta`; `detalhe` só no `handed-off`.
+
+## Adendo 3 (10/12/2026, depois da revisão cega; devolução única)
+
+A revisão aceitou os 16 critérios e apontou um defeito que a letra do CA12 permitia. O log antigo
+continua sendo gravado pelo serviço nesta versão, então o defeito é real.
+
+- **CA12, corte persistente (substitui "menor `registradoEm` do arquivo"):** o corte que esconde as
+  linhas do log antigo não pode andar para frente quando a compactação apaga versões superadas ou
+  descarta atendimentos velhos; se andar, o `sent` antigo de uma resposta reaparece ao lado do
+  `respondeu` novo da mesma resposta. Regra:
+  - Toda compactação grava, como **primeira linha** do arquivo novo, a marca
+    `{"inicio":"<ISO>"}` com o corte que valia antes de compactar (a marca que já existia, ou, sem
+    marca, o menor `registradoEm` entre todas as linhas válidas lidas antes de descartar qualquer
+    uma).
+  - Na leitura, linha cujo JSON é um objeto com `inicio` (texto de data ISO válida) e sem `id` é a
+    marca: não é atendimento, não conta para os `ATENDIMENTOS_MAX` e é preservada pela compactação
+    seguinte. Havendo mais de uma, vale a menor.
+  - Corte = a marca, se existir; senão o menor `registradoEm` das linhas válidas; arquivo sem
+    nenhum dos dois, sem corte (todas as linhas antigas aparecem), como hoje.
+- **CA17 (novo):** Dado o log antigo com um `sent` em T1 e outro em T−1, e o registro com o
+  atendimento A gravado em T0 (T−1 < T0 < T1) e regravado em T2 (> T1), quando gravações bastantes
+  forçam a compactação, então: a primeira linha do arquivo é a marca com T0; `listar()` continua
+  sem a linha antiga de T1 e continua com a de T−1 (`antigo: true`); uma segunda compactação mantém
+  a marca em T0.
+- **CA18 (novo):** se `antigas()` rejeitar, `listar` devolve só os atendimentos do registro, com os
+  totais deles, sem rejeitar. Um log antigo ilegível não pode apagar o histórico novo.
+- **CA16, teste mais forte:** 50 `gravar` disparados juntos (`Promise.all`) com ids distintos
+  resultam em 50 atendimentos legíveis; e, com o arquivo a uma linha do limite da compactação, 20
+  `gravar` juntos não perdem nenhum dos 20 nem deixam linha inválida.
