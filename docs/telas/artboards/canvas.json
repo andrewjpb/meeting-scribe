@@ -130,7 +130,9 @@
     "AutomacoesExecucoesPersonagem.dc.html": { "x": 8160, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Execuções e Agendamentos com o rosto do agente" },
     "AgentesProntos.dc.html": { "x": 9520, "y": 26720, "w": 1280, "h": 1480, "title": "Automações › Agentes · galeria Agentes prontos (os 15)" },
     "AtendimentoProntos.dc.html": { "x": 10880, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Atendimento · galeria Agentes prontos (os 3)" },
-    "AgentesInstalacaoNova.dc.html": { "x": 12240, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Agentes · instalação nova com Beto, Bia e Tuca e a faixa Estes três já vieram prontos" }
+    "AgentesInstalacaoNova.dc.html": { "x": 12240, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Agentes · instalação nova com Beto, Bia e Tuca e a faixa Estes três já vieram prontos" },
+    "AgentesRecuperacao.dc.html": { "x": 0, "y": 29200, "w": 1280, "h": 1600, "title": "Automações › Agentes · faixa da recuperação na volta de versão, no claro e no escuro (um abaixo do outro)" },
+    "AtendimentoRecuperacao.dc.html": { "x": 1360, "y": 29200, "w": 1280, "h": 800, "title": "Automações › Atendimento · faixa da recuperação na volta de versão" }
   },
   "order": [
     "Main.dc.html",
@@ -204,6 +206,8 @@
     "AgentesProntos.dc.html",
     "AtendimentoProntos.dc.html",
     "AgentesInstalacaoNova.dc.html",
+    "AgentesRecuperacao.dc.html",
+    "AtendimentoRecuperacao.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",

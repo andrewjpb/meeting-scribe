@@ -154,6 +154,11 @@
 // Agentes nos dois temas, o Assistente que propõe o personagem, a galeria "Agentes prontos" e, por último, a instalação nova
 // pelo gancho do contrato 216. Termina com os agentes, os agendamentos e o marcador de antes. Depois do bloqueio, os três
 // canais novos recusados (`personagemBloqueioCheck`).
+//
+// Contrato 226: logo depois dos agentes com personagem, a volta de versão (`recuperacaoChecks`): o `agents.json` reescrito
+// por uma versão antiga ao lado do espelho, o `atendimento.json.corrupt-<ms>` e a chave desconhecida, cada um numa pasta à
+// parte com `recuperarAoAbrir` e stores novos; e a faixa da recuperação nas abas Agentes e Atendimento, aberta e fechada
+// no marcador do smoke. Termina com o aviso fechado e sem a pasta à parte.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -240,12 +245,16 @@ import type { WhatsAppService } from './whatsapp/service'
 import { IMAGES_UNSUPPORTED_REASON } from './whatsapp/atendimento/reply'
 import { createAtendimentoStore, type AtendimentoStore } from './whatsapp/atendimento/store'
 import type { AtendimentoBinding, AtendimentoBindingInput, AtendimentoLogEntry } from '../shared/atendimento'
-import { ATENDIMENTO_BINDING_DEFAULTS, atendimentoBindingInputDe } from '../shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_FILE, atendimentoBindingInputDe } from '../shared/atendimento'
 import { ritmoDeAte, ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_AVISO, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../shared/whatsapp-ritmo'
 import type { AutomationsService } from './schedules/service'
 import { SCHEDULE_RUNS_DIR, SCHEDULES_FILE } from './schedules/store'
-import { AGENTS_FILE, createFileAgentsStore } from './agents/store'
+import { AGENTS_ESPELHO_FILE, AGENTS_FILE, createFileAgentsStore, textoDoArquivo } from './agents/store'
 import { AGENTES_PRONTOS_VERSION, gravarMarcador, iniciarAgentesProntos, semearAgentesProntos } from './agents/semear'
+import { recuperarAoAbrir } from './recuperacao'
+import { WHATSAPP_DIR } from './whatsapp/install'
+import { fecharAviso, lerMarcador as lerMarcadorRecuperacao, registrarRecuperacao } from './recuperacao/marcador'
+import { textoRecuperacao } from '../shared/recuperacao'
 import type { TrayController } from './tray/menu'
 import { calendarWindow, type CalendarService } from './calendar/service'
 import { INSTAGRAM_VAULT_FILE, type RedesService } from './redes/service'
@@ -19957,7 +19966,7 @@ const PERSONAGEM_NUNCA = 'Desconto, prazo de entrega que não esteja na tabela o
 /** Contrato 217: a mensagem que faz o `claude` falso demorar a responder (o "Respondendo" fica na tela uns segundos). */
 const PERSONAGEM_DEVAGAR = 'SMOKE-PERSONAGEM-DEVAGAR a mesa ainda tem?'
 /** Contrato 217: as respostas minhas do roteiro (a pausa e a última mensagem de cada conversa). */
-const PERSONAGEM_TEXTOS = { limpa: 'Oi, tudo certo por aqui.', pausa: 'Já vi, depois te respondo.', fimAna: 'Combinado, obrigado pela paciência.', fimBruno: 'Certo, falo com você depois.' } as const
+const PERSONAGEM_TEXTOS = { pausa: 'Já vi, depois te respondo.', fimAna: 'Combinado, obrigado pela paciência.', fimBruno: 'Certo, falo com você depois.' } as const
 /** Contrato 217: os pedidos ao agente ACP falso (as regras novas do `assistantAnswer`) e a do Jeito no sistema. */
 const PERSONAGEM_PEDIDO_VENDAS = 'Crie um agente para responder as dúvidas de vendas da loja no WhatsApp'
 const PERSONAGEM_PEDIDO_DRAGAO = 'Crie um agente de atendimento com um bicho que não existe'
@@ -20258,9 +20267,9 @@ async function personagemChecks(ctx: SmokeContext, watch: (win: BrowserWindow) =
       const deJaci = `f.atendimento.find((item) => item.agentId === '${jaci}')`
       const parado = await waitFor(lado.webContents, tela(jaci, 'parado', 'pausado', 'Parado'), 8000)
 
-      // 1. Ligar pelo painel (rascunho). A conversa ainda tem a passagem de um grupo anterior (o runtime guarda o "passou
-      // para você" até uma resposta minha com o atendimento ligado): a pausa vai em 0, uma resposta minha a tira, e a pausa
-      // de 30 min entra depois, pelo canal do painel.
+      // 1. Ligar pelo painel (rascunho), sem pausa. A passagem que a conversa trazia de um grupo anterior acaba ao ligar a
+      // Jaci (contrato 226: o vínculo aponta para outro agente), sem resposta minha; a pausa de 30 min entra depois, pelo
+      // canal do painel.
       const ligando = medir(lado.webContents, `${deJaci}?.conversas.ligadas === 1 && ${deJaci}?.passadas.length === 0 && ${deJaci}?.respondendo.length === 0`, tela(jaci, 'ligado', 'padrao', 'Ligado'))
       await openChat(WA_ANA)
       await clickSelector(contents, '[data-action="toggle-whatsapp-atendimento"]')
@@ -20272,7 +20281,6 @@ async function personagemChecks(ctx: SmokeContext, watch: (win: BrowserWindow) =
       await setValue(contents, '[data-atendimento-max-per-hour]', '30')
       await clickSelector(contents, '[data-action="atendimento-binding-save"]')
       const salvo = await waitFor(contents, `document.querySelector('[data-atendimento-saved]')`, 8000)
-      await ctx.whatsapp.fake('incoming', { chatId: WA_ANA, fromMe: true, text: PERSONAGEM_TEXTOS.limpa })
       const ligado = await ligando
       const anaBinding = (await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_ANA)
       const pausa30 = anaBinding ? (await api<{ ok: boolean }>('scribe:atendimento-binding-save', { ...atendimentoBindingInputDe(anaBinding), pauseOnMyReplyMinutes: 30 })).ok : false
@@ -20306,11 +20314,12 @@ async function personagemChecks(ctx: SmokeContext, watch: (win: BrowserWindow) =
       const hoje = await evaluate<string>(lado.webContents, `(${card(jaci)}?.querySelector('[data-agente-hoje]')?.textContent ?? '').replace(/\\s+/g, '')`)
       const fatoHoje = (await fatos()).atendimento.find((item) => item.agentId === jaci)?.hoje
 
-      // Os três estados juntos (quadro 09): a Jaci chamando, o Gui respondendo a outra conversa e a Capi parada. A passagem
-      // antiga da outra conversa sai com uma resposta minha (pausa 0) antes da mensagem.
+      // Os três estados juntos (quadro 09): a Jaci chamando, o Gui respondendo a outra conversa e a Capi parada. Contrato 226
+      // (R1): a passagem antiga da outra conversa acaba ao ligar o Gui, sem resposta minha; o cartão dele mostra "Ligado" e
+      // não conta a conversa como passada.
       const vinculo = (await api<{ ok: boolean }>('scribe:atendimento-binding-save', { chatId: WA_BRUNO, agentId: gui, enabled: true, mode: 'draft', maxPerHour: 30, pauseOnMyReplyMinutes: 0 })).ok
-      await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: PERSONAGEM_TEXTOS.limpa })
-      await waitFor(lado.webContents, tela(gui, 'ligado', 'padrao', 'Ligado'), 8000)
+      const guiLigadoAoLigar = await waitFor(lado.webContents, tela(gui, 'ligado', 'padrao', 'Ligado'), 8000)
+      const guiSemPassada = ((await fatos()).atendimento.find((item) => item.agentId === gui)?.passadas.length ?? -1) === 0
       await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, author: 'Bruno Lima', text: PERSONAGEM_DEVAGAR })
       const tresEstados = `${tela(gui, 'trabalhando', 'trabalhando', 'Respondendo')} && ${tela(jaci, 'chamando', 'chamando', 'Passou para você')} && ${tela(capi, 'parado', 'pausado', 'Parado')}`
       const tres = await waitFor(lado.webContents, tresEstados, 20_000)
@@ -20339,6 +20348,7 @@ async function personagemChecks(ctx: SmokeContext, watch: (win: BrowserWindow) =
         pausadoAteHora: rotuloPausa === `Pausado até ${personagemHora(pausa)}`,
         chamando: chamando.visto,
         hojeUmaPassada: hoje === 'Hoje1passada' && fatoHoje?.passadas === 1 && fatoHoje.respostas === 0,
+        guiSemPassagem: guiLigadoAoLigar && guiSemPassada,
         tresEstados: tres && tresNaFoto && Boolean(gui) && Boolean(capi) && vinculo,
         voltaALigado: guiLigado,
         ms: tempos,
@@ -20977,6 +20987,249 @@ async function personagemBloqueioCheck(ctx: SmokeContext, watch: (win: BrowserWi
       if (agentId) await evaluate(win.webContents, `window.__scribeApi.invoke('scribe:atendimento-agent-delete', { id: '${agentId}' }).catch(() => null)`).catch(() => undefined)
       win.destroy()
     }
+  }
+}
+
+/** Contrato 226 (D13): os passos do grupo `recuperacao`, na ordem do roteiro. */
+const RECUPERACAO_CHECKS = ['agentes', 'atendimento', 'tolerante', 'faixa', 'limpo'] as const
+/** Contrato 226 (CA3): a frase da faixa com 3 agentes e 2 conversas (a dos quadros 01 a 04). */
+const RECUPERACAO_TEXTO = 'Recuperamos 3 agentes e 2 conversas do atendimento que uma versão anterior do app tinha deixado de fora. As conversas voltaram desligadas: ligue as que quiser.'
+/** Contrato 226: a pasta à parte das simulações da volta de versão, dentro do `userData` do smoke; sai no `limpo`. */
+const RECUPERACAO_PASTA = 'smoke-recuperacao'
+/** Contrato 226: a chave que uma versão mais nova gravaria e esta não conhece (o `tolerante`). */
+const RECUPERACAO_CHAVE = 'chaveDeOutraVersao'
+const RECUPERACAO_CAMPOS_NOVOS = ['character', 'fromTemplate', 'tone']
+
+/** Na pasta do atendimento, quantos `.corrupt-<ms>` e quantos `.recuperado-<ms>` há. */
+function arquivosDoAtendimento(dir: string): { corrupt: number; recuperado: number } {
+  const nomes = existsSync(dir) ? readdirSync(dir) : []
+  const de = (sufixo: string): number => nomes.filter((nome) => new RegExp(`^${ATENDIMENTO_FILE.replace('.', '\\.')}\\.${sufixo}-\\d+$`).test(nome)).length
+  return { corrupt: de('corrupt'), recuperado: de('recuperado') }
+}
+
+/** O `agents.json` ou o `atendimento.json` com a chave desconhecida no primeiro agente (como uma versão mais nova o deixaria). */
+function comChaveDesconhecida(file: string): void {
+  const conteudo = JSON.parse(readFileSync(file, 'utf8')) as { agents: Record<string, unknown>[] }
+  const primeiro = conteudo.agents[0]
+  if (primeiro) primeiro[RECUPERACAO_CHAVE] = 1
+  writeFileSync(file, `${JSON.stringify(conteudo, null, 2)}\n`, { mode: 0o600 })
+}
+
+const temChaveNoArquivo = (file: string): boolean => (JSON.parse(readFileSync(file, 'utf8')) as { agents: Record<string, unknown>[] }).agents.some((agent) => agent[RECUPERACAO_CHAVE] === 1)
+
+/**
+ * Contrato 226 (passagem-e-volta-de-versao, D13), logo depois dos agentes com personagem e antes dos anexos. A volta de
+ * versão é simulada sem reiniciar o processo, como o `instalacaoNova`: arquivos preparados numa pasta à parte, a chamada
+ * direta de `recuperarAoAbrir` e stores novos lendo o resultado.
+ * - `agentes`: um `agents.json` reescrito por uma versão antiga (sem o agente com personagem e sem nenhum campo novo) ao
+ *   lado do espelho da versão nova; o agente volta e a contagem é 1;
+ * - `atendimento`: um `atendimento.json.corrupt-<ms>` válido com um agente e um vínculo ligado; os dois voltam, o vínculo
+ *   desligado e sem pausa, o `.corrupt` vira `.recuperado-<ms>` e a contagem é 1 conversa;
+ * - `tolerante`: uma chave desconhecida num agente de cada arquivo; os stores novos leem os agentes, nenhum `.corrupt-*`
+ *   nasce, a chave não chega ao app e continua no disco depois de salvar outro agente;
+ * - `faixa`: o aviso aberto no marcador do smoke com 3 agentes e 2 conversas; a faixa nas abas Agentes (clara e escura) e
+ *   Atendimento (três prints); o X fecha nas duas e o marcador fica fechado;
+ * - `limpo`: o marcador fechado e nenhuma pasta à parte.
+ * Os `detail` só com números e booleanos.
+ */
+async function recuperacaoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const startedAt = Date.now()
+  const raiz = join(ctx.userDataDir, RECUPERACAO_PASTA)
+  const semLog = (): void => undefined
+  const step = async (name: (typeof RECUPERACAO_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  const themeSourceBefore = nativeTheme.themeSource
+  /** A janela do `faixa` (o `limpo` a fecha). */
+  const janelas: BrowserWindow[] = []
+  rmSync(raiz, { recursive: true, force: true })
+
+  try {
+    await step('agentes', async () => {
+      const pasta = join(raiz, 'agentes')
+      mkdirSync(pasta, { recursive: true })
+      // A versão nova grava um agente antigo (sem campo novo) e um com personagem; o espelho nasce junto.
+      const store = createFileAgentsStore({ dir: pasta, seed: () => [] })
+      const { character: _character, tone: _tone, ...semPersonagem } = personagemAgente('Antigo Smoke', 'agenda', 'Lê as reuniões da semana')
+      const antigo = await store.save(semPersonagem)
+      const novo = await store.save(personagemAgente('Volta Smoke', 'financeiro', 'Confere as contas do mês'))
+      const espelho = existsSync(join(pasta, AGENTS_ESPELHO_FILE))
+      // A versão antiga esconde o agente com personagem e, ao salvar, reescreve o arquivo sem ele; o espelho fica como estava.
+      const arquivo = join(pasta, AGENTS_FILE)
+      const lido = JSON.parse(readFileSync(arquivo, 'utf8')) as { version: number; agents: Record<string, unknown>[] }
+      const visiveis = lido.agents.filter((agent) => !RECUPERACAO_CAMPOS_NOVOS.some((campo) => Object.hasOwn(agent, campo)))
+      writeFileSync(arquivo, textoDoArquivo({ ...lido, agents: visiveis }), { mode: 0o600 })
+      const recuperou = await recuperarAoAbrir({ userData: pasta, agentsDir: pasta, atendimentoDir: join(pasta, WHATSAPP_DIR), log: semLog })
+      const lista = await createFileAgentsStore({ dir: pasta, seed: () => [] }).list()
+      const novoId = novo.ok ? (novo.agent?.id ?? '') : ''
+      const antigoId = antigo.ok ? (antigo.agent?.id ?? '') : ''
+      const result = {
+        salvos: Boolean(novoId) && Boolean(antigoId),
+        espelho,
+        arquivoSemCampoNovo: visiveis.length === 1,
+        voltou: lista.some((agent) => agent.id === novoId && agent.character === 'financeiro'),
+        antigoFica: lista.some((agent) => agent.id === antigoId),
+        agentes: lista.length,
+        recuperados: recuperou.agentes,
+        conversas: recuperou.conversas,
+      }
+      return { ok: result.salvos && espelho && result.arquivoSemCampoNovo && result.voltou && result.antigoFica && result.agentes === 2 && result.recuperados === 1 && result.conversas === 0, detail: JSON.stringify(result) }
+    })
+
+    await step('atendimento', async () => {
+      const pasta = join(raiz, 'atendimento')
+      const fonte = join(raiz, 'atendimento-fonte')
+      const dir = join(pasta, WHATSAPP_DIR)
+      // A versão nova grava um agente com personagem ligado a uma conversa.
+      const storeFonte = createAtendimentoStore({ dir: fonte })
+      const agente = await storeFonte.saveAgent({ id: null, name: 'Rita Smoke', instructions: 'Anotar recados e avisar quando chegar uma entrega.', tone: characterById('atendente').jeito, model: 'haiku', character: 'atendente' })
+      const agentId = agente.ok ? agente.agent.id : ''
+      const vinculo = (await storeFonte.saveBinding({ chatId: WA_ANA, agentId, enabled: true, mode: 'draft' })).ok
+      // A versão antiga recusa o arquivo e o guarda como `.corrupt-<ms>`, partindo vazia.
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, `${ATENDIMENTO_FILE}.corrupt-${Date.now()}`), readFileSync(join(fonte, ATENDIMENTO_FILE)), { mode: 0o600 })
+      rmSync(fonte, { recursive: true, force: true })
+      const recuperou = await recuperarAoAbrir({ userData: pasta, agentsDir: pasta, atendimentoDir: dir, log: semLog })
+      const estado = await createAtendimentoStore({ dir }).state()
+      const binding = estado.bindings.find((item) => item.chatId === WA_ANA)
+      const arquivos = arquivosDoAtendimento(dir)
+      const result = {
+        preparado: Boolean(agentId) && vinculo,
+        agenteVoltou: estado.agents.some((item) => item.id === agentId && item.character === 'atendente'),
+        vinculoVoltou: binding?.agentId === agentId,
+        desligado: binding?.enabled === false && binding.pausedUntil === null,
+        semCorrupt: arquivos.corrupt === 0,
+        recuperado: arquivos.recuperado === 1,
+        agentes: recuperou.agentes,
+        conversas: recuperou.conversas,
+      }
+      const { agentes: _agentes, conversas: _conversas, ...exigido } = result
+      return { ok: Object.values(exigido).every(Boolean) && result.agentes === 1 && result.conversas === 1, detail: JSON.stringify(result) }
+    })
+
+    await step('tolerante', async () => {
+      const pasta = join(raiz, 'tolerante')
+      const dir = join(pasta, WHATSAPP_DIR)
+      const salvo = await createFileAgentsStore({ dir: pasta, seed: () => [] }).save(personagemAgente('Chave Smoke', 'suporte', 'Ajuda com o uso do app'))
+      const salvoAt = await createAtendimentoStore({ dir }).saveAgent({ id: null, name: 'Chave Smoke', instructions: 'Ajudar com o uso do aplicativo, passo a passo.', model: 'haiku', character: 'suporte' })
+      const agentId = salvo.ok ? (salvo.agent?.id ?? '') : ''
+      const atendimentoId = salvoAt.ok ? salvoAt.agent.id : ''
+      // Uma versão mais nova grava uma chave que esta não conhece num agente de cada arquivo.
+      comChaveDesconhecida(join(pasta, AGENTS_FILE))
+      comChaveDesconhecida(join(dir, ATENDIMENTO_FILE))
+      const store = createFileAgentsStore({ dir: pasta, seed: () => [] })
+      const storeAt = createAtendimentoStore({ dir })
+      const lidos = await store.list()
+      const estado = await storeAt.state()
+      // Salvar outro agente regrava o arquivo inteiro: a chave continua no agente que não foi editado.
+      const outro = (await store.save(personagemAgente('Outro Smoke', 'agenda', 'Organiza a agenda da semana'))).ok
+      const outroAt = (await storeAt.saveAgent({ id: null, name: 'Outro Smoke', instructions: 'Anotar recados.', model: 'haiku', character: 'atendente' })).ok
+      const semCorrupt = !readdirSync(pasta).some((nome) => nome.includes('.corrupt-')) && arquivosDoAtendimento(dir).corrupt === 0
+      const result = {
+        preparado: Boolean(agentId) && Boolean(atendimentoId),
+        agentes: lidos.some((agent) => agent.id === agentId),
+        atendimento: estado.agents.some((agent) => agent.id === atendimentoId),
+        semCorrupt,
+        chaveForaDoApp: !lidos.some((agent) => Object.hasOwn(agent, RECUPERACAO_CHAVE)) && !estado.agents.some((agent) => Object.hasOwn(agent, RECUPERACAO_CHAVE)),
+        chaveNoDisco: outro && outroAt && temChaveNoArquivo(join(pasta, AGENTS_FILE)) && temChaveNoArquivo(join(dir, ATENDIMENTO_FILE)),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('faixa', async () => {
+      // O aviso aberto no marcador do smoke com 3 agentes e 2 conversas (fechar antes zera o que houvesse).
+      const fechadoAntes = !lerMarcadorRecuperacao(ctx.userDataDir).avisoAberto
+      await fecharAviso(ctx.userDataDir)
+      await registrarRecuperacao(ctx.userDataDir, { agentes: 3, conversas: 2 })
+      nativeTheme.themeSource = 'light'
+      const janela = ctx.openWindow({})
+      janelas.push(janela)
+      watch(janela)
+      await loadAndWait(janela)
+      const contents = janela.webContents
+      if (themeBefore !== 'system') await evaluate(contents, "window.__scribeApi.invoke('scribe:settings-update', { theme: 'system' }).then(() => true)")
+      const shot = async (name: string): Promise<void> => {
+        await evaluate(contents, `document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+        await settle(contents)
+        await waitFor(contents, PERSONAGEM_IMAGENS_PRONTAS, 5000)
+        shots.push(await capture(janela, ctx.outDir, name))
+      }
+      const abrirAba = async (aba: 'agentes' | 'execucoes' | 'atendimento'): Promise<boolean> => {
+        await clickNav(contents, 'automacoes')
+        await waitFor(contents, `${routeIs('automacoes')} && document.querySelector('#automations-tab-${aba}')`, 8000)
+        await clickSelector(contents, `#automations-tab-${aba}`)
+        const painel = aba === 'agentes' ? '[data-agents-tab]' : aba === 'atendimento' ? '[data-atendimento-tab]' : `[data-automations-tab="${aba}"]`
+        return waitFor(contents, `document.querySelector('[data-automations-tab="${aba}"]') && document.querySelector('${painel}')`, 8000)
+      }
+      const TEXTO = `(document.querySelector('[data-recuperacao-faixa] [data-notice="recuperacao-faixa"] p')?.textContent ?? '')`
+      const comTexto = `${TEXTO} === ${JSON.stringify(RECUPERACAO_TEXTO)}`
+      const semFaixa = `!document.querySelector('[data-recuperacao-faixa]')`
+
+      const abaAgentes = await abrirAba('agentes')
+      const naAbaAgentes = await waitFor(contents, comTexto, 8000)
+      await shot('recuperacao-agentes-light')
+      nativeTheme.themeSource = 'dark'
+      const escuro = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+      await shot('recuperacao-agentes-dark')
+      nativeTheme.themeSource = 'light'
+      const claro = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+      const abaAtendimento = await abrirAba('atendimento')
+      const naAbaAtendimento = await waitFor(contents, comTexto, 8000)
+      await shot('recuperacao-atendimento-light')
+
+      // O X na aba Atendimento: some na hora; o canal grava logo depois (o marcador é lido até dizer fechado, no máximo 5 s).
+      const nomeDoX = await evaluate<string>(contents, `document.querySelector('[data-action="recuperacao-faixa-fechar"]')?.getAttribute('aria-label') ?? ''`)
+      await clickSelector(contents, '[data-action="recuperacao-faixa-fechar"]')
+      const sumiu = await waitFor(contents, semFaixa, 5000)
+      let marcador = lerMarcadorRecuperacao(ctx.userDataDir)
+      for (let tentativa = 0; tentativa < 50 && marcador.avisoAberto; tentativa++) {
+        await wait(100)
+        marcador = lerMarcadorRecuperacao(ctx.userDataDir)
+      }
+      // As duas abas montadas de novo leem o marcador outra vez: a faixa não volta.
+      await abrirAba('agentes')
+      await wait(300)
+      const semFaixaAgentes = await evaluate<boolean>(contents, `Boolean(document.querySelector('[data-agents-tab]')) && ${semFaixa}`)
+      await abrirAba('execucoes')
+      await abrirAba('atendimento')
+      await wait(300)
+      const semFaixaAtendimento = await evaluate<boolean>(contents, `Boolean(document.querySelector('[data-atendimento-tab]')) && ${semFaixa}`)
+      const result = {
+        fechadoAntes,
+        textoPuro: textoRecuperacao({ agentes: 3, conversas: 2 }) === RECUPERACAO_TEXTO,
+        abaAgentes,
+        naAbaAgentes,
+        temas: escuro && claro,
+        abaAtendimento,
+        naAbaAtendimento,
+        nomeDoX: nomeDoX === 'Fechar o aviso',
+        sumiu,
+        marcadorFechado: !marcador.avisoAberto && marcador.agentes === 0 && marcador.conversas === 0,
+        naoVolta: semFaixaAgentes && semFaixaAtendimento,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    await step('limpo', async () => {
+      for (const janela of janelas) {
+        if (janela.isDestroyed()) continue
+        if (themeBefore !== 'system') await evaluate(janela.webContents, `window.__scribeApi.invoke('scribe:settings-update', { theme: '${themeBefore}' }).then(() => true)`).catch(() => undefined)
+        janela.destroy()
+      }
+      nativeTheme.themeSource = themeSourceBefore
+      // CA4: os grupos seguintes partem com o aviso fechado; se ficou aberto, fecha aqui e o check falha.
+      const fechado = !lerMarcadorRecuperacao(ctx.userDataDir).avisoAberto
+      if (!fechado) await fecharAviso(ctx.userDataDir)
+      rmSync(raiz, { recursive: true, force: true })
+      const result = { marcadorFechado: fechado, semPastaAParte: !existsSync(raiz) && !readdirSync(ctx.userDataDir).some((nome) => nome.startsWith(RECUPERACAO_PASTA)) }
+      return { ok: result.marcadorFechado && result.semPastaAParte, detail: JSON.stringify(result) }
+    })
+    console.log(`recuperacao: volta de versão em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
   }
 }
 
@@ -22922,6 +23175,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   /** Contrato 188: os Boards (a tela, os exemplos, o tempo real, as ações, a prévia e os cartões do Assistente). */
   const boards: Record<string, Check> = {}
   const personagem: Record<string, Check> = {}
+  /** Contrato 226: a recuperação na volta de versão (os agentes, o atendimento, a leitura tolerante e a faixa). */
+  const recuperacao: Record<string, Check> = {}
   /** Contrato 126: as reuniões gravadas no laço por tema (uma por tema, com o resumo falso), para o Resumo com as tarefas. */
   const gravadas: Meeting[] = []
   let analysisMeasured: AnalysisMeasured | null = null
@@ -23506,6 +23761,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // dos anexos e do bloqueio. Termina com os agentes, os agendamentos e o marcador de antes, e o transporte como estava.
     await personagemChecks(ctx, watch, personagem, screenshots, cspViolations)
 
+    // Contrato 226: a volta de versão simulada numa pasta à parte e a faixa da recuperação nas abas Agentes e Atendimento,
+    // antes dos anexos. Termina com o aviso fechado no marcador do smoke e sem a pasta à parte.
+    await recuperacaoChecks(ctx, watch, recuperacao, screenshots)
+
     // Contrato 200: os anexos do Assistente, com o agente ACP falso, o WhatsApp e o email falsos ainda conectados; antes do
     // bloqueio (que recusa os 4 canais novos). Termina sem as conversas que criou e sem a pasta que adicionou.
     await anexosChecks(ctx, watch, anexos, screenshots, cspViolations)
@@ -23596,6 +23855,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of RITMO_CHECKS) if (!ritmo[name]) failures.push(`ritmo ${name}: não executado`)
   for (const [name, check] of Object.entries(personagem)) if (!check.ok) failures.push(`personagem ${name}: ${check.detail}`)
   for (const name of PERSONAGEM_CHECKS) if (!personagem[name]) failures.push(`personagem ${name}: não executado`)
+  for (const [name, check] of Object.entries(recuperacao)) if (!check.ok) failures.push(`recuperacao ${name}: ${check.detail}`)
+  for (const name of RECUPERACAO_CHECKS) if (!recuperacao[name]) failures.push(`recuperacao ${name}: não executado`)
   for (const [name, check] of Object.entries(automations)) if (!check.ok) failures.push(`automações ${name}: ${check.detail}`)
   for (const [name, check] of Object.entries(assistant)) if (!check.ok) failures.push(`assistente ${name}: ${check.detail}`)
   for (const name of ['name', 'pending', 'sources', 'reminder', 'whatsapp', 'invalid', 'noHeader', 'eventCard', 'eventEdit', 'eventNoAccess', 'reminderEdit', 'reminderDelete'])
@@ -23750,7 +24011,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // conversa com mensagens curtas, histórico)
   // Contrato 217: +13 (agentes com personagem: Agentes claro e escuro, Atendimento e os estados, os dois formulários, WhatsApp,
   // Assistente, Execuções, Agendamentos, as duas galerias e a instalação nova)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13
+  // Contrato 226: +3 (a faixa da recuperação: Agentes claro e escuro, Atendimento claro)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -23811,6 +24073,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     ritmo,
     // Contrato 217: só números e booleanos (nenhum nome de conversa, texto de mensagem, e-mail ou telefone).
     personagem,
+    // Contrato 226: só números e booleanos.
+    recuperacao,
     assistant,
     // Contrato 26: só os resultados (os endereços são os inventados do agente falso).
     internet,
