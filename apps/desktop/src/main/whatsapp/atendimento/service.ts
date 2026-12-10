@@ -140,6 +140,11 @@ export interface AtendimentoService {
   /** Depois de salvar ou apagar um atendimento, excluir um agente ou pausar todos: descarta o que não vale mais. */
   stateChanged(state: AtendimentoState): void
   runtime(): Promise<AtendimentoRuntime>
+  /**
+   * Contrato 211 (D7): as conversas com uma resposta em andamento, em qualquer fase (preparo, envio de uma parte ou o
+   * intervalo entre partes: a resposta em partes conta como uma só), com o agente. Só leitura.
+   */
+  respondendo(): { chatId: string; agentId: string }[]
   /** "Testar agente": só a decisão; nada é gravado, agendado, enviado ou notificado. */
   testAgent(request: unknown): Promise<AtendimentoAgentTestResult>
   /** Enviar a proposta pelo caminho de clique; sem clique válido, recusado e a proposta fica. */
@@ -773,6 +778,8 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       }
       return out
     },
+
+    respondendo: () => [...runs.entries()].map(([chatId, run]) => ({ chatId, agentId: run.agentId })),
 
     async testAgent(request) {
       const parsed = atendimentoAgentTestRequestSchema.safeParse(request)

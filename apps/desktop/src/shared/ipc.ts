@@ -1,6 +1,7 @@
 // Contrato das mensagens entre main e renderer. Canal novo entra aqui primeiro: no mapa do
 // sentido certo e na lista de canais permitidos logo abaixo (o preload recusa o que não estiver nela).
 import type { AcpAgentStatus } from './acp'
+import type { AgentesAoVivo } from './agentes-ao-vivo'
 import type { FolderAddResult } from './assistant-folders'
 import type { ChatActionAtendimentoRequest, ChatActionEventRequest, ChatActionFunilRequest, ChatActionComposeRequest, ChatActionInstagramDraftRequest, ChatActionReminderChangeRequest, ChatActionRef, ChatActionReminderRequest, ChatActionResult, ChatActionStateRequest, ChatActionTarefaRequest, ChatActionTriagemRequest, EmailComposeFromAction } from './assistant'
 import type { AgentDeleteResult, AgentInput, AgentSaveResult, AgentsList, AutomationEvent, AutomationRun, AutomationRunListItem, AutomationsStatus, RunStartResult, RunStatus, ScheduledTask, TaskInput, TaskSaveResult, TaskToggleResult } from './automations'
@@ -846,6 +847,10 @@ export interface InvokeChannels {
   /** Contrato 185 (D13): o one-shot `board-spec` com uma tentativa de reparo; devolve o rascunho da prévia, nunca grava. */
   'scribe:boards-pedir': { request: { pedido: string }; response: BoardsPedidoResult }
   // fim 185
+  // 211: agentes ao vivo
+  /** Contrato 211 (D6): os fatos ao vivo de cada agente (Automações e atendimento); só leitura. */
+  'scribe:agents-live': { request: undefined; response: AgentesAoVivo }
+  // fim 211
 }
 
 /** renderer -> main, sem resposta (`__scribeApi.send` / `ipcMain.on`). */
@@ -1032,6 +1037,10 @@ export interface MainEvents {
    * (`scribe:atendimento-state`). Sem conteúdo. Não chega bloqueado.
    */
   'scribe:atendimento-state-changed': undefined
+  // 211: agentes ao vivo
+  /** Contrato 211 (D6): os fatos ao vivo dos agentes mudaram (avisos de 250 ms juntados); vão inteiros. Não chega bloqueado. */
+  'scribe:agents-live-changed': AgentesAoVivo
+  // fim 211
 }
 
 export type InvokeChannel = keyof InvokeChannels
@@ -1380,6 +1389,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   // 185: pedir um board
   'scribe:boards-pedir': true,
   // fim 185
+  // 211: agentes ao vivo
+  'scribe:agents-live': true,
+  // fim 211
 }
 const RENDERER_EVENTS: Record<RendererEvent, true> = {
   'scribe:csp-violation': true,
@@ -1475,6 +1487,9 @@ const MAIN_EVENTS: Record<MainEvent, true> = {
   'scribe:boards-changed': true,
   // fim 182
   'scribe:atendimento-state-changed': true,
+  // 211: agentes ao vivo
+  'scribe:agents-live-changed': true,
+  // fim 211
 }
 
 /**
@@ -1888,6 +1903,9 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   // 185: pedir um board (e2e 5)
   'scribe:boards-pedir': 'refused',
   // fim 185
+  // 211: agentes ao vivo (recusado, como as Automações e o atendimento)
+  'scribe:agents-live': 'refused',
+  // fim 211
 })
 
 /**

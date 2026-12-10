@@ -124,6 +124,7 @@ import { agentProfile, type AgentProfile } from './acp/profiles'
 import { applyOutput } from './schedules/outputs'
 import { createAgentRunner } from './schedules/runner'
 import { createAutomationsService, type AutomationNotice, type AutomationsService } from './schedules/service'
+import { createAgentesAoVivo, type AgentesAoVivoService } from './agents/live'
 import { createFileRunsStore, createFileSchedulesStore } from './schedules/store'
 import { createTrayController, createWindowLifecycle, todayMeetings, TRAY_LIST_MAX, trayJoinUrl, type TrayController, type TrayIcon, type TrayLike, type TrayRecent } from './tray/menu'
 import { createUpdateService, type UpdateService } from './updates/service'
@@ -291,6 +292,8 @@ const destinoTarefa = createDestinoPendente()
 let tarefasService: TarefasService | null = null
 /** Contrato 145 (D5): o `inicioChanged` do `createServices`, para o desbloqueio reler o Início. */
 let inicioChangedRef: ((opcoes?: { forcar?: boolean }) => void) | null = null
+/** Contrato 211 (D6): o estado ao vivo dos agentes, avisado pelas Automações, pelo atendimento e pelo desbloqueio. */
+let agentesAoVivoService: AgentesAoVivoService | null = null
 
 /**
  * ⌘W ou ⌘Q com gravação em andamento: diálogo nativo. Bloqueado, só "Cancelar"; desbloqueado, também
@@ -359,6 +362,8 @@ function applyLockStatus(status: LockStatus): void {
     for (const payload of redes.messagesPayloads()) broadcast(appWindows(), 'scribe:redes-messages', payload)
     // fim 74
   }
+  // Contrato 211: bloqueado, o estado ao vivo dos agentes não sai; ao desbloquear, o de agora.
+  if (!status.locked) agentesAoVivoService?.avisar()
   // Contrato 12: o mesmo para as próximas reuniões e a faixa da agenda.
   if (!status.locked && calendarService) broadcast(appWindows(), 'scribe:calendar-state', calendarService.view())
   // Contrato 122 (R12): a lista de agora, com o dia de hoje (a virada e os lembretes podem ter acontecido bloqueado).
@@ -1101,6 +1106,8 @@ interface AppServices {
   atendimentoLog: AtendimentoLog
   /** Contrato 141: o serviço que responde as conversas marcadas (agenda, motor, envio do agente, propostas). */
   atendimentoService: AtendimentoService
+  /** Contrato 211: os fatos ao vivo dos agentes (`scribe:agents-live` e o aviso `scribe:agents-live-changed`). */
+  agentesAoVivo: AgentesAoVivoService
   /** Contrato 161: o motor da triagem do WhatsApp (etiquetas por conversa; só etiqueta, nunca envia). */
   triagem: TriagemService
   /** Contrato 195: a guarda dos anexos da pergunta do Assistente (os canais `scribe:chat-attach-*`; o envio é do 196). */
@@ -1674,6 +1681,7 @@ function createAppServices(userData: string): AppServices {
     locked: () => lockService?.isLocked() ?? false,
     changed: (chatId) => {
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
+      agentesAoVivoService?.avisar()
     },
     mediaEnabled: assistantMediaEnabled,
     // Contrato 202 (D13): só no smoke o atraso passa em 1/60 do tempo (contrato 204: a leitura, o "digitando…" e a
@@ -2227,12 +2235,16 @@ function createAppServices(userData: string): AppServices {
     onChange: (status) => {
       trayController?.refresh()
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:automations-changed', status)
+      agentesAoVivoService?.avisar()
       // Contrato 161: tarefas, pausa ou agentes mudaram: a triagem relê o estado dela (avisa só se mudou).
       void triagemRef.current?.status().catch(() => undefined)
     },
     // Bloqueado, nada da resposta vai às janelas; a execução continua e fica no histórico.
     onEvent: (event) => {
-      if (event.type === 'done') trayController?.refresh()
+      if (event.type === 'done') {
+        trayController?.refresh()
+        agentesAoVivoService?.avisar()
+      }
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:automation-event', event)
     },
     // Contrato 122 (D6): os lembretes das tarefas no mesmo tick. Contrato 124 (R32): antes deles, o aviso "Hoje".
@@ -2251,6 +2263,25 @@ function createAppServices(userData: string): AppServices {
     },
     ...devLog,
   })
+  // Contrato 211 (D6): o estado ao vivo dos agentes, só leitura do que as Automações e o atendimento já têm. O aviso às
+  // janelas junta os de 250 ms e só sai com o app desbloqueado.
+  const agentesAoVivo = createAgentesAoVivo({
+    agents: async () => (await automations.listAgents()).agents,
+    tasks: () => automations.listTasks(),
+    runs: () => automations.listRuns(undefined),
+    status: () => automations.snapshot(),
+    rodando: () => automations.rodando(),
+    atendimento: () => atendimento.state(),
+    runtime: () => atendimentoService.runtime(),
+    respondendo: () => atendimentoService.respondendo(),
+    log: () => atendimentoLog.read(),
+    timeZone,
+    ...(smokeAutomations ? { now: () => Date.now() + smokeAutomations.skewMs } : {}),
+    enviar: (fatos) => {
+      if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:agents-live-changed', fatos)
+    },
+  })
+  agentesAoVivoService = agentesAoVivo
   // Agendas e avisos (contrato 12): só lê; rede só pelo `net.fetch` do main. No smoke, o Google e a Microsoft falsos.
   const calendar = createCalendarService({
     dir: userData,
@@ -2425,6 +2456,7 @@ function createAppServices(userData: string): AppServices {
       saved: (state) => {
         atendimentoService.stateChanged(state)
         if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)
+        agentesAoVivo.avisar()
       },
     },
     // Contrato 199 (D12): o "Baixar e ler" do cartão do PDF: o download e o anexo enviado na conversa.
@@ -2746,6 +2778,7 @@ function createAppServices(userData: string): AppServices {
     atendimento,
     atendimentoLog,
     atendimentoService,
+    agentesAoVivo,
     triagem,
     chatAttachments,
     assistantFolders: {
@@ -2977,7 +3010,7 @@ function openExternal(url: string): void {
 }
 
 function registerIpc(services: AppServices): void {
-  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappFiles, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentoService } = services
+  const { settings, meetings, meetingsService, meetingsIndex, tokenClient, translation, claude, files, summary, analysis, aiNotes, download, branding, updates, chat, chatActions, corpus, acp, lock, google, drive, microsoft, calendar, whatsapp, whatsappFiles, whatsappInsights, email, emailOrganizer, redes, automations, meet, meetingPrompt, pluginSave, mcp, invites, inviteSuggest, atendimento, atendimentoLog, atendimentoService, agentesAoVivo } = services
   /** Reunião salva, renomeada ou com anotações novas: o `.md` dela no acervo do chat é reescrito. */
   const touched = (meetingId: string): void => void corpus.sync(meetingId).catch(() => undefined)
   /**
@@ -3479,11 +3512,17 @@ function registerIpc(services: AppServices): void {
   handle('scribe:agents-test', appOrigin, (_event, request) => automations.testAgent(request))
   // Contrato 138: o atendimento no WhatsApp, recusado com o app bloqueado (`WHEN_LOCKED`); o store valida cada pedido.
   handle('scribe:atendimento-state', appOrigin, async () => ({ ok: true as const, state: await atendimento.state() }))
-  handle('scribe:atendimento-agent-save', appOrigin, (_event, request) => atendimento.saveAgent(request))
+  // Contrato 211: salvar o agente também avisa o estado ao vivo dos agentes.
+  handle('scribe:atendimento-agent-save', appOrigin, async (_event, request) => {
+    const result = await atendimento.saveAgent(request)
+    agentesAoVivo.avisar()
+    return result
+  })
   // Contrato 141: excluir o agente, salvar ou apagar o atendimento e pausar todos avisam o serviço, que descarta o que
-  // não vale mais (pendência, resposta em preparo, proposta).
+  // não vale mais (pendência, resposta em preparo, proposta). Contrato 211: e o estado ao vivo dos agentes.
   const atendimentoSaved = <T extends { ok: boolean; state?: AtendimentoState }>(result: T): T => {
     if (result.ok && result.state) atendimentoService.stateChanged(result.state)
+    agentesAoVivo.avisar()
     return result
   }
   handle('scribe:atendimento-agent-delete', appOrigin, async (_event, request) => atendimentoSaved(await atendimento.deleteAgent(request)))
@@ -3511,6 +3550,8 @@ function registerIpc(services: AppServices): void {
   handle('scribe:runs-rerun', appOrigin, (_event, request) => automations.rerun(request))
   handle('scribe:automations-status', appOrigin, () => automations.status())
   handle('scribe:automations-pause', appOrigin, (_event, request) => automations.setPaused(request))
+  // Contrato 211 (D6): recusado com o app bloqueado (`WHEN_LOCKED`); a tela pede uma vez e depois ouve o aviso.
+  handle('scribe:agents-live', appOrigin, () => agentesAoVivo.fatos())
   onEvent('scribe:chat-close', appOrigin, (_event, request) => chat.close((request as { id?: unknown } | undefined)?.id))
   onEvent('scribe:chat-leave', appOrigin, (_event, request) => chat.leave((request as { id?: unknown } | undefined)?.id))
   // Só `https://`, e só depois da confirmação na tela; qualquer outra coisa é ignorada.
@@ -3640,6 +3681,7 @@ void app.whenReady().then(async () => {
   app.on('will-quit', () => {
     services.calendar.dispose()
     services.automations.dispose()
+    services.agentesAoVivo.dispose()
     trayController?.dispose()
     services.claude.dispose()
     services.summary.dispose()
