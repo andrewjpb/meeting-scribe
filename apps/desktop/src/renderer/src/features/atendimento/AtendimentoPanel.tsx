@@ -12,6 +12,7 @@ import { ATENDIMENTO_ABOUT_MAX, ATENDIMENTO_LOG_LIST_MAX, ATENDIMENTO_MEDIA_AUDI
 import { ROUTE_PATHS, settingsPath, WHATSAPP_RITMO_ANCHOR } from '@shared/routes'
 import { ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_PRESET_LABELS } from '@shared/whatsapp-ritmo'
 import type { WhatsAppChat } from '@shared/whatsapp'
+import { isCharacterId } from '@shared/personagens'
 import { useSettings } from '../../app/settingsStore'
 import { Button } from '../../design/Button'
 import { CONTROL_CLASS, Select } from '../../design/Field'
@@ -19,6 +20,7 @@ import { Icon } from '../../design/Icon'
 import { Note, NOTE_ACTION_CLASS } from '../../design/Note'
 import { Segmented } from '../../design/Segmented'
 import { Switch } from '../../design/Switch'
+import { AgentAvatar } from '../agents/AgentAvatar'
 import { AREA_CLASS } from '../agents/parts'
 import { useAutomations } from '../agents/automationsStore'
 import { useAtendimentoNow } from './AtendimentoBadge'
@@ -95,6 +97,9 @@ function Problem({ id, text }: { id: string; text: string | undefined }) {
     </p>
   )
 }
+
+/** Contrato 214: sem personagem, o quadrado com `Bot` do atendimento. */
+const ATENDIMENTO_FALLBACK = { kind: 'atendimento' } as const
 
 function Group({ label, labelId, htmlFor, children }: { label: string; labelId?: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -282,6 +287,8 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
   const problems = bindingProblems(draft)
   const blocked = Object.keys(problems).length > 0
   const ids = { mode: useId(), delay: useId(), hours: useId(), max: useId(), pause: useId(), about: useId(), agent: useId() }
+  const chosen = agents.find((agent) => agent.id === draft.agentId)?.character
+  const chosenCharacter = isCharacterId(chosen) ? chosen : null
 
   const patch = (next: Partial<BindingDraft>): void => {
     setDraft((current) => ({ ...current, ...next }))
@@ -406,7 +413,9 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
         </Note>
 
         <Group label="Agente" htmlFor={ids.agent}>
-          <div className="flex [&>select]:w-full [&>select]:min-w-0">
+          <div className="flex items-center gap-2 [&>select]:w-full [&>select]:min-w-0">
+            {/* Contrato 214 (R8, quadro 05): o personagem do agente escolhido, trocando junto; sem personagem, o quadrado com `Bot`. */}
+            <AgentAvatar key={chosenCharacter ?? 'sem-personagem'} size={24} character={chosenCharacter} fallback={ATENDIMENTO_FALLBACK} decorative />
             <Select id={ids.agent} value={draft.agentId} options={agents.map((agent) => ({ value: agent.id, label: agent.name }))} onChange={(agentId) => patch({ agentId })} />
           </div>
           <Problem id={`${ids.agent}-problem`} text={problems.agent} />
