@@ -3,7 +3,8 @@ feature: passagem-e-volta-de-versao
 titulo: Passagem que acompanha o vínculo e proteção na volta de versão
 status: aprovada
 aprovada_em: 2026-12-10
-ajustada_em: 2026-12-10 (R6, R8 e R9, depois do levantamento para o plan; a faixa do R9 espera o ok do desenho)
+ajustada_em: 2026-12-10 (R6, R8 e R9, depois do levantamento para o plan)
+desenho_aprovado_em: 2026-12-10 (faixa da recuperação, mockups 01 a 04)
 versao_alvo: 0.33.0
 data: 2026-12-10
 semana: 2026-W50
@@ -133,8 +134,8 @@ Nenhuma tela nova. Uma faixa de aviso nova em duas abas que já existem.
   desligadas: ligue as que quiser." Com um só tipo recuperado, a frase cita só ele.
 
 O app não tem aviso genérico disparado pelo processo principal (levantamento de 10/12/2026), então
-a faixa é um elemento novo nessas duas telas: o desenho passa pelo ok do Andrew antes do contrato
-de UI (225).
+a faixa é um elemento novo nessas duas telas. O desenho (`mockups/png/01` a `04`) foi aprovado pelo
+Andrew em 10/12/2026.
 
 ## Fora de escopo
 
