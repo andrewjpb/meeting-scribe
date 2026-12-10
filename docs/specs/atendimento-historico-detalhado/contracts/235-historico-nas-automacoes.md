@@ -91,3 +91,10 @@ Já existem: o store com `atendimentos`, `atendimentosTotal`, `totais`, `filtros
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação; nomes reais do contrato 230)
+
+- **CA5, o mecanismo:** a linha navega com `navigate(ROUTE_PATHS.whatsapp, { state: { chatId,
+  messageId: abrirEm } })` (`WhatsAppNavigationState.messageId`, de `src/shared/routes.ts`). A tela
+  do WhatsApp cuida do resto (carregar até a mensagem, rolar, realçar por 3 s); este contrato não
+  chama nada da loja do WhatsApp.

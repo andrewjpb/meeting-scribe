@@ -81,3 +81,14 @@ Já existem: o canal `'scribe:atendimentos-list'` (contrato 228), as frases de
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação; nomes reais do contrato 230)
+
+- **CA9, o mecanismo:** o painel fica dentro da tela do WhatsApp com a conversa já aberta, então
+  não navega: chama `irParaMensagem(chatId, abrirEm, vigente)` de `whatsappStore.ts`, que carrega
+  as páginas antigas até a mensagem (teto de 20), a realça por 3 s (`data-whatsapp-message-foco`) e
+  não faz nada visível se não achar. `vigente` é a função que diz se a conversa continua aberta
+  (o componente `Conversation` já passa uma; o painel usa o mesmo critério). Clicar em outro item
+  troca o realce; nunca há dois.
+- **CA9, o item atual:** `data-atendimento-item-atual` fica no último item clicado enquanto a
+  conversa estiver aberta; sai ao trocar de conversa. Não depende do relógio de 3 s do realce.
