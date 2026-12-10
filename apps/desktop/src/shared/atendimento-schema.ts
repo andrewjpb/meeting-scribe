@@ -7,6 +7,7 @@ import {
   ATENDIMENTO_BINDING_DEFAULTS,
   ATENDIMENTO_DELAY_MAX_SECONDS,
   ATENDIMENTO_DELAY_MIN_SECONDS,
+  ATENDIMENTO_DESFECHOS,
   ATENDIMENTO_INSTRUCTIONS_MAX,
   ATENDIMENTO_LOG_ACTIONS,
   ATENDIMENTO_LOG_LIST_MAX,
@@ -20,10 +21,15 @@ import {
   ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
   ATENDIMENTO_REASON_MAX,
   ATENDIMENTO_RITMOS,
+  ATENDIMENTO_SEM_RESPOSTA,
+  ATENDIMENTO_TEMA_MAX,
   ATENDIMENTO_TEST_MESSAGE_MAX,
   ATENDIMENTO_TIME_PATTERN,
   ATENDIMENTO_TONE_MAX,
   ATENDIMENTO_VERSION,
+  ATENDIMENTOS_LIST_MAX,
+  ATENDIMENTOS_PERIODOS,
+  type Atendimento,
   type AtendimentoAgent,
   type AtendimentoBinding,
 } from './atendimento'
@@ -100,6 +106,8 @@ export const atendimentoBindingSchema = z
     media: z.boolean().default(false),
     pausedUntil: isoDate.nullable(),
     updatedAt: isoDate,
+    // Contrato 227: gravado só pelo store; vínculo de antes do campo fica sem ele.
+    ligadoEm: isoDate.optional(),
   })
   // Contrato 224 (D11): chave desconhecida passa e volta ao arquivo.
   .passthrough()
@@ -182,6 +190,44 @@ export const atendimentoLogEntrySchema = z
     motivo: z.enum(ATENDIMENTO_MOTIVOS).optional(),
   })
   .strict()
+
+// Contrato 227: uma linha de `atendimentos.jsonl`. Chave desconhecida (de uma versão mais nova) passa e é guardada, como
+// no vínculo; o que sai para o app passa por `atendimentoConhecido`.
+export const atendimentoRegistroSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    chatId: atendimentoChatIdSchema,
+    agentId: atendimentoIdSchema,
+    desfecho: z.enum(ATENDIMENTO_DESFECHOS),
+    chegouEm: isoDate,
+    mensagens: z.number().int().min(1),
+    registradoEm: isoDate,
+    respondidoEm: isoDate.optional(),
+    encerradoEm: isoDate.optional(),
+    semResposta: z.enum(ATENDIMENTO_SEM_RESPOSTA).optional(),
+    ate: isoDate.optional(),
+    limite: z.enum(ATENDIMENTO_MOTIVOS).optional(),
+    tema: z.string().max(ATENDIMENTO_TEMA_MAX).optional(),
+    detalhe: z.string().max(ATENDIMENTO_REASON_MAX).refine(oneLine).optional(),
+    proposta: z.enum(['enviada', 'descartada']).optional(),
+    cortado: z.enum(['dono', 'contato']).optional(),
+  })
+  .passthrough()
+
+/** Contrato 227: o atendimento lido do arquivo como sai para o app, só com as chaves que esta versão conhece. */
+export const atendimentoConhecido = (registro: Atendimento): Atendimento => soConhecidas(registro, atendimentoRegistroSchema.shape)
+
+/** Contrato 227: o pedido da lista de atendimentos; `limit` padrão 200, até 1.000. */
+export const atendimentosListRequestSchema = z
+  .object({
+    chatId: atendimentoChatIdSchema.optional(),
+    agentId: atendimentoIdSchema.optional(),
+    desfecho: z.enum(ATENDIMENTO_DESFECHOS).optional(),
+    periodo: z.enum(ATENDIMENTOS_PERIODOS).optional(),
+    limit: z.number().int().min(1).max(ATENDIMENTOS_LIST_MAX).optional(),
+  })
+  .strict()
+  .optional()
 
 /** Pedidos dos canais. */
 export const atendimentoIdRequestSchema = z.object({ id: atendimentoIdSchema }).strict()

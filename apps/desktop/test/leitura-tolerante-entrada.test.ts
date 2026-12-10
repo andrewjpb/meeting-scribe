@@ -3,7 +3,8 @@
 // atendimento e o escopo da conversa recusam um objeto com uma chave desconhecida; o de disco correspondente aceita.
 import { describe, expect, it } from 'vitest'
 import { chatScopeSchema } from '../src/main/chat/store'
-import { atendimentoAgentInputSchema, atendimentoAgentSchema, atendimentoBindingInputSchema } from '../src/shared/atendimento-schema'
+import { atendimentoBindingInputDe } from '../src/shared/atendimento'
+import { atendimentoAgentInputSchema, atendimentoAgentSchema, atendimentoBindingInputSchema, atendimentoBindingSchema, atendimentoVinculoConhecido } from '../src/shared/atendimento-schema'
 import { agentInputSchema, agentSchema } from '../src/shared/automations-schema'
 
 const AT = '2026-12-10T12:00:00.000Z'
@@ -56,5 +57,42 @@ describe('os esquemas de entrada continuam estritos (contrato 224, CA5)', () => 
   it('o escopo pedido para a conversa recusa chave desconhecida', () => {
     expect(chatScopeSchema.safeParse({ kind: 'all' }).success).toBe(true)
     expect(chatScopeSchema.safeParse({ kind: 'all', futuro: 1 }).success).toBe(false)
+  })
+})
+
+describe('a data de ligação do vínculo (contrato 227)', () => {
+  const vinculo = {
+    chatId: CHAT,
+    agentId: 'at-1',
+    enabled: true,
+    mode: 'draft',
+    ritmo: 'padrao',
+    delayMinSeconds: 120,
+    delayMaxSeconds: 300,
+    typing: true,
+    identify: false,
+    about: '',
+    hours: { days: [1], start: '08:00', end: '18:00' },
+    maxPerHour: 6,
+    pauseOnMyReplyMinutes: 60,
+    media: false,
+    pausedUntil: null,
+    updatedAt: AT,
+  } as const
+
+  it('CA7: atendimentoVinculoConhecido entrega `ligadoEm` e continua tirando a chave desconhecida', () => {
+    const lido = atendimentoBindingSchema.parse({ ...vinculo, ligadoEm: AT, futuro: 1, hours: { ...vinculo.hours, futuro: 2 } })
+    expect(lido).toMatchObject({ ligadoEm: AT, futuro: 1 })
+    expect(atendimentoVinculoConhecido(lido)).toEqual({ ...vinculo, ligadoEm: AT })
+    // Sem o campo, nada é inventado.
+    expect(atendimentoVinculoConhecido(atendimentoBindingSchema.parse(vinculo))).toEqual(vinculo)
+    expect('ligadoEm' in atendimentoVinculoConhecido(atendimentoBindingSchema.parse(vinculo))).toBe(false)
+  })
+
+  it('CA7: o pedido do vínculo continua recusando `ligadoEm`, e atendimentoBindingInputDe não o copia', () => {
+    expect(atendimentoBindingInputSchema.safeParse({ chatId: CHAT, agentId: 'at-1', ligadoEm: AT }).success).toBe(false)
+    const lido = atendimentoVinculoConhecido(atendimentoBindingSchema.parse({ ...vinculo, ligadoEm: AT }))
+    expect('ligadoEm' in atendimentoBindingInputDe(lido)).toBe(false)
+    expect(atendimentoBindingInputSchema.safeParse(atendimentoBindingInputDe(lido)).success).toBe(true)
   })
 })

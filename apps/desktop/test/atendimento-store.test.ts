@@ -118,6 +118,7 @@ describe('store do atendimento', () => {
       media: false,
       pausedUntil: null,
       updatedAt: new Date(NOW).toISOString(),
+      ligadoEm: new Date(NOW).toISOString(),
     })
   })
 
@@ -600,5 +601,110 @@ describe('store do atendimento: chave desconhecida no arquivo (contrato 224, CA3
     expect(await store.state()).toEqual({ agents: [], bindings: [], pausedAll: false, riskAcceptedAt: null })
     expect(readdirSync(dir)).toEqual([`atendimento.json.corrupt-${NOW}`])
     expect(logs.some((message) => message.includes('inválido'))).toBe(true)
+  })
+})
+
+describe('store do atendimento: a data em que o vínculo foi ligado (contrato 227)', () => {
+  const T1 = '2026-11-23T15:00:00.000Z'
+  const T2 = '2026-11-23T16:00:00.000Z'
+  const T3 = '2026-11-23T17:00:00.000Z'
+  const gravado = (file: string, chatId: string): Record<string, unknown> | undefined => (JSON.parse(readFileSync(file, 'utf8')) as { bindings: Record<string, unknown>[] }).bindings.find((item) => item.chatId === chatId)
+
+  /** Um store com o relógio que o teste avança. */
+  function comRelogio(dir = mkdtempSync(join(tmpdir(), 'atendimento-store-'))) {
+    if (!dirs.includes(dir)) dirs.push(dir)
+    const relogio = { agora: T1 }
+    let seq = 0
+    const store = createAtendimentoStore({ dir, now: () => Date.parse(relogio.agora), newId: () => `id-${++seq}` })
+    return { dir, file: join(dir, 'atendimento.json'), store, relogio }
+  }
+
+  it('CA1: o vínculo novo ligado grava `ligadoEm` igual ao `updatedAt`', async () => {
+    const { store, file } = comRelogio()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const { binding } = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true }))
+    expect(binding).toMatchObject({ ligadoEm: T1, updatedAt: T1 })
+    expect(gravado(file, CHAT)).toMatchObject({ ligadoEm: T1, updatedAt: T1 })
+  })
+
+  it('CA2: salvar de novo ligado, com outro campo mudado, mantém `ligadoEm` e avança `updatedAt`', async () => {
+    const { store, relogio, file } = comRelogio()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true }))
+    relogio.agora = T2
+    const { binding } = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true, about: 'Cliente antigo' }))
+    expect(binding).toMatchObject({ about: 'Cliente antigo', ligadoEm: T1, updatedAt: T2 })
+    expect(gravado(file, CHAT)).toMatchObject({ ligadoEm: T1, updatedAt: T2 })
+  })
+
+  it('CA3: desligar mantém `ligadoEm`; ligar de novo grava a hora da religação', async () => {
+    const { store, relogio, file } = comRelogio()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true }))
+    relogio.agora = T2
+    expect(bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: false })).binding).toMatchObject({ enabled: false, ligadoEm: T1, updatedAt: T2 })
+    expect(gravado(file, CHAT)).toMatchObject({ enabled: false, ligadoEm: T1 })
+    relogio.agora = T3
+    expect(bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true })).binding).toMatchObject({ enabled: true, ligadoEm: T3, updatedAt: T3 })
+    expect(gravado(file, CHAT)).toMatchObject({ enabled: true, ligadoEm: T3 })
+  })
+
+  it('CA4: `deleteAgent` desligando e `setPausedUntil` pausando não mudam `ligadoEm`', async () => {
+    const { store, relogio, file } = comRelogio()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const { agent: outro } = agentOk(await store.saveAgent(agente('Vendas')))
+    bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true }))
+    bindingOk(await store.saveBinding({ chatId: OUTRO, agentId: outro.id, enabled: true }))
+    relogio.agora = T2
+    expect(await store.setPausedUntil(OUTRO, T3)).toBe(true)
+    ok(await store.deleteAgent({ id: agent.id }))
+    const { bindings } = await store.state()
+    expect(bindings.find((item) => item.chatId === CHAT)).toMatchObject({ enabled: false, ligadoEm: T1, updatedAt: T2 })
+    expect(bindings.find((item) => item.chatId === OUTRO)).toMatchObject({ enabled: true, pausedUntil: T3, ligadoEm: T1 })
+    expect([gravado(file, CHAT)?.ligadoEm, gravado(file, OUTRO)?.ligadoEm]).toEqual([T1, T1])
+  })
+
+  it('CA5: o pedido com a chave `ligadoEm` é recusado como inválido e nada é gravado', async () => {
+    const { store, file } = comRelogio()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const before = readFileSync(file, 'utf8')
+    expect(await store.saveBinding({ chatId: CHAT, agentId: agent.id, enabled: true, ligadoEm: T2 })).toEqual({ ok: false, error: 'invalid' })
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    expect((await store.state()).bindings).toEqual([])
+  })
+
+  it('CA6: o vínculo ligado gravado sem `ligadoEm` é lido sem o campo, sem regravar; salvo ligado de novo, continua sem', async () => {
+    const { dir, file } = comRelogio()
+    const vinculo = {
+      chatId: CHAT,
+      agentId: 'ag-1',
+      enabled: true,
+      mode: 'draft',
+      ritmo: 'padrao',
+      delayMinSeconds: 120,
+      delayMaxSeconds: 300,
+      typing: true,
+      identify: false,
+      about: '',
+      hours: null,
+      maxPerHour: 6,
+      pauseOnMyReplyMinutes: 60,
+      media: false,
+      pausedUntil: null,
+      updatedAt: T1,
+    }
+    const conteudo = `${JSON.stringify({ version: 2, agents: [{ id: 'ag-1', name: 'Recados', instructions: 'Anote o recado.', tone: '', never: '', model: 'haiku', createdAt: T1, updatedAt: T1 }], bindings: [vinculo], pausedAll: false, riskAcceptedAt: null }, null, 2)}\n`
+    writeFileSync(file, conteudo)
+    const { store, relogio } = comRelogio(dir)
+    const lido = (await store.state()).bindings[0]
+    expect(lido).toEqual(vinculo)
+    expect(lido && 'ligadoEm' in lido).toBe(false)
+    expect(readFileSync(file, 'utf8')).toBe(conteudo)
+    relogio.agora = T2
+    const { binding } = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: 'ag-1', enabled: true, about: 'Cliente antigo' }))
+    expect('ligadoEm' in binding).toBe(false)
+    expect(binding.updatedAt).toBe(T2)
+    expect(gravado(file, CHAT)).toMatchObject({ updatedAt: T2 })
+    expect(Object.keys(gravado(file, CHAT) ?? {})).not.toContain('ligadoEm')
   })
 })
