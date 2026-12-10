@@ -457,6 +457,21 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     expect(calls).toEqual(['scribe:agents-live'])
   })
 
+  it('contrato 216 (CA9): o estado e o fechar da faixa dos agentes prontos são recusados bloqueado, antes do handler', async () => {
+    const canais = ['scribe:agentes-prontos-estado', 'scribe:agentes-prontos-faixa-fechar'] as const
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(286)
+    locked = true
+    for (const channel of canais) {
+      expect(INVOKE_CHANNELS).toContain(channel)
+      expect(WHEN_LOCKED[channel], channel).toBe('refused')
+      await expect(invoke(channel)).rejects.toThrow(/^locked$/)
+    }
+    expect(calls).toEqual([])
+    locked = false
+    for (const channel of canais) await expect(invoke(channel)).resolves.toBe('resposta')
+    expect(calls).toEqual([...canais])
+  })
+
   it('contrato 202 (CA7): gravar o ritmo do WhatsApp é recusado bloqueado, antes do handler (nada é gravado)', async () => {
     locked = true
     expect(INVOKE_CHANNELS).toContain('scribe:whatsapp-ritmo-save')

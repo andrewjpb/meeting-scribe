@@ -35,6 +35,7 @@ import type { ChatAttachmentInfo } from './chat-attachments'
 import { CAPTION_MAX } from './redes-rules'
 import { EMAIL_ATTACH_MAX_FILES, type EmailOutgoingAttachment } from './email'
 import type { WhatsAppNavigationState } from './routes'
+import type { CharacterId } from './personagens'
 import type { Etiqueta, TriagemAba, TriagemAmbito } from './triagem'
 import type { WhatsAppFileError, WhatsAppMessageType } from './whatsapp'
 
@@ -572,6 +573,13 @@ export interface ChatActionTriagemAgente extends ActionBase {
   permissoes: string[]
   instrucoesPreview: string
   avisos: TriagemAgenteAviso[]
+  /**
+   * Contrato 215 (D11): o personagem do agente criado (só com `acao: 'criar'`); `null` = sem personagem. Cartão salvo
+   * antes lê sem os dois e vale o padrão do tipo.
+   */
+  personagem?: CharacterId | null | undefined
+  /** Contrato 215: o personagem veio do Assistente (não é o padrão do tipo). */
+  personagemSugerido?: boolean | undefined
   error: string | null
 }
 
@@ -690,6 +698,13 @@ export interface ChatActionAtendimentoCriar extends ActionBase {
   identificar: boolean
   /** Contrato 192: a hora do clique com o aceite do risco (só no automático); `null` sem ele. */
   aceiteRiscoEm: string | null
+  /**
+   * Contrato 215 (D11): o personagem do agente (depois do clique, o gravado); `null` = sem personagem. Cartão salvo antes
+   * lê sem os dois e vale o padrão do tipo.
+   */
+  personagem?: CharacterId | null | undefined
+  /** Contrato 215: o personagem veio do Assistente (não é o padrão do tipo). */
+  personagemSugerido?: boolean | undefined
   error: string | null
 }
 
@@ -872,8 +887,13 @@ export interface ChatActionTarefaRequest extends ChatActionRef {
   campos?: ChatActionTarefaCampos | undefined
 }
 
-/** Contrato 163: "Criar agente", "Salvar", "Pausar", "Retomar" e "Aplicar" nos cartões da triagem (nada a editar). */
-export type ChatActionTriagemRequest = ChatActionRef
+/**
+ * Contrato 163: "Criar agente", "Salvar", "Pausar", "Retomar" e "Aplicar" nos cartões da triagem (nada a editar). Contrato
+ * 215: o personagem escolhido no cartão, só no "Criar agente" (nas outras ações é ignorado).
+ */
+export interface ChatActionTriagemRequest extends ChatActionRef {
+  personagem?: CharacterId | null | undefined
+}
 
 /** Contrato 153: o que o cartão do agente de atendimento mudou antes do clique (o main confere de novo com os limites). */
 export interface ChatActionAtendimentoCampos {
@@ -896,6 +916,8 @@ export interface ChatActionAtendimentoRequest extends ChatActionRef {
   modo?: AtendimentoMode | undefined
   identificar?: boolean | undefined
   aceiteRisco?: true | undefined
+  /** Contrato 215 (D11): o personagem escolhido no cartão de criar; `null` = sem personagem; ausente = o do cartão. */
+  personagem?: CharacterId | null | undefined
 }
 
 /**

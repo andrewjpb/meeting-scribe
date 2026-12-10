@@ -1,8 +1,9 @@
 // Aba "Agentes" (contrato 23, CA2): os agentes em cartões, com "Novo agente", "Duplicar", "Editar" e "Excluir"
 // (confirma; recusado se um agendamento usa o agente, com a lista dos agendamentos). O formulário abre no lugar da lista.
 // Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
-import { Copy, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+// Contrato 216: "Agentes prontos" antes de "Novo agente" abre a galeria no lugar da lista; a faixa da instalação nova.
+import { Copy, LayoutGrid, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { AGENT_MODEL_LABELS, SCOPE_LABELS, type Agent, type AgentInput } from '@shared/automations'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
@@ -13,6 +14,7 @@ import { AgentForm, blankAgent, copyName } from './AgentForm'
 import { useAoVivo, useAoVivoTicker, useVisaoAutomacao } from './aoVivoStore'
 import { useAutomations } from './automationsStore'
 import { CartaoAgente } from './CartaoAgente'
+import { devolverFocoNaAba, FaixaProntos, GaleriaProntos, useFaixaProntos, useGaleriaProntos } from './GaleriaProntos'
 
 /** Agente em edição: `null` é a lista. */
 type Editing = { input: AgentInput } | null
@@ -33,22 +35,44 @@ export function AgentsTab({ meetings }: { meetings: ChatMeetings }) {
   const agents = useAutomations((state) => state.agents)
   const usage = useAutomations((state) => state.usage)
   const [editing, setEditing] = useState<Editing>(null)
+  const galeria = useGaleriaProntos((state) => state.aberta.automacoes)
+  const devolverFoco = useGaleriaProntos((state) => (state.devolverFoco === 'automacoes' ? state.origem.automacoes : null))
+  const raiz = useRef<HTMLDivElement>(null)
+  const faixaAberta = useFaixaProntos((state) => state.faixaAberta)
   useAoVivoTicker()
 
   useEffect(() => {
     void useAoVivo.getState().carregar()
+    void useFaixaProntos.getState().carregar()
+    // Como o formulário, a galeria não fica aberta ao sair da aba.
+    return () => useGaleriaProntos.getState().fechar('automacoes')
   }, [])
 
+  // Adendo 2 (B3): de volta à lista pelo "voltar" ou pelo Esc, o foco volta a quem abriu a galeria.
+  useEffect(() => {
+    if (!devolverFoco || galeria) return
+    devolverFocoNaAba(raiz.current, devolverFoco)
+    useGaleriaProntos.getState().focoDevolvido()
+  }, [devolverFoco, galeria])
+
   if (editing) return <AgentForm key={editing.input.id ?? 'novo'} initial={editing.input} meetings={meetings} onClose={() => setEditing(null)} />
+  if (galeria) return <GaleriaProntos tipo="automacoes" existentes={agents} onVoltar={() => useGaleriaProntos.getState().fechar('automacoes', true)} />
+  const abrirGaleria = (): void => useGaleriaProntos.getState().abrir('automacoes')
 
   return (
-    <div className="flex flex-col gap-4" data-agents-tab>
+    <div ref={raiz} className="flex flex-col gap-4" data-agents-tab>
       <div className="flex items-center justify-between gap-4">
         <p className="text-13 text-text-muted">Cada agente tem instruções, um modelo e as reuniões que ele lê. Ele só lê e responde: nunca envia nada a ninguém.</p>
-        <Button action="agent-new" icon={Plus} onClick={() => setEditing({ input: blankAgent() })}>
-          Novo agente
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="secondary" action="agentes-prontos-abrir" icon={LayoutGrid} onClick={abrirGaleria}>
+            Agentes prontos
+          </Button>
+          <Button action="agent-new" icon={Plus} onClick={() => setEditing({ input: blankAgent() })}>
+            Novo agente
+          </Button>
+        </div>
       </div>
+      {faixaAberta && <FaixaProntos onAbrir={() => useGaleriaProntos.getState().abrir('automacoes', 'agentes-prontos-faixa-abrir')} />}
       {agents.length === 0 ? (
         <p data-agents-empty className="text-13 text-text-muted">
           Nenhum agente ainda. Crie um com "Novo agente".

@@ -2,14 +2,16 @@
 // "Editar", "Duplicar" (salva a cópia na hora) e "Excluir" (confirma na própria linha), e o histórico abaixo. O
 // formulário abre no lugar da lista. A conversa em que cada agente atua é marcada na tela do WhatsApp (contrato 143).
 // Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
-import { Copy, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+// Contrato 216: "Agentes prontos" antes de "Novo agente" abre a galeria no lugar da lista; a faixa da instalação nova.
+import { Copy, LayoutGrid, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import type { AtendimentoAgent, AtendimentoAgentInput, AtendimentoBinding } from '@shared/atendimento'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
 import { useAoVivo, useAoVivoTicker, useVisaoAtendimento } from '../agents/aoVivoStore'
 import { CartaoAgente } from '../agents/CartaoAgente'
+import { devolverFocoNaAba, FaixaProntos, GaleriaProntos, useFaixaProntos, useGaleriaProntos } from '../agents/GaleriaProntos'
 import { QUIET_BUTTON } from '../chat/ChatMessages'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
 import { AtendimentoAgentForm, blankAtendimentoAgent } from './AtendimentoAgentForm'
@@ -44,13 +46,27 @@ export function AtendimentoTab() {
   const state = useAtendimento((state) => state.state)
   const chatsLoaded = useWhatsApp((state) => state.chats !== null)
   const [editing, setEditing] = useState<Editing>(null)
+  const galeria = useGaleriaProntos((state) => state.aberta.atendimento)
+  const devolverFoco = useGaleriaProntos((state) => (state.devolverFoco === 'atendimento' ? state.origem.atendimento : null))
+  const raiz = useRef<HTMLDivElement>(null)
+  const faixaAberta = useFaixaProntos((state) => state.faixaAberta)
   useAoVivoTicker()
 
   useEffect(() => {
     void useAoVivo.getState().carregar()
     void useAtendimento.getState().load()
     void useAtendimento.getState().loadLog()
+    void useFaixaProntos.getState().carregar()
+    // Como o formulário, a galeria não fica aberta ao sair da aba.
+    return () => useGaleriaProntos.getState().fechar('atendimento')
   }, [])
+
+  // Adendo 2 (B3): de volta à lista pelo "voltar" ou pelo Esc, o foco volta a quem abriu a galeria.
+  useEffect(() => {
+    if (!devolverFoco || galeria) return
+    devolverFocoNaAba(raiz.current, devolverFoco)
+    useGaleriaProntos.getState().focoDevolvido()
+  }, [devolverFoco, galeria])
 
   // Os nomes das conversas do histórico vêm da lista do WhatsApp; sem ela, aparece o número.
   useEffect(() => {
@@ -64,16 +80,24 @@ export function AtendimentoTab() {
 
   const agents = state?.agents ?? []
   const bindings = state?.bindings ?? []
+  if (galeria) return <GaleriaProntos tipo="atendimento" existentes={agents} onVoltar={() => useGaleriaProntos.getState().fechar('atendimento', true)} />
+  const abrirGaleria = (): void => useGaleriaProntos.getState().abrir('atendimento')
 
   return (
-    <div className="flex flex-col gap-6" data-atendimento-tab>
+    <div ref={raiz} className="flex flex-col gap-6" data-atendimento-tab>
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-4">
           <p className="text-13 text-text-muted">Respondem as conversas do WhatsApp que você marcar. Cada um só lê a conversa em que atua.</p>
-          <Button action="atendimento-agent-new" icon={Plus} onClick={() => setEditing({ input: blankAtendimentoAgent() })}>
-            Novo agente
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button variant="secondary" action="agentes-prontos-abrir" icon={LayoutGrid} onClick={abrirGaleria}>
+              Agentes prontos
+            </Button>
+            <Button action="atendimento-agent-new" icon={Plus} onClick={() => setEditing({ input: blankAtendimentoAgent() })}>
+              Novo agente
+            </Button>
+          </div>
         </div>
+        {faixaAberta && <FaixaProntos onAbrir={() => useGaleriaProntos.getState().abrir('atendimento', 'agentes-prontos-faixa-abrir')} />}
         {agents.length === 0 ? (
           <p data-atendimento-empty className="text-13 text-text-muted">
             Nenhum agente de atendimento ainda. Crie um e depois marque a conversa na tela do WhatsApp.

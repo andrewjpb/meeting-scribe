@@ -210,6 +210,7 @@ import {
 import type { Chat, ChatMessage } from '../../shared/chat'
 import { FUNIL_ETAPA_NOME_MAX, FUNIL_NOME_MAX, type Etapa, type FunilActionResult, type FunilState, type FunilView, type Oportunidade } from '../../shared/funil'
 import { mesmoTelefone, normalizarEmail, normalizarTelefone, semAcento } from '../../shared/funil-logic'
+import { CHARACTER_DEFAULT, CHARACTER_IDS, isCharacterId, type CharacterId } from '../../shared/personagens'
 import { SETTINGS_TABS } from '../../shared/routes'
 import { TAREFA_DETALHE_MAX, TAREFA_ID_CURTO, TAREFA_TITULO_MAX, type Tarefa } from '../../shared/tarefas'
 import { chipsDe, etiquetaVazia, TRIAGEM_ESPERA_SEG, type Etiqueta, type EtiquetaPatch, type TriagemStatus } from '../../shared/triagem'
@@ -306,6 +307,31 @@ function semCampoDeAceite(value: Record<string, unknown>, ctx: z.RefinementCtx):
   if (Object.keys(value).some((key) => !ATENDIMENTO_BLOCO_CHAVES.includes(key) && /aceit|risc|risk|accept/i.test(key))) ctx.addIssue({ code: 'custom', message: ATENDIMENTO_ACEITE_NO_BLOCO })
 }
 
+/**
+ * Contrato 215 (D11): o personagem no bloco é texto livre, lido só pela lista em `personagemDoBloco`; o valor de tipo
+ * errado ou longo demais vira ausente, para um id ruim não derrubar o bloco.
+ */
+const personagemNoBloco = z.string().max(40).optional().catch(undefined)
+
+/**
+ * Contrato 215 (D11, R9): o personagem do cartão a partir do bloco. O id do catálogo vale como sugestão do Assistente;
+ * ausente, vazio ou fora do catálogo, o padrão do tipo (nunca o texto que o modelo escreveu).
+ */
+export function personagemDoBloco(valor: string | undefined, padrao: CharacterId): { personagem: CharacterId; personagemSugerido: boolean } {
+  return isCharacterId(valor) ? { personagem: valor, personagemSugerido: true } : { personagem: padrao, personagemSugerido: false }
+}
+
+/**
+ * Contrato 215 (Adendo 2, B2): o personagem que o cartão guarda depois do clique; "sugerido" só fica quando é o mesmo que o
+ * Assistente sugeriu.
+ */
+export function personagemDoCartao(
+  card: Pick<ChatActionAtendimentoCriar, 'personagem' | 'personagemSugerido'>,
+  personagem: CharacterId | null,
+): { personagem: CharacterId | null; personagemSugerido: boolean } {
+  return { personagem, personagemSugerido: card.personagemSugerido === true && card.personagem === personagem }
+}
+
 /** O JSON que o Claude escreve, com os nomes do contrato. Campo a mais é ignorado. */
 const proposedSchema = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('lembrete'), quando: zonedIso, texto: line(REMINDER_TEXT_MAX), conversaWhatsApp: whatsappChatId.nullable().optional(), horaPadrao: z.boolean().optional(), email: emailRef.nullable().optional() }),
@@ -400,6 +426,8 @@ const proposedSchema = z.discriminatedUnion('tipo', [
     instrucoes: z.string().trim().min(1).max(AGENT_INSTRUCTIONS_MAX).optional(),
     esperaSeg: z.number().int().min(TRIAGEM_ESPERA_SEG.min).max(TRIAGEM_ESPERA_SEG.max).optional(),
     grupos: z.boolean().optional(),
+    // Contrato 215 (D11): só lido com `acao: 'criar'`.
+    personagem: personagemNoBloco,
   }),
   z
     .object({ tipo: z.literal('triagem-etiqueta'), chatId: whatsappChatId, urgente: z.boolean().optional(), ambito: z.enum(['pessoal', 'profissional', 'nenhum']).optional() })
@@ -440,6 +468,8 @@ const proposedSchema = z.discriminatedUnion('tipo', [
       conversa: whatsappChatId.nullable().optional(),
       modo: z.enum(ATENDIMENTO_BLOCO_MODOS).optional(),
       identificar: z.boolean().optional(),
+      // Contrato 215 (D11).
+      personagem: personagemNoBloco,
     })
     .loose()
     .superRefine(semCampoDeAceite),
@@ -1176,6 +1206,8 @@ function resolveTriagemAgente(proposed: TriagemAgenteProposed, base: { id: strin
     permissoes: [...(funil ? [TRIAGEM_PERMISSAO_FUNIL] : []), TRIAGEM_PERMISSAO_CONVERSA],
     instrucoesPreview: triagemInstrucoesPreview(proposed.instrucoes ?? agent?.instructions ?? TRIAGEM_TEMPLATE.instructions),
     avisos,
+    // Contrato 215 (D11): o personagem só no cartão que cria.
+    ...(proposed.acao === 'criar' && !existe ? personagemDoBloco(proposed.personagem, CHARACTER_DEFAULT.triagem) : {}),
     error: null,
   }
 }
@@ -1374,7 +1406,9 @@ async function resolveAtendimento(proposed: AtendimentoProposed, base: { id: str
   }
   const modo = chat ? (modoProposto(proposed.modo, resolver) ?? 'draft') : 'draft'
   const identificar = chat ? (proposed.identificar ?? false) : false
-  return { ...base, kind: 'atendimento-agente-criar', ...draft, chat, bind: chat !== null, avisos, atendidaPor, agentId: null, bound: false, modo, identificar, aceiteRiscoEm: null, error: null }
+  // Contrato 215 (D11): o personagem sugerido, ou o padrão do agente de atendimento.
+  const personagem = personagemDoBloco(proposed.personagem, CHARACTER_DEFAULT.atendimento)
+  return { ...base, kind: 'atendimento-agente-criar', ...draft, chat, bind: chat !== null, avisos, atendidaPor, agentId: null, bound: false, modo, identificar, aceiteRiscoEm: null, ...personagem, error: null }
 }
 
 /** A ação validada, com o que o app leu; `null` se ela não vale (o bloco fica como texto). */
@@ -1922,7 +1956,8 @@ export interface ChatActionsDeps {
   triagem?: {
     /** `motivo`: o das Automações (`pausado` com a tarefa ligada e sem a pausa automática é a pausa geral). */
     situacao: () => Promise<{ agent: Agent | null; task: ScheduledTask | null; motivo?: 'sem-agente' | 'pausado' | null | undefined }>
-    createFromTemplate: () => Promise<{ ok: true; agentId: string; taskId: string } | { ok: false; error: string }>
+    /** Contrato 215: com o personagem do cartão (padrão: o da triagem); `null` = sem personagem. */
+    createFromTemplate: (character?: CharacterId | null) => Promise<{ ok: true; agentId: string; taskId: string } | { ok: false; error: string }>
     saveAgent: (input: AgentInput) => Promise<AgentSaveResult>
     saveTask: (input: TaskInput) => Promise<TaskSaveResult>
     toggleTask: (input: { id: string; enabled: boolean }) => Promise<TaskToggleResult>
@@ -2122,7 +2157,9 @@ const tarefaRequestSchema = z.object({ ...refFields, campos: tarefaCamposSchema.
 const isTarefaAction = (action: ChatAction): action is ChatActionTarefa => (TAREFA_ACTION_KINDS as readonly string[]).includes(action.kind)
 /** Contrato 127: o erro do serviço das tarefas como o canal devolve (o limite é o `full` do lembrete). */
 const tarefaErro = (erro: string): 'full' | 'invalid' => (erro === 'limite' ? 'full' : 'invalid')
-const triagemRequestSchema = z.object(refFields).strict()
+/** Contrato 215 (N1): o personagem do clique, só da lista; fora dela o pedido é inválido e nada é criado. */
+const personagemDoPedido = z.enum(CHARACTER_IDS).nullable().optional()
+const triagemRequestSchema = z.object({ ...refFields, personagem: personagemDoPedido }).strict()
 const isTriagemAction = (action: ChatAction): action is ChatActionTriagem => (TRIAGEM_ACTION_KINDS as readonly string[]).includes(action.kind)
 const boardRequestSchema = z.object(refFields).strict()
 const pdfRequestSchema = z.object(refFields).strict()
@@ -2173,10 +2210,11 @@ const atendimentoRequestSchema = z
     modo: z.enum(ATENDIMENTO_MODES).optional(),
     identificar: z.boolean().optional(),
     aceiteRisco: z.literal(true).optional(),
+    personagem: personagemDoPedido,
   })
   .strict()
-/** Contrato 192: o pedido do clique sem a referência do cartão. */
-export type AtendimentoPedido = Pick<ChatActionAtendimentoRequest, 'campos' | 'bind' | 'modo' | 'identificar' | 'aceiteRisco'>
+/** Contrato 192: o pedido do clique sem a referência do cartão. Contrato 215: com o personagem (só no de criar). */
+export type AtendimentoPedido = Pick<ChatActionAtendimentoRequest, 'campos' | 'bind' | 'modo' | 'identificar' | 'aceiteRisco' | 'personagem'>
 
 /**
  * Contrato 192 (D4, D5): a regra do pedido por cartão (a tabela do D4). O clique que grava um atendimento leva `modo` e
@@ -2191,7 +2229,7 @@ export function checarPedidoAtendimento(
   let grava: boolean
   if (card.kind === 'atendimento-agente-criar') grava = (pedido.bind ?? card.bind) && card.chat !== null
   else {
-    if (pedido.campos !== undefined || pedido.bind !== undefined) return { ok: false }
+    if (pedido.campos !== undefined || pedido.bind !== undefined || pedido.personagem !== undefined) return { ok: false }
     grava = card.acao === 'ligar' || card.acao === 'trocar-agente' || card.acao === 'trocar-modo'
   }
   if (!grava) return pedido.modo === undefined && pedido.identificar === undefined && pedido.aceiteRisco === undefined ? { ok: true, grava: null } : { ok: false }
@@ -2918,8 +2956,10 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
 
         // `triagem-agente`: o estado de agora (o agente pode ter sido criado ou apagado depois da proposta).
         let { agent, task } = await triagem.situacao()
+        // Contrato 215 (D11): o personagem gravado no "Criar agente" fica no cartão feito.
+        let personagemGravado: Pick<ChatActionTriagemAgente, 'personagem' | 'personagemSugerido'> | null = null
         const done = (acao: ChatActionTriagemAgente['acao'], result: string = TRIAGEM_AGENTE_RESULT[acao]): Promise<ChatActionResult> =>
-          write(ref, (action) => (action.kind === 'triagem-agente' ? { ...action, acao, status: 'done', result, error: null } : null))
+          write(ref, (action) => (action.kind === 'triagem-agente' ? { ...action, ...personagemGravado, acao, status: 'done', result, error: null } : null))
         const { pedido } = current
         if (current.acao === 'pausar' || current.acao === 'retomar') {
           if (!agent || !task) return await failed(TRIAGEM_SEM_AGENTE_TEXT)
@@ -2932,10 +2972,16 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         }
         let acao: ChatActionTriagemAgente['acao'] = 'editar'
         if (current.acao === 'criar' && (!agent || !task)) {
-          const created = await triagem.createFromTemplate()
+          // Contrato 215 (D11): o do pedido quando veio, senão o do cartão, senão o da triagem; `null` = sem personagem. Nas
+          // outras ações o personagem do pedido é ignorado.
+          const personagem = parsed.data.personagem !== undefined ? parsed.data.personagem : current.personagem !== undefined ? current.personagem : CHARACTER_DEFAULT.triagem
+          // O personagem só vale para o agente criado agora; o "Triagem do WhatsApp" reaproveitado pelo nome fica como está.
+          const created = await triagem.createFromTemplate(personagem)
           if (!created.ok) return await failed(created.error)
           acao = 'criar'
           ;({ agent, task } = await triagem.situacao())
+          // O cartão feito mostra o personagem que o agente tem de fato.
+          personagemGravado = personagemDoCartao(current, agent?.character ?? null)
           if (pedido.instrucoes === null && pedido.esperaSeg === null && pedido.grupos === null) return await done(acao)
         }
         if (!agent || !task) return await failed(TRIAGEM_SEM_AGENTE_TEXT)
@@ -3031,7 +3077,10 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         const bind = grava !== null
         // O agente já criado num clique anterior não muda mais pelo cartão: só falta marcar a conversa. Contrato 192: o modo e
         // o "identificar" do clique ficam no cartão.
-        const fields: Partial<ChatActionAtendimentoCriar> = { ...(current.agentId ? {} : draft), bind, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}) }
+        // Contrato 215 (D11, N2): o personagem do pedido quando veio, senão o do cartão, senão o padrão; `null` = sem
+        // personagem. Só a aparência: nome, regras, tom, modo, "identificar" e aceite seguem o caminho de sempre.
+        const personagem = parsed.data.personagem !== undefined ? parsed.data.personagem : current.personagem !== undefined ? current.personagem : CHARACTER_DEFAULT.atendimento
+        const fields: Partial<ChatActionAtendimentoCriar> = { ...(current.agentId ? {} : { ...draft, ...personagemDoCartao(current, personagem) }), bind, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}) }
         const change = (patch: Partial<ChatActionAtendimentoCriar>): Promise<ChatActionResult> =>
           write(ref, (action) => (action.kind === 'atendimento-agente-criar' ? { ...action, ...fields, ...patch } : null), undefined, true)
         const failed = (error: string, patch: Partial<ChatActionAtendimentoCriar> = {}): Promise<ChatActionResult> => change({ ...patch, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) })
@@ -3047,7 +3096,7 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         }
         let agentId = current.agentId
         if (!agentId) {
-          const created = await atendimento.saveAgent({ id: null, name: draft.nome, instructions: draft.regras, tone: draft.tom, never: draft.nunca, model: draft.modelo })
+          const created = await atendimento.saveAgent({ id: null, name: draft.nome, instructions: draft.regras, tone: draft.tom, never: draft.nunca, model: draft.modelo, character: personagem })
           if (!created.ok) return await failed(atendimentoErrorText(created.error))
           agentId = created.agent.id
           atendimento.saved(created.state)

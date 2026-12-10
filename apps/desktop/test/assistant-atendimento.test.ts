@@ -88,6 +88,9 @@ const card = (patch: Partial<ChatActionAtendimentoCriar> = {}): ChatActionAtendi
   modo: 'draft',
   identificar: false,
   aceiteRiscoEm: null,
+  // Contrato 215: o cartão proposto nasce com o personagem (sem o campo no bloco, o padrão do agente de atendimento).
+  personagem: 'atendente',
+  personagemSugerido: false,
   error: null,
   ...patch,
 })
