@@ -115,3 +115,58 @@ outros grupos já usam (Ana Souza), em modo automático, e no fim desfaz tudo.
 
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar
 smoke. Não commitar.
+
+## Adendo 1 (10/12/2026, antes da implementação; nomes reais e o que as waves 3 e 4 deixaram para o smoke)
+
+**Nomes reais das telas (use estes; onde o corpo do contrato disser outro, vale este adendo).**
+
+- Painel da conversa: dica `data-atendimento-desde`; seção `data-atendimentos-conversa`; período
+  `data-atendimentos-periodo="hoje|7d|30d"` (com `aria-pressed`); lista `data-atendimentos-lista`;
+  item `data-atendimento-item="<desfecho>"`, com `data-atendimento-quando`, `-segunda`, `-terceira`
+  e `-antigo`; item clicado `data-atendimento-item-atual`; botão do item
+  `data-action="atendimentos-abrir"`; "Mostrar mais" `data-action="atendimentos-mais"`; vazio
+  `data-atendimentos-vazio="nunca|periodo"`; erro `data-notice="atendimentos-conversa-erro"`.
+  A conversa que nunca teve atendimento NÃO mostra o período nem os totais.
+- Histórico nas Automações: seção `data-atendimento-log`; tabela `data-atendimento-log-table`;
+  filtros `data-atendimento-log-filtro="pessoa|agente|desfecho"` (ativo:
+  `data-atendimento-log-filtro-ativo`; selects `#atendimento-log-pessoa`, `#atendimento-log-agente`,
+  `#atendimento-log-desfecho`); período `data-atendimento-log-periodo="hoje|7d|30d"`; "Limpar
+  filtros" `data-action="atendimento-log-limpar"`; linha `data-atendimento-log-row="<desfecho>"`
+  com `data-atendimento-log-chat`, `data-atendimento-log-motivo="<semResposta>"` (no `tr`),
+  `data-atendimento-log-antigo` e `data-atendimento-log-abrir="<id da mensagem>"` (só quando abre);
+  células `data-atendimento-log-cell="quando|pessoa|agente|desfecho|espera|tema|detalhe"`; vazio
+  `data-atendimento-log-empty="nenhum|filtros"`; corte `data-atendimento-log-corte`.
+- Peças: `data-atendimento-desfecho`, `data-atendimento-espera="sem|encerrada|correndo"`,
+  `data-atendimento-totais`. Mensagem realçada na conversa: `data-whatsapp-message-foco`.
+
+**Verificações a mais no grupo `atendimentosChecks` (o que os testes sem DOM não provam).**
+
+- CA5b `abrirDoPainel`: no painel da conversa, clicar no item do CA2
+  (`[data-action="atendimentos-abrir"]`) deixa esse item com `data-atendimento-item-atual` e põe na
+  conversa um elemento com `data-whatsapp-message-foco`.
+- CA5c `abrirPeloTeclado`: com o foco numa linha do histórico que tem `data-atendimento-log-abrir`,
+  a tecla Enter leva à rota do WhatsApp com a conversa aberta (pode ser a mesma linha do CA5, em
+  outra passada).
+- CA3b `cortada`: o agente responde em mais de uma parte e sai uma mensagem minha entre as partes.
+  Pelo canal, o atendimento `respondeu` dessa sequência vem com `cortado: 'dono'`. Se o roteiro do
+  smoke não conseguir produzir uma resposta em partes de forma estável, NÃO force: deixe esta
+  verificação de fora e diga isso no relatório e em `notas-release.md` ("não verificado no smoke").
+
+**Limites conhecidos a mais em `notas-release.md` (CA15).**
+
+- Atendimento que passou para você, que falhou ou cuja proposta está pendente continua "esperando
+  há…" até sair alguma mensagem sua na conversa (a pessoa de fato ainda está esperando).
+- Proposta descartada porque o atendimento da conversa foi desligado (ou o agente trocado) continua
+  aparecendo como proposta pendente.
+- No painel, fechar o painel Atendimento enquanto a conversa ainda está rolando até a mensagem
+  interrompe a rolagem.
+- "Você respondeu há pouco" x "pausada": depois de fechar e abrir o app, a pausa posta pela sua
+  resposta aparece como "pausada".
+
+**Prints e conferência.** O print `whatsapp-atendimentos-painel-*` tem de mostrar a lista com pelo
+menos dois itens (um respondido e um sem resposta com a espera correndo), o período e os totais, e
+não o estado vazio. Os prints do histórico mostram os totais e pelo menos três linhas.
+
+**Rodar o smoke.** Nesta wave o implementador é o único processo e PODE rodar o smoke para acertar
+o grupo novo, do jeito que `apps/desktop/scripts/gates.sh` roda (com `SMOKE_NO_SANDBOX=1` e
+`caffeinate -dimsu`), no máximo quatro vezes; o gate completo da coordenação continua valendo.
