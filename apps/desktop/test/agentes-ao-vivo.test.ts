@@ -1,6 +1,7 @@
 // Contrato 211 (agentes-personagem, CA1 a CA3): a visão pura do estado ao vivo dos agentes, com o relógio fixo em
 // 09/12/2026 (quarta) 11:00 em America/Sao_Paulo: estado, pose e textos de cada regra do D5 e o resumo de hoje.
 import { describe, expect, it } from 'vitest'
+import { ATENDIMENTO_MOTIVO_DETALHE } from '../src/shared/atendimento'
 import { quandoAtividade, visaoAtendimento, visaoAutomacao, type FatosAtendimento, type FatosAutomacao } from '../src/shared/agentes-ao-vivo'
 
 const FUSO = 'America/Sao_Paulo'
@@ -97,6 +98,15 @@ describe('visaoAtendimento (CA2)', () => {
   it('passou a conversa: Passou para você, com o motivo; sem nome, o número', () => {
     expect(visao({ passadas: [{ chatId: MARINA, em: iso(sp(9, 10, 50)), motivo: 'pediu pagamento' }] })).toMatchObject({ estado: 'chamando', pose: 'chamando', rotulo: 'Passou para você', detalhe: 'atendendo 2 conversas', ultima: 'Marina Alves pediu pagamento' })
     expect(visao({ passadas: [{ chatId: '5511999990000@s.whatsapp.net', em: iso(sp(9, 10, 50)), motivo: null }] }).ultima).toBe('5511999990000 há 10 min')
+  })
+
+  it('contrato 212 (adendo 1, A3): motivo de limite ou silêncio vira "<conversa> · <motivo curto>"', () => {
+    const com = (motivo: string): string => visao({ passadas: [{ chatId: MARINA, em: iso(sp(9, 10, 50)), motivo }] }).ultima
+    expect(com(ATENDIMENTO_MOTIVO_DETALHE.dia)).toBe('Marina Alves · Limite do dia atingido')
+    expect(com(ATENDIMENTO_MOTIVO_DETALHE['conversa-hora'])).toBe('Marina Alves · Limite da conversa na hora')
+    expect(com(ATENDIMENTO_MOTIVO_DETALHE['geral-hora'])).toBe('Marina Alves · Limite geral da hora')
+    expect(com(ATENDIMENTO_MOTIVO_DETALHE.silencio)).toBe('Marina Alves · Horário de silêncio')
+    expect(com('pediu pagamento')).toBe('Marina Alves pediu pagamento')
   })
 
   it('nenhuma conversa ligada: Parado', () => {

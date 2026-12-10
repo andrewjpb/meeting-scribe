@@ -1,12 +1,15 @@
 // Aba "Atendimento" das Automações (contrato 142): os agentes que respondem as conversas do WhatsApp, em cartões com
 // "Editar", "Duplicar" (salva a cópia na hora) e "Excluir" (confirma na própria linha), e o histórico abaixo. O
 // formulário abre no lugar da lista. A conversa em que cada agente atua é marcada na tela do WhatsApp (contrato 143).
-import { Bot, Copy, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
+// Contrato 212: cada agente num cartão ao vivo (`CartaoAgente`), com o personagem, o estado e o resumo de hoje.
+import { Copy, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { AtendimentoAgent, AtendimentoAgentInput, AtendimentoBinding } from '@shared/atendimento'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
 import { Note } from '../../design/Note'
+import { useAoVivo, useAoVivoTicker, useVisaoAtendimento } from '../agents/aoVivoStore'
+import { CartaoAgente } from '../agents/CartaoAgente'
 import { QUIET_BUTTON } from '../chat/ChatMessages'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
 import { AtendimentoAgentForm, blankAtendimentoAgent } from './AtendimentoAgentForm'
@@ -17,7 +20,23 @@ import { agentUsage, ATENDIMENTO_MODEL_LABELS, duplicateName } from './format'
 /** Agente em edição: `null` é a lista. */
 type Editing = { input: AtendimentoAgentInput } | null
 
-const toInput = ({ id, name, instructions, tone, never, model }: AtendimentoAgent): AtendimentoAgentInput => ({ id, name, instructions, tone, never, model })
+/** O pedido de salvar a partir do agente; leva o personagem e o modelo de origem quando existem (contrato 212). */
+export const toInput = ({ id, name, instructions, tone, never, model, character, fromTemplate }: AtendimentoAgent): AtendimentoAgentInput => ({
+  id,
+  name,
+  instructions,
+  tone,
+  never,
+  model,
+  ...(character ? { character } : {}),
+  ...(fromTemplate ? { fromTemplate } : {}),
+})
+
+/** A cópia de um agente: o mesmo personagem, sem o modelo de origem (a cópia não é o agente pronto). */
+export const duplicateInput = (agent: AtendimentoAgent, name: string): AtendimentoAgentInput => {
+  const { fromTemplate: _origem, ...fields } = toInput(agent)
+  return { ...fields, id: null, name }
+}
 
 export function AtendimentoTab() {
   const loaded = useAtendimento((state) => state.loaded)
@@ -25,8 +44,10 @@ export function AtendimentoTab() {
   const state = useAtendimento((state) => state.state)
   const chatsLoaded = useWhatsApp((state) => state.chats !== null)
   const [editing, setEditing] = useState<Editing>(null)
+  useAoVivoTicker()
 
   useEffect(() => {
+    void useAoVivo.getState().carregar()
     void useAtendimento.getState().load()
     void useAtendimento.getState().loadLog()
   }, [])
@@ -82,7 +103,7 @@ function AgentCard({ agent, agents, bindings, onEdit }: { agent: AtendimentoAgen
       agent.name,
       agents.map((item) => item.name),
     )
-    const result = await useAtendimento.getState().saveAgent({ ...toInput(agent), id: null, name })
+    const result = await useAtendimento.getState().saveAgent(duplicateInput(agent, name))
     setBusy(false)
     if (!result.ok) setFailure(result.reason)
   }
@@ -95,30 +116,32 @@ function AgentCard({ agent, agents, bindings, onEdit }: { agent: AtendimentoAgen
     if (!result.ok) setFailure(result.reason)
   }
   const firstLine = agent.instructions.split('\n').find((line) => line.trim() !== '') ?? ''
+  const chats = useWhatsApp((state) => state.chats)
+  const visao = useVisaoAtendimento(agent.id, chats)
 
   return (
-    <li data-atendimento-agent={agent.id} data-atendimento-agent-name={agent.name} className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-line-strong bg-bg-raised p-3">
-      <div className="flex items-start gap-2.5">
-        <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-line bg-bg-sunken text-text-muted">
-          <Icon icon={Bot} />
-        </span>
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <h3 className="truncate text-13 font-semibold text-title">{agent.name}</h3>
-          {firstLine && <p className="line-clamp-2 text-12 text-text-muted">{firstLine.trim()}</p>}
-        </div>
-      </div>
-      <p className="flex flex-wrap gap-x-2 text-12 text-text-faint">
-        <span>{ATENDIMENTO_MODEL_LABELS[agent.model]}</span>
-        <span aria-hidden="true">·</span>
-        <span data-atendimento-agent-usage>{agentUsage(agent.id, bindings)}</span>
-      </p>
-      {failure && (
-        <Note id="atendimento-agent-error" icon={TriangleAlert} role="alert">
-          {failure}
-        </Note>
-      )}
-      <div className="-ml-2 mt-auto flex flex-wrap items-center gap-1">
-        {confirming ? (
+    <CartaoAgente
+      dataAttrs={{ 'data-atendimento-agent': agent.id, 'data-atendimento-agent-name': agent.name }}
+      avatar={{ character: agent.character, fallback: { kind: 'atendimento' } }}
+      nome={agent.name}
+      linha={firstLine.trim()}
+      visao={visao}
+      // O `agentUsage` já traz o modo quando todas as conversas têm o mesmo ("1 conversa · Rascunho"); o smoke lê o texto.
+      meta={[
+        <span key="modelo">{ATENDIMENTO_MODEL_LABELS[agent.model]}</span>,
+        <span key="uso" data-atendimento-agent-usage>
+          {agentUsage(agent.id, bindings)}
+        </span>,
+      ]}
+      aviso={
+        failure && (
+          <Note id="atendimento-agent-error" icon={TriangleAlert} role="alert">
+            {failure}
+          </Note>
+        )
+      }
+      acoes={
+        confirming ? (
           <>
             <span className="px-2 text-12 text-text-muted">Excluir este agente? As conversas que ele atende ficam desligadas.</span>
             <button type="button" data-action="atendimento-agent-delete-confirm" onClick={() => void remove()} disabled={busy} className={`${QUIET_BUTTON} text-rec`}>
@@ -143,8 +166,8 @@ function AgentCard({ agent, agents, bindings, onEdit }: { agent: AtendimentoAgen
               Excluir
             </button>
           </>
-        )}
-      </div>
-    </li>
+        )
+      }
+    />
   )
 }
