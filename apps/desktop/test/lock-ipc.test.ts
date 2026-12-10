@@ -449,6 +449,18 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
     expect(calls).toEqual(['scribe:atendimento-resume'])
   })
 
+  it('contrato 228 (CA14): a lista dos atendimentos é recusada bloqueado, antes do handler, como os outros do atendimento', async () => {
+    locked = true
+    expect(INVOKE_CHANNELS).toContain('scribe:atendimentos-list')
+    expect(WHEN_LOCKED['scribe:atendimentos-list']).toBe('refused')
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(289)
+    await expect(invoke('scribe:atendimentos-list')).rejects.toThrow(/^locked$/)
+    expect(calls).toEqual([])
+    locked = false
+    await expect(invoke('scribe:atendimentos-list')).resolves.toBe('resposta')
+    expect(calls).toEqual(['scribe:atendimentos-list'])
+  })
+
   it('contrato 211 (CA6): o estado ao vivo dos agentes é recusado bloqueado, antes do handler; o aviso está declarado', async () => {
     locked = true
     expect(INVOKE_CHANNELS).toContain('scribe:agents-live')
@@ -463,7 +475,7 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
 
   it('contrato 216 (CA9): o estado e o fechar da faixa dos agentes prontos são recusados bloqueado, antes do handler', async () => {
     const canais = ['scribe:agentes-prontos-estado', 'scribe:agentes-prontos-faixa-fechar'] as const
-    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(288)
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(289)
     locked = true
     for (const channel of canais) {
       expect(INVOKE_CHANNELS).toContain(channel)
@@ -477,7 +489,7 @@ describe('canais com o app bloqueado (contrato 22, CA4)', () => {
   })
 
   it('contrato 225 (CA7): fechar a faixa da recuperação e o estado são recusados bloqueado, e o marcador não muda', async () => {
-    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(288)
+    expect(INVOKE_CHANNELS.filter((channel) => WHEN_LOCKED[channel] === 'refused')).toHaveLength(289)
     expect(INVOKE_CHANNELS).toContain('scribe:recuperacao-estado')
     expect(INVOKE_CHANNELS).toContain('scribe:recuperacao-faixa-fechar')
     expect(WHEN_LOCKED['scribe:recuperacao-estado']).toBe('refused')

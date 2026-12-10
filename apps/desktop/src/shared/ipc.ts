@@ -59,6 +59,8 @@ import type {
   AtendimentoResult,
   AtendimentoRuntime,
   AtendimentoState,
+  AtendimentosListRequest,
+  AtendimentosListResult,
 } from './atendimento'
 // fim 138
 // 161: triagem
@@ -808,6 +810,10 @@ export interface InvokeChannels {
   /** O histórico, do mais recente para o mais antigo. */
   'scribe:atendimento-log-list': { request: AtendimentoLogListRequest; response: AtendimentoLogListResult }
   // fim 138
+  // 228: registro dos atendimentos
+  /** Contrato 228: os atendimentos, do mais novo para o mais velho, com o total e os totais de todo o filtro. */
+  'scribe:atendimentos-list': { request: AtendimentosListRequest | undefined; response: AtendimentosListResult }
+  // fim 228
   // 141: atendimento
   /** Contrato 141: por conversa, a resposta agendada, a proposta do modo rascunho e a passagem para o dono (só memória). */
   'scribe:atendimento-runtime': { request: undefined; response: AtendimentoRuntime }
@@ -1376,6 +1382,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:atendimento-risk-accept': true,
   'scribe:atendimento-log-list': true,
   // fim 138
+  // 228: registro dos atendimentos
+  'scribe:atendimentos-list': true,
+  // fim 228
   // 141: atendimento
   'scribe:atendimento-runtime': true,
   'scribe:atendimento-agent-test': true,
@@ -1898,6 +1907,9 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:atendimento-risk-accept': 'refused',
   'scribe:atendimento-log-list': 'refused',
   // fim 138
+  // 228: registro dos atendimentos
+  'scribe:atendimentos-list': 'refused',
+  // fim 228
   // 141: atendimento (recusados; o serviço continua respondendo com o app bloqueado)
   'scribe:atendimento-runtime': 'refused',
   'scribe:atendimento-agent-test': 'refused',
