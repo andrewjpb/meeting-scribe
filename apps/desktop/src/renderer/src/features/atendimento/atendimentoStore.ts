@@ -3,6 +3,7 @@
 // devolveu. Toda mutação devolve o estado inteiro, que substitui o daqui sem nova leitura. O envio da proposta não
 // passa por aqui: sai direto do clique, pelo `atendimentoDraftSend` do preload (contrato 143). Contrato 154: o agente e o
 // atendimento criados pelo cartão do Assistente chegam pelo aviso `scribe:atendimento-state-changed`, que relê tudo.
+// Contrato 232: os atendimentos (um por sequência de mensagens do contato) com os totais, lidos com os filtros da tela.
 import { create } from 'zustand'
 import {
   ATENDIMENTO_LOG_LIST_DEFAULT,
@@ -12,14 +13,32 @@ import {
   type AtendimentoBinding,
   type AtendimentoBindingInput,
   type AtendimentoDecision,
+  type AtendimentoDesfecho,
   type AtendimentoError,
+  type AtendimentoListado,
   type AtendimentoLogEntry,
   type AtendimentoRuntime,
   type AtendimentoState,
+  type AtendimentosListRequest,
+  type AtendimentosPeriodo,
+  type AtendimentosTotais,
 } from '@shared/atendimento'
 import { rereadWhenUnlocked } from '../../app/lockStore'
 
 type Failure = { ok: false; reason: string }
+
+/** Contrato 232: os filtros da lista dos atendimentos; o período sempre existe. */
+export interface AtendimentosFiltros {
+  chatId?: string
+  agentId?: string
+  desfecho?: AtendimentoDesfecho
+  periodo: AtendimentosPeriodo
+}
+
+/** O que muda nos filtros; `undefined` num campo tira esse filtro (o período só troca, nunca sai). */
+export type AtendimentosFiltrosParcial = { [K in keyof AtendimentosFiltros]?: AtendimentosFiltros[K] | undefined }
+
+export const ATENDIMENTOS_FILTROS_INICIAIS: AtendimentosFiltros = { periodo: '7d' }
 
 interface AtendimentoStoreState {
   loaded: boolean
@@ -32,6 +51,13 @@ interface AtendimentoStoreState {
   logChatId: string | null
   /** Contrato 219: a conversa com o "Retomar agora" em curso (`null`: nenhuma). */
   resuming: string | null
+  /** Contrato 232: os atendimentos dos filtros, do mais recente para o mais antigo, como o main devolveu. */
+  atendimentos: AtendimentoListado[]
+  /** Quantos atendimentos os filtros acham (a lista pode vir cortada). */
+  atendimentosTotal: number
+  /** Os totais dos filtros (`null`: ainda não leu). */
+  totais: AtendimentosTotais | null
+  filtros: AtendimentosFiltros
   load: () => Promise<void>
   loadRuntime: () => Promise<void>
   /** Sem argumento, usa o filtro guardado. */
@@ -47,7 +73,14 @@ interface AtendimentoStoreState {
   resume: (chatId: string) => Promise<{ ok: true } | Failure>
   acceptRisk: () => Promise<{ ok: true } | Failure>
   discardDraft: (chatId: string) => Promise<{ ok: boolean }>
+  /** Contrato 219 e 232: guarda a conversa do histórico, que vira também o filtro dos atendimentos, e relê os dois. */
   setLogChatId: (chatId: string | null) => Promise<void>
+  /** Lê os atendimentos com os filtros atuais; a resposta de um pedido mais antigo que outro não vale. */
+  loadAtendimentos: () => Promise<void>
+  /** Junta com os filtros atuais e relê. */
+  setFiltros: (parcial: AtendimentosFiltrosParcial) => Promise<void>
+  /** Volta ao período de 7 dias sem filtro e relê. */
+  limparFiltros: () => Promise<void>
 }
 
 const LOAD_FAILURE = 'Não foi possível ler os atendimentos.'
@@ -76,6 +109,8 @@ let reread: (() => void) | null = null
 /** Leituras seguidas viram uma só (os avisos de mudança chegam em rajada). */
 let loading: Promise<void> | null = null
 let again = false
+/** O número do último pedido dos atendimentos: só a resposta dele grava. */
+let atendimentosPedido = 0
 
 /**
  * Uma vez só: a cada mudança no serviço, relê o que ele sabe agora das conversas; a cada gravação fora desta tela (o
@@ -115,6 +150,10 @@ export const useAtendimento = create<AtendimentoStoreState>()((set, get) => ({
   log: [],
   logChatId: null,
   resuming: null,
+  atendimentos: [],
+  atendimentosTotal: 0,
+  totais: null,
+  filtros: ATENDIMENTOS_FILTROS_INICIAIS,
 
   load: async () => {
     listen()
@@ -213,7 +252,51 @@ export const useAtendimento = create<AtendimentoStoreState>()((set, get) => ({
   },
 
   setLogChatId: async (chatId) => {
-    set({ logChatId: chatId })
-    await get().loadLog(chatId)
+    const filtros: AtendimentosFiltros = { ...get().filtros }
+    if (chatId) filtros.chatId = chatId
+    else delete filtros.chatId
+    set({ logChatId: chatId, filtros })
+    await Promise.all([get().loadAtendimentos(), get().loadLog(chatId)])
+  },
+
+  loadAtendimentos: async () => {
+    const pedido = ++atendimentosPedido
+    const { chatId, agentId, desfecho, periodo } = get().filtros
+    const request: AtendimentosListRequest = { periodo }
+    if (chatId !== undefined) request.chatId = chatId
+    if (agentId !== undefined) request.agentId = agentId
+    if (desfecho !== undefined) request.desfecho = desfecho
+    try {
+      const result = await window.__scribeApi.invoke('scribe:atendimentos-list', request)
+      if (pedido !== atendimentosPedido) return
+      // Uma resposta sem a lista vale como lista vazia, nunca `undefined` no estado.
+      if (result.ok) set({ atendimentos: Array.isArray(result.atendimentos) ? result.atendimentos : [], atendimentosTotal: result.total, totais: result.totais })
+    } catch {
+      // Bloqueado: a lista fica como estava, como no histórico.
+    }
+  },
+
+  setFiltros: async (parcial) => {
+    const filtros: AtendimentosFiltros = { ...get().filtros }
+    if ('chatId' in parcial) {
+      if (parcial.chatId === undefined) delete filtros.chatId
+      else filtros.chatId = parcial.chatId
+    }
+    if ('agentId' in parcial) {
+      if (parcial.agentId === undefined) delete filtros.agentId
+      else filtros.agentId = parcial.agentId
+    }
+    if ('desfecho' in parcial) {
+      if (parcial.desfecho === undefined) delete filtros.desfecho
+      else filtros.desfecho = parcial.desfecho
+    }
+    if (parcial.periodo !== undefined) filtros.periodo = parcial.periodo
+    set({ filtros })
+    await get().loadAtendimentos()
+  },
+
+  limparFiltros: async () => {
+    set({ filtros: ATENDIMENTOS_FILTROS_INICIAIS })
+    await get().loadAtendimentos()
   },
 }))
