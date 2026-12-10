@@ -19,7 +19,7 @@ de função, símbolo ou atributo `data-*`, nunca por número de linha.
 **Ponto de partida.** Entram antes desta frente, nesta ordem: a 0.30.0 com o contrato 219 (feature `atendimento-retomar`:
 o botão "Retomar agora" no aviso de pausa do `AtendimentoPanel.tsx`, o canal `scribe:atendimento-resume`, o método
 `resume(chatId)` do serviço do atendimento e a ação de histórico `'resumed'`) e a 0.31.0 (`whatsapp-ritmo`, contratos 202 a
-208, plan em `docs/specs/whatsapp-ritmo/plan.md`, commit `81aa228`). A 0.31.0 mexe em `AtendimentoPanel.tsx`, `status.ts`,
+208, plan em `docs/specs/_archive/whatsapp-ritmo/plan.md`, commit `81aa228`). A 0.31.0 mexe em `AtendimentoPanel.tsx`, `status.ts`,
 `format.ts`, `AtendimentoLog.tsx`, `AtendimentoRisk.tsx`, `AtendimentoCards.tsx`, `atendimentoCard.ts`,
 `whatsapp/atendimento/{store,scheduler,service}.ts` (e o `ritmo.ts` novo), `shared/atendimento*.ts`, `shared/assistant.ts`,
 `chat/{actions,store}.ts`, `claude-cli/chat.ts`, `ipc.ts`, `index.ts` e `smoke.ts`. O que ela deixa e este plan usa: o

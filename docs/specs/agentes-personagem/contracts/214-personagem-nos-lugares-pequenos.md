@@ -6,7 +6,7 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Pré-condições
 - 209 e 210 mesclados (`AgentAvatar`, `character` nos dois tipos).
-- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
+- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/_archive/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
 - A 0.31.0 refez o painel ("Usar o ritmo padrão", segundos, a caixa do risco) e a 0.30.0 pôs o "Retomar agora" no aviso de pausa: o avatar entra só no campo "Agente", sem mexer nesses blocos.
 - Antes de começar: `grep -n "data-atendimento-badge\|data-atendimento-chip\|data-run-\|data-task-\|atendimento-panel" src/main/smoke.ts` e relate; os atributos e os `title` de hoje ficam.
 - Leia: `features/atendimento/AtendimentoBadge.tsx` (`useAtendimentoBadge`, `AtendimentoBadge`, `AtendimentoChip`, `toneClass`, `KIND_ICONS`), `features/atendimento/AtendimentoPanel.tsx` (o campo "Agente" com o `Select`), `features/schedules/RunsTab.tsx` (a coluna "Agente", `run.agentName`), `features/schedules/SchedulesTab.tsx` (`TaskRow`, `agentName`), `features/chat/AtendimentoCards.tsx` (onde aparece o nome do agente no cartão "Atendimento da conversa": o hoje e o depois), `features/agents/automationsStore.ts` (`agents`), `features/atendimento/atendimentoStore.ts` (`state.agents`).

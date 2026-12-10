@@ -6,7 +6,7 @@ import { Select } from '../../design/Field'
 import { Icon } from '../../design/Icon'
 import { useWhatsApp } from '../whatsapp/whatsappStore'
 import { useAtendimento } from './atendimentoStore'
-import { chatLabel, logActionLabel, logDetail, logWhen } from './format'
+import { chatLabel, logActionLabelDe, logDetail, logRows, logWhen } from './format'
 
 const ACTION_ICONS: Readonly<Record<AtendimentoLogAction, LucideIcon>> = {
   sent: Send,
@@ -20,10 +20,12 @@ const ACTION_ICONS: Readonly<Record<AtendimentoLogAction, LucideIcon>> = {
   'out-of-hours': Moon,
   failed: TriangleAlert,
   resumed: Play,
+  'sent-part': Send,
 }
 
 export function AtendimentoLog() {
-  const log = useAtendimento((state) => state.log)
+  // Contrato 220: as linhas `sent-part` não aparecem; a resposta dividida fica na linha `sent`.
+  const log = logRows(useAtendimento((state) => state.log))
   const logChatId = useAtendimento((state) => state.logChatId)
   const agents = useAtendimento((state) => state.state?.agents)
   const bindings = useAtendimento((state) => state.state?.bindings)
@@ -68,10 +70,13 @@ export function AtendimentoLog() {
                 <td className={`py-1.5 pr-4 font-medium ${entry.action === 'handed-off' ? 'text-accent' : entry.action === 'failed' ? 'text-rec' : 'text-title'}`}>
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                     <Icon icon={ACTION_ICONS[entry.action]} className="shrink-0 text-text-muted" />
-                    {logActionLabel(entry.action)}
+                    {logActionLabelDe(entry)}
                   </span>
                 </td>
-                <td className="py-1.5 text-text-muted">{logDetail(entry)}</td>
+                {/* Contrato 206: o Detalhe que vem do `motivo` fica em --text (mockup 08). */}
+                <td {...(entry.motivo ? { 'data-atendimento-log-motivo': entry.motivo } : {})} className={`py-1.5 ${entry.motivo ? 'text-text' : 'text-text-muted'}`}>
+                  {logDetail(entry)}
+                </td>
               </tr>
             ))}
           </tbody>

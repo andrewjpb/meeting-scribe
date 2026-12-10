@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseSettings, parseSettingsPatch } from '../src/main/settings/schema'
 import { createFileSettingsStore, SETTINGS_FILE } from '../src/main/settings/store'
-import { applySettingsPatch, DEFAULT_SETTINGS, type AppSettings } from '../src/shared/settings-defaults'
+import { applySettingsPatch, DEFAULT_SETTINGS, SETTINGS_MAIN_ONLY_KEYS, settingsSemCamposDoMain, type AppSettings } from '../src/shared/settings-defaults'
 import { settingsIndex } from '../src/shared/settings-index'
+import { WHATSAPP_RITMO_DEFAULTS } from '../src/shared/whatsapp-ritmo'
+import { parseWhatsAppRitmoSave } from '../src/shared/whatsapp-ritmo-schema'
 
 describe('esquema de configurações (CA1)', () => {
   it('padrões de N5', () => {
@@ -74,6 +76,7 @@ describe('esquema de configurações (CA1)', () => {
       // 182: boards
       boardsUltimoAberto: null,
       // fim 182
+      whatsappRitmo: { preset: 'natural', minSeconds: 120, maxSeconds: 300, markRead: true, split: true, maxPerHour: 30, maxPerDay: 80, quiet: { enabled: false, start: '22:00', end: '07:00' } },
     })
     expect(parseSettings(undefined)).toEqual(DEFAULT_SETTINGS)
     expect(parseSettings({})).toEqual(DEFAULT_SETTINGS)
@@ -157,6 +160,7 @@ describe('esquema de configurações (CA1)', () => {
       // 182: boards
       boardsUltimoAberto: '0b6f2c1e-3a4d-4c5b-8e9f-0a1b2c3d4e5f',
       // fim 182
+      whatsappRitmo: { preset: 'personalizado', minSeconds: 45, maxSeconds: 180, markRead: false, split: false, maxPerHour: 12, maxPerDay: 40, quiet: { enabled: true, start: '21:30', end: '08:00' } },
     }
     expect(parseSettings(saved)).toEqual(saved)
     // 73: comentários
@@ -203,7 +207,7 @@ describe('esquema de configurações (CA1)', () => {
   it('Claude CLI (contrato 05, CA1): motor, modelo e caminho com padrão próprio cada um', () => {
     // `settings.json` do contrato 04, sem os campos novos: carrega com os padrões deles e mantém o resto.
     const old = { translationEnabled: false, translationModel: 'gpt-oss-120b', sourceLanguage: 'es', targetLanguage: 'ja', echoCancellation: true, theme: 'dark', micDeviceId: null }
-    expect(parseSettings(old)).toEqual({ ...old, removeEcho: true, translationEngine: 'assemblyai', claudeModel: 'haiku', chatModel: 'sonnet', claudePath: null, claudeTransport: 'acp', agentProfile: 'claude', saveToFolder: true, audioFolder: null, summarizeOnStop: true, liveCards: false, whatsappInsights: true, whatsappAutoCorrect: false, whatsappNotifications: true, whatsappNotifyGroups: true, whatsappTypingSignal: false, whatsappTriagem: true, identifySpeakers: false, meetSpeakers: true, meetingPrompt: true, navegadorPlugin: false, brandName: null, brandSubtitle: null, brandLogo: null, autoCheckUpdates: true, lockUseTouchId: false, lockAfterMinutes: 0, lockOnSystemLock: true, lockOnLaunch: false, saveToDrive: true, closeBehavior: 'tray', openAtLogin: false, scheduledRunsDailyLimit: 50, calendarAlerts: true, calendarLeadMinutes: 5, calendarNotRecordingAlert: true, calendarIds: { google: null, microsoft: null }, emailPollMinutes: 5, emailNotifications: true, emailCollapsed: [], emailFoldersCollapsed: [], emailRecentFolders: {}, inviteCalendarId: null, inviteAddOnAccept: true, inviteSuggest: false, claudeConnectors: {}, redesPollMinutes: 5, funil: { detectarNasReunioes: true, diasEsfriar: 7, avisarEsfriadas: true }, tarefas: { horaLembrete: '09:00', lembrarNoPrazo: true, avisoDiario: true, sugerirDasReunioes: true }, inicio: { telaInicial: 'inicio', blocos: { agenda: true, tarefas: true, pendencias: true, ultimaReuniao: true, automacoes: true } }, emailDashboard: { enabled: true, model: 'haiku' }, assistant: { media: true, folders: [] }, boardsUltimoAberto: null })
+    expect(parseSettings(old)).toEqual({ ...old, removeEcho: true, translationEngine: 'assemblyai', claudeModel: 'haiku', chatModel: 'sonnet', claudePath: null, claudeTransport: 'acp', agentProfile: 'claude', saveToFolder: true, audioFolder: null, summarizeOnStop: true, liveCards: false, whatsappInsights: true, whatsappAutoCorrect: false, whatsappNotifications: true, whatsappNotifyGroups: true, whatsappTypingSignal: false, whatsappTriagem: true, identifySpeakers: false, meetSpeakers: true, meetingPrompt: true, navegadorPlugin: false, brandName: null, brandSubtitle: null, brandLogo: null, autoCheckUpdates: true, lockUseTouchId: false, lockAfterMinutes: 0, lockOnSystemLock: true, lockOnLaunch: false, saveToDrive: true, closeBehavior: 'tray', openAtLogin: false, scheduledRunsDailyLimit: 50, calendarAlerts: true, calendarLeadMinutes: 5, calendarNotRecordingAlert: true, calendarIds: { google: null, microsoft: null }, emailPollMinutes: 5, emailNotifications: true, emailCollapsed: [], emailFoldersCollapsed: [], emailRecentFolders: {}, inviteCalendarId: null, inviteAddOnAccept: true, inviteSuggest: false, claudeConnectors: {}, redesPollMinutes: 5, funil: { detectarNasReunioes: true, diasEsfriar: 7, avisarEsfriadas: true }, tarefas: { horaLembrete: '09:00', lembrarNoPrazo: true, avisoDiario: true, sugerirDasReunioes: true }, inicio: { telaInicial: 'inicio', blocos: { agenda: true, tarefas: true, pendencias: true, ultimaReuniao: true, automacoes: true } }, emailDashboard: { enabled: true, model: 'haiku' }, assistant: { media: true, folders: [] }, boardsUltimoAberto: null, whatsappRitmo: { preset: 'natural', minSeconds: 120, maxSeconds: 300, markRead: true, split: true, maxPerHour: 30, maxPerDay: 80, quiet: { enabled: false, start: '22:00', end: '07:00' } } })
     expect(parseSettings({ translationEngine: 'claude-cli', claudeModel: 'sonnet' })).toMatchObject({ translationEngine: 'claude-cli', claudeModel: 'sonnet' })
     // Fora da lista cai no padrão: só `haiku` e `sonnet`, só os dois motores.
     expect(parseSettings({ translationEngine: 'openai' }).translationEngine).toBe('assemblyai')
@@ -571,6 +575,20 @@ describe('esquema de configurações (CA1)', () => {
     expect(() => parseSettingsPatch({ boardsUltimoAberto: 'x'.repeat(65), theme: 'dark' })).toThrow()
   })
 
+  it('ritmo do WhatsApp no arquivo (contrato 202, CA4): arquivo de antes ganha o padrão; campo inválido volta ao padrão dele sem levar os outros', () => {
+    const antigo = parseSettings({ theme: 'dark', whatsappTriagem: false })
+    expect(antigo.whatsappRitmo).toEqual(WHATSAPP_RITMO_DEFAULTS)
+    expect(antigo).toEqual({ ...DEFAULT_SETTINGS, theme: 'dark', whatsappTriagem: false })
+    const gravado = { preset: 'personalizado', minSeconds: 45, maxSeconds: 180, markRead: false, split: false, maxPerHour: 12, maxPerDay: 40, quiet: { enabled: true, start: '21:30', end: '08:00' } }
+    expect(parseSettings({ whatsappRitmo: { ...gravado, maxPerDay: 1000, markRead: 'sim' } }).whatsappRitmo).toEqual({ ...gravado, maxPerDay: 80, markRead: true })
+    expect(parseSettings({ whatsappRitmo: 'rápido' }).whatsappRitmo).toEqual(WHATSAPP_RITMO_DEFAULTS)
+    // Num ritmo pronto, o atraso é o da tabela; máximo abaixo do mínimo sobe até o mínimo (ritmoEfetivo).
+    expect(parseSettings({ whatsappRitmo: { ...gravado, preset: 'calmo' } }).whatsappRitmo).toMatchObject({ preset: 'calmo', minSeconds: 300, maxSeconds: 900 })
+    expect(parseSettings({ whatsappRitmo: { ...gravado, minSeconds: 600, maxSeconds: 300 } }).whatsappRitmo).toMatchObject({ minSeconds: 600, maxSeconds: 600 })
+    // Pelo renderer, nunca: o patch estrito recusa o campo.
+    expect(() => parseSettingsPatch({ whatsappRitmo: gravado })).toThrow()
+  })
+
   it('Triagem do WhatsApp (contrato 159, CA8): padrão ligado; arquivo de antes ganha o padrão; lixo volta ao padrão; pelo renderer, booleano estrito', () => {
     expect(DEFAULT_SETTINGS.whatsappTriagem).toBe(true)
     const old: Record<string, unknown> = { ...DEFAULT_SETTINGS }
@@ -790,6 +808,48 @@ describe('store de configurações (CA2)', () => {
     // Arquivo sem a lista (de antes do 165): vazia.
     writeFileSync(join(dir, SETTINGS_FILE), JSON.stringify({ version: 1, settings: { assistant: { media: true } } }))
     expect((await createFileSettingsStore({ dir }).get()).assistant).toEqual({ media: true, folders: [] })
+  })
+
+  it('ritmo do WhatsApp (contrato 202, CA4 e CA7): o update recusa o campo; só setWhatsAppRitmo grava, com a tabela num ritmo pronto', async () => {
+    const changes: AppSettings[] = []
+    const store = createFileSettingsStore({ dir, onChange: (next) => void changes.push(next) })
+    await store.update({ theme: 'dark' })
+    const before = readFileSync(join(dir, SETTINGS_FILE), 'utf8')
+    const proprio = { preset: 'personalizado' as const, minSeconds: 45, maxSeconds: 180, markRead: false, split: true, maxPerHour: 12, maxPerDay: 40, quiet: { enabled: true, start: '22:00', end: '07:00' } }
+    await expect(store.update({ whatsappRitmo: proprio } as never)).rejects.toThrow()
+    expect(readFileSync(join(dir, SETTINGS_FILE), 'utf8')).toBe(before)
+    expect((await store.get()).whatsappRitmo).toEqual(WHATSAPP_RITMO_DEFAULTS)
+
+    // Pedido fora dos limites: o canal devolve `invalid` (parse nulo) e a gravação direta lança, sem mudar o arquivo.
+    expect(parseWhatsAppRitmoSave({ ...proprio, maxPerHour: 61 })).toBeNull()
+    await expect(store.setWhatsAppRitmo({ ...proprio, maxPerHour: 61 })).rejects.toThrow()
+    expect(readFileSync(join(dir, SETTINGS_FILE), 'utf8')).toBe(before)
+    expect(changes).toHaveLength(1)
+
+    const gravado = await store.setWhatsAppRitmo(proprio)
+    expect(gravado.whatsappRitmo).toEqual(proprio)
+    expect(gravado.theme).toBe('dark')
+    expect(onDisk().settings.whatsappRitmo).toEqual(proprio)
+    expect(changes.at(-1)?.whatsappRitmo).toEqual(proprio)
+    expect((await createFileSettingsStore({ dir }).get()).whatsappRitmo).toEqual(proprio)
+
+    const rapido = await store.setWhatsAppRitmo({ ...proprio, preset: 'rapido', minSeconds: 999, maxSeconds: 999 })
+    expect(rapido.whatsappRitmo).toEqual({ ...proprio, preset: 'rapido', minSeconds: 20, maxSeconds: 60 })
+  })
+
+  it('contrato 202: as configurações inteiras sem os campos do main cabem no update (a volta aos padrões do smoke), com o ritmo gravado', async () => {
+    expect([...SETTINGS_MAIN_ONLY_KEYS]).toEqual(['translationModel', 'claudePath', 'audioFolder', 'brandLogo', 'whatsappRitmo'])
+    // Cada campo do main é recusado pelo patch; todo o resto das configurações passa.
+    for (const key of SETTINGS_MAIN_ONLY_KEYS) expect(() => parseSettingsPatch({ [key]: DEFAULT_SETTINGS[key] })).toThrow()
+    expect(Object.keys(settingsSemCamposDoMain(DEFAULT_SETTINGS)).sort()).toEqual(Object.keys(DEFAULT_SETTINGS).filter((key) => !(SETTINGS_MAIN_ONLY_KEYS as readonly string[]).includes(key)).sort())
+    const store = createFileSettingsStore({ dir })
+    const ritmo = { ...DEFAULT_SETTINGS.whatsappRitmo, preset: 'calmo' as const }
+    const comRitmo = await store.setWhatsAppRitmo(ritmo)
+    const atual = await store.update({ ...settingsSemCamposDoMain(comRitmo), theme: 'dark' })
+    expect(atual.theme).toBe('dark')
+    expect(atual.whatsappRitmo).toEqual({ ...ritmo, minSeconds: 300, maxSeconds: 900 })
+    const voltou = await store.update(settingsSemCamposDoMain(DEFAULT_SETTINGS))
+    expect(voltou).toEqual({ ...DEFAULT_SETTINGS, whatsappRitmo: atual.whatsappRitmo })
   })
 
   it('sem arquivo valem os padrões e nada é criado', async () => {

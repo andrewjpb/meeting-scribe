@@ -5,7 +5,8 @@ import { z } from 'zod'
 import {
   ATENDIMENTO_ABOUT_MAX,
   ATENDIMENTO_BINDING_DEFAULTS,
-  ATENDIMENTO_DELAY_MAX_MINUTES,
+  ATENDIMENTO_DELAY_MAX_SECONDS,
+  ATENDIMENTO_DELAY_MIN_SECONDS,
   ATENDIMENTO_INSTRUCTIONS_MAX,
   ATENDIMENTO_LOG_ACTIONS,
   ATENDIMENTO_LOG_LIST_MAX,
@@ -13,16 +14,19 @@ import {
   ATENDIMENTO_MAX_PER_HOUR_MIN,
   ATENDIMENTO_MODELS,
   ATENDIMENTO_MODES,
+  ATENDIMENTO_MOTIVOS,
   ATENDIMENTO_NAME_MAX,
   ATENDIMENTO_NEVER_MAX,
   ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
   ATENDIMENTO_REASON_MAX,
+  ATENDIMENTO_RITMOS,
   ATENDIMENTO_TEST_MESSAGE_MAX,
   ATENDIMENTO_TIME_PATTERN,
   ATENDIMENTO_TONE_MAX,
   ATENDIMENTO_VERSION,
 } from './atendimento'
 import { WHATSAPP_CHAT_ID_PATTERN, WHATSAPP_SEND_TEXT_MAX } from './whatsapp'
+import { ritmoDeMinutosLegados } from './whatsapp-ritmo'
 
 export const atendimentoIdSchema = z.string().regex(/^[\w-]{1,100}$/)
 export const atendimentoChatIdSchema = z.string().regex(WHATSAPP_CHAT_ID_PATTERN)
@@ -59,11 +63,12 @@ export const atendimentoHoursSchema = z
   })
   .strict()
 
-const delayMinutes = z.number().int().min(0).max(ATENDIMENTO_DELAY_MAX_MINUTES)
+// Contrato 202: o atraso em segundos, de 5 a 7200; os minutos de antes não são mais aceitos.
+const delaySeconds = z.number().int().min(ATENDIMENTO_DELAY_MIN_SECONDS).max(ATENDIMENTO_DELAY_MAX_SECONDS)
 const maxPerHour = z.number().int().min(ATENDIMENTO_MAX_PER_HOUR_MIN).max(ATENDIMENTO_MAX_PER_HOUR_MAX)
 const pauseOnMyReply = z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX)
 const about = z.string().trim().max(ATENDIMENTO_ABOUT_MAX)
-const delayOrder = (binding: { delayMinMinutes: number; delayMaxMinutes: number }): boolean => binding.delayMaxMinutes >= binding.delayMinMinutes
+const delayOrder = (binding: { delayMinSeconds: number; delayMaxSeconds: number }): boolean => binding.delayMaxSeconds >= binding.delayMinSeconds
 
 export const atendimentoBindingSchema = z
   .object({
@@ -71,8 +76,9 @@ export const atendimentoBindingSchema = z
     agentId: atendimentoIdSchema,
     enabled: z.boolean(),
     mode: z.enum(ATENDIMENTO_MODES),
-    delayMinMinutes: delayMinutes,
-    delayMaxMinutes: delayMinutes,
+    ritmo: z.enum(ATENDIMENTO_RITMOS),
+    delayMinSeconds: delaySeconds,
+    delayMaxSeconds: delaySeconds,
     typing: z.boolean(),
     identify: z.boolean(),
     about,
@@ -94,8 +100,9 @@ export const atendimentoBindingInputSchema = z
     agentId: atendimentoIdSchema,
     enabled: z.boolean().default(ATENDIMENTO_BINDING_DEFAULTS.enabled),
     mode: z.enum(ATENDIMENTO_MODES).default(ATENDIMENTO_BINDING_DEFAULTS.mode),
-    delayMinMinutes: delayMinutes.default(ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes),
-    delayMaxMinutes: delayMinutes.default(ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes),
+    ritmo: z.enum(ATENDIMENTO_RITMOS).default(ATENDIMENTO_BINDING_DEFAULTS.ritmo),
+    delayMinSeconds: delaySeconds.default(ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds),
+    delayMaxSeconds: delaySeconds.default(ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds),
     typing: z.boolean().default(ATENDIMENTO_BINDING_DEFAULTS.typing),
     identify: z.boolean().default(ATENDIMENTO_BINDING_DEFAULTS.identify),
     about: about.default(ATENDIMENTO_BINDING_DEFAULTS.about),
@@ -107,15 +114,35 @@ export const atendimentoBindingInputSchema = z
   .strict()
   .refine(delayOrder, 'atraso máximo menor que o mínimo')
 
-export const atendimentoFileSchema = z
-  .object({
-    version: z.literal(ATENDIMENTO_VERSION),
-    agents: z.array(atendimentoAgentSchema),
-    bindings: z.array(atendimentoBindingSchema),
-    pausedAll: z.boolean(),
-    riskAcceptedAt: isoDate.nullable(),
-  })
-  .strict()
+/**
+ * Contrato 202 (D2): um vínculo da versão 1, com o atraso em minutos, no formato da 2 (`ritmoDeMinutosLegados`). O que não
+ * tiver os dois números inteiros passa como veio, e o esquema do vínculo o recusa.
+ */
+function bindingV1ParaV2(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+  const { delayMinMinutes, delayMaxMinutes, ...rest } = raw as Record<string, unknown>
+  if (!Number.isInteger(delayMinMinutes) || !Number.isInteger(delayMaxMinutes)) return raw
+  return { ...rest, ...ritmoDeMinutosLegados(delayMinMinutes as number, delayMaxMinutes as number) }
+}
+
+/** O arquivo `atendimento.json`: a versão 1 tem os vínculos convertidos antes de validar; a gravação é sempre a atual. */
+export const atendimentoFileSchema = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+    const file = raw as Record<string, unknown>
+    if (file.version !== 1 || !Array.isArray(file.bindings)) return raw
+    return { ...file, bindings: file.bindings.map(bindingV1ParaV2) }
+  },
+  z
+    .object({
+      version: z.union([z.literal(1), z.literal(ATENDIMENTO_VERSION)]),
+      agents: z.array(atendimentoAgentSchema),
+      bindings: z.array(atendimentoBindingSchema),
+      pausedAll: z.boolean(),
+      riskAcceptedAt: isoDate.nullable(),
+    })
+    .strict(),
+)
 
 export const atendimentoLogEntrySchema = z
   .object({
@@ -125,6 +152,7 @@ export const atendimentoLogEntrySchema = z
     action: z.enum(ATENDIMENTO_LOG_ACTIONS),
     messageId: z.string().min(1).max(200).optional(),
     reason: z.string().max(ATENDIMENTO_REASON_MAX).optional(),
+    motivo: z.enum(ATENDIMENTO_MOTIVOS).optional(),
   })
   .strict()
 

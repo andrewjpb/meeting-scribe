@@ -110,7 +110,17 @@
     "AssistenteAtendimentoAceito.dc.html": { "x": 1200, "y": 20000, "w": 1120, "h": 1480, "title": "Assistente · Criar agente de atendimento com o risco aceito, claro e escuro (um abaixo do outro)" },
     "AssistenteAtendimentoConversa.dc.html": { "x": 2400, "y": 20000, "w": 1120, "h": 1480, "title": "Assistente · Atendimento da conversa: ligar em Rascunho e trocar para Responder sozinho (um abaixo do outro)" },
     "AssistenteAtendimentoDesligar.dc.html": { "x": 3600, "y": 20000, "w": 1120, "h": 740, "title": "Assistente · Atendimento da conversa aplicado e o pedido de desligar" },
-    "WhatsAppAtendimentoMidia.dc.html": { "x": 4800, "y": 20000, "w": 1280, "h": 800, "title": "WhatsApp · painel do atendimento com Ler imagens e áudios desta pessoa ligado" }
+    "WhatsAppAtendimentoMidia.dc.html": { "x": 4800, "y": 20000, "w": 1280, "h": 800, "title": "WhatsApp · painel do atendimento com Ler imagens e áudios desta pessoa ligado" },
+    "AssistenteAnexosCampo.dc.html": { "x": 0, "y": 21200, "w": 1120, "h": 2960, "title": "Assistente · campo com o clipe, a faixa de anexos, os limites e a faixa no escuro (um abaixo do outro)" },
+    "AssistenteAnexosArrastando.dc.html": { "x": 1200, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · arrastando arquivos sobre a conversa (Solte para anexar)" },
+    "AssistenteAnexosMensagem.dc.html": { "x": 2400, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · mensagem enviada com os chips dos anexos" },
+    "AssistenteAnexosPastas.dc.html": { "x": 3600, "y": 21200, "w": 1120, "h": 740, "title": "Assistente · Contexto com a linha Pastas, Remover e Adicionar pasta" },
+    "AssistenteAnexosPdf.dc.html": { "x": 4800, "y": 21200, "w": 1120, "h": 1000, "title": "Assistente · cartão Baixar e ler o PDF: proposto, anexado e com falha" },
+    "ContasRitmoWhatsApp.dc.html": { "x": 0, "y": 24240, "w": 1280, "h": 2400, "title": "Configurações › Contas · Ritmo das respostas automáticas: Natural, Personalizado com silêncio e Natural no escuro (um abaixo do outro)" },
+    "WhatsAppRitmoPainel.dc.html": { "x": 1360, "y": 24240, "w": 1280, "h": 1600, "title": "WhatsApp · painel do atendimento com o ritmo padrão e com o atraso próprio (um abaixo do outro)" },
+    "AssistenteRitmoCartao.dc.html": { "x": 2720, "y": 24240, "w": 1280, "h": 1000, "title": "Assistente · Criar agente de atendimento com a linha do ritmo e Mudar o ritmo" },
+    "WhatsAppRitmoConversa.dc.html": { "x": 4080, "y": 24240, "w": 1280, "h": 800, "title": "WhatsApp · resposta do agente em mensagens curtas" },
+    "AutomacoesRitmoHistorico.dc.html": { "x": 5440, "y": 24240, "w": 1280, "h": 800, "title": "Automações › Atendimento · Histórico com os motivos de limite e de silêncio" }
   },
   "order": [
     "Main.dc.html",
@@ -164,6 +174,16 @@
     "AssistenteAtendimentoConversa.dc.html",
     "AssistenteAtendimentoDesligar.dc.html",
     "WhatsAppAtendimentoMidia.dc.html",
+    "AssistenteAnexosCampo.dc.html",
+    "AssistenteAnexosArrastando.dc.html",
+    "AssistenteAnexosMensagem.dc.html",
+    "AssistenteAnexosPastas.dc.html",
+    "AssistenteAnexosPdf.dc.html",
+    "ContasRitmoWhatsApp.dc.html",
+    "WhatsAppRitmoPainel.dc.html",
+    "AssistenteRitmoCartao.dc.html",
+    "WhatsAppRitmoConversa.dc.html",
+    "AutomacoesRitmoHistorico.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",
@@ -226,6 +246,7 @@
     "t-pastas": { "x": 0, "y": 16790, "text": "Pastas do Assistente", "kind": "title1", "maxW": 5920 },
     "t-boards": { "x": 0, "y": 17990, "text": "Boards (vazio, WhatsApp ao vivo, Minha semana, prévia e cartões do Assistente)", "kind": "title1", "maxW": 5920 },
     "t-atendimento": { "x": 0, "y": 19770, "text": "Atendimento do WhatsApp pelo Assistente (Criar agente de atendimento, Atendimento da conversa) e a opção de mídia do painel", "kind": "title1", "maxW": 6080 },
+    "t-anexos": { "x": 0, "y": 20970, "text": "Anexos e pastas na conversa do Assistente (campo, arrastar, mensagem enviada, Contexto › Pastas e o cartão Baixar e ler o PDF)", "kind": "title1", "maxW": 5920 },
     "s-sobre": { "x": 1216, "y": 0, "w": 420, "fill": "blue", "text": "Telas recriadas do código em 19/11/2026 e adensadas em 20/11/2026 (feature densidade: controles de 32, linhas de 44, títulos de página de 20, rótulos de seção de 11 em caixa normal), conferidas contra os prints do smoke. Sidebar em pilha com os níveis Email, Configurações e Assistente (o nível Redes fica na última linha). Penúltima linha: prints reais do README. Depois: Redes (Instagram), contrato 77, e as duas linhas do Funil de vendas (feature funil-vendas, contrato 118)." }
   },
   "designSystems": [

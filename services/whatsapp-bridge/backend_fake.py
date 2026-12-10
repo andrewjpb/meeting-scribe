@@ -25,12 +25,20 @@
 # Contrato 179: `restart()` faz o papel do cliente recriado: sem pareamento, um QR novo, do mesmo tamanho do primeiro (o smoke
 # confere os módulos do desenho) e com o número do reinício no lugar de "falso"; `restarts` conta as vezes. `POST
 # /_fake/scanned` faz o papel do celular que leu o QR e ainda não conectou; `POST /_fake/pair-error`, do erro no pareamento.
+# Contrato 203: `mark_read` (o recibo de leitura) só fica na memória. O envio de texto, a presença e a leitura entram também,
+# na ordem das chamadas, numa linha do tempo única (`POST /_fake/timeline`, itens `{kind: 'sent' | 'composing' | 'paused' |
+# 'read', chatId}`): é ela que prova a ordem do atendimento. `sent` e `presences` continuam iguais.
+# Contrato 220: `POST /_fake/arm-incoming` com `{chatId, text}` arma uma mensagem da pessoa para chegar logo depois do
+# próximo `send_text` para aquela conversa, depois do eco do envio (uma vez só; envio para outra conversa não dispara;
+# armar de novo troca a armada). Ao disparar, desarma, e a linha do tempo ganha `{kind: 'incoming', chatId, id}` depois
+# do `sent`: é o "a pessoa escreve no meio da resposta" do smoke sem depender de tempo.
 import base64
 import math
 import os
 import sqlite3
 import struct
 import threading
+import time
 import zlib
 
 from bridge_store import MediaGone, now_ms
@@ -223,9 +231,12 @@ class FakeBackend:
         self.bridge = None
         self.sent = []
         self.presences = []
+        self.timeline = []
         self.lock = threading.Lock()
         self.counter = 0
         self.restarts = 0
+        # Contrato 220: a mensagem armada (`{chatId, text}`) ou `None`.
+        self.armed = None
 
     def _qr(self):
         return FAKE_QR if self.restarts == 0 else FAKE_QR.replace('smoke-qr-falso', f'smoke-qr-n{self.restarts:04d}', 1)
@@ -272,7 +283,22 @@ class FakeBackend:
             if quote:
                 item['replyToId'] = quote['id']
             self.sent.append(item)
+            self.timeline.append({'kind': 'sent', 'chatId': chat_id, 'id': message_id})
+            # Contrato 220: tirada da armação sob a trava, para dois envios ao mesmo tempo não a entregarem duas vezes.
+            armed = self.armed if self.armed is not None and self.armed['chatId'] == chat_id else None
+            if armed is not None:
+                self.armed = None
+        if armed is not None:
+            threading.Thread(target=self._deliver_after, args=(chat_id, message_id, armed), daemon=True).start()
         return message_id
+
+    def _deliver_after(self, chat_id, message_id, armed):
+        """Contrato 220: a armada chega depois do eco do envio (guardado pelo serviço quando `send_text` volta), como no
+        celular; sem o eco em 2 s, chega assim mesmo."""
+        deadline = time.monotonic() + 2
+        while self.bridge.store.quoted(chat_id, message_id) is None and time.monotonic() < deadline:
+            time.sleep(0.005)
+        self._deliver(dict(armed), armed=True)
 
     def send_reaction(self, chat_id, target, emoji):
         """Contrato 34: a reação fica só na memória (`emoji` vazio: tirou a sua)."""
@@ -282,6 +308,12 @@ class FakeBackend:
     def send_presence(self, chat_id, state):
         with self.lock:
             self.presences.append({'chatId': chat_id, 'state': state})
+            self.timeline.append({'kind': state, 'chatId': chat_id})
+
+    def mark_read(self, chat_id, targets):
+        """Contrato 203: o recibo de leitura das mensagens recebidas, só na linha do tempo."""
+        with self.lock:
+            self.timeline.append({'kind': 'read', 'chatId': chat_id, 'ids': [target['id'] for target in targets]})
 
     def send_media(self, chat_id, kind, mime, data, caption, name):
         """Contrato 39: `(id, chaves do download)`; o envio só fica na memória, sem os bytes."""
@@ -300,6 +332,49 @@ class FakeBackend:
     def photo(self, chat_id):
         """Foto de perfil falsa (contrato 32): a mesma para Ana e Atlas; as outras conversas sem foto."""
         return FAKE_PHOTOS.get(chat_id)
+
+    def _deliver(self, body, armed=False):
+        """Uma mensagem nova recebida (`POST /_fake/incoming`, ou a armada do contrato 220 depois do envio)."""
+        with self.lock:
+            self.counter += 1
+            message_id = f'recebida-{self.counter}'
+        # Contrato 37: `type` e `media` entregam uma mídia; imagem, vídeo e áudio (contrato 148: documento e figurinha
+        # também) baixam (com `gone: true`, o arquivo já não existe no WhatsApp), a não ser com `downloadable: false`.
+        kind = body.get('type') if body.get('type') in ('image', 'video', 'audio', 'document', 'sticker') else 'text'
+        given = body.get('media') if isinstance(body.get('media'), dict) else {}
+        media = None
+        if kind != 'text':
+            media = {
+                'kind': kind,
+                'mime': given.get('mime') or FAKE_MIME.get(kind),
+                'size': given.get('size') if isinstance(given.get('size'), int) else None,
+                'name': given.get('name') or None,
+            }
+            if isinstance(given.get('seconds'), int):
+                media['seconds'] = given['seconds']
+        # Contrato 144: `fromMe: true` faz o papel de uma resposta minha escrita no celular (não saiu do app).
+        mine = body.get('fromMe') is True
+        message = {
+            'id': message_id,
+            'chatId': str(body.get('chatId') or SEED_CHATS[0][0]),
+            'author': FAKE_ME['name'] if mine else str(body.get('author') or 'Ana Souza'),
+            'fromMe': mine,
+            'at': now_ms(),
+            'type': kind,
+            'text': str(body.get('text') or ''),
+            'media': media,
+        }
+        # Contrato 34: quem mandou (num grupo, um número falso fixo), que a resposta e a reação citam.
+        message['sender'] = FAKE_GROUP_SENDER if message['chatId'].endswith('@g.us') else message['chatId']
+        if isinstance(body.get('replyToId'), str):
+            message['replyToId'] = body['replyToId']
+        if kind in FAKE_MEDIA and body.get('downloadable') is not False:
+            message['mediaProto'] = b'fake:gone' if body.get('gone') else f'fake:{kind}'.encode()
+        if armed:
+            with self.lock:
+                self.timeline.append({'kind': 'incoming', 'chatId': message['chatId'], 'id': message_id})
+        self.bridge.on_message(message)
+        return {'ok': True, 'id': message_id}
 
     def control(self, action, body):
         if action == 'scan':
@@ -325,49 +400,24 @@ class FakeBackend:
             self.bridge.on_reaction(chat_id, str(reaction.get('messageId') or ''), f'fake:{author}', str(reaction.get('emoji') or ''), now_ms())
             return {'ok': True}
         if action == 'incoming':
+            return self._deliver(body)
+        if action == 'arm-incoming':
+            # Contrato 220: a conversa é obrigatória; o texto pode ser vazio, como no `incoming`.
+            chat_id = body.get('chatId')
+            if not isinstance(chat_id, str) or not chat_id:
+                return {'ok': False}
             with self.lock:
-                self.counter += 1
-                message_id = f'recebida-{self.counter}'
-            # Contrato 37: `type` e `media` entregam uma mídia; imagem, vídeo e áudio (contrato 148: documento e figurinha
-            # também) baixam (com `gone: true`, o arquivo já não existe no WhatsApp), a não ser com `downloadable: false`.
-            kind = body.get('type') if body.get('type') in ('image', 'video', 'audio', 'document', 'sticker') else 'text'
-            given = body.get('media') if isinstance(body.get('media'), dict) else {}
-            media = None
-            if kind != 'text':
-                media = {
-                    'kind': kind,
-                    'mime': given.get('mime') or FAKE_MIME.get(kind),
-                    'size': given.get('size') if isinstance(given.get('size'), int) else None,
-                    'name': given.get('name') or None,
-                }
-                if isinstance(given.get('seconds'), int):
-                    media['seconds'] = given['seconds']
-            # Contrato 144: `fromMe: true` faz o papel de uma resposta minha escrita no celular (não saiu do app).
-            mine = body.get('fromMe') is True
-            message = {
-                'id': message_id,
-                'chatId': str(body.get('chatId') or SEED_CHATS[0][0]),
-                'author': FAKE_ME['name'] if mine else str(body.get('author') or 'Ana Souza'),
-                'fromMe': mine,
-                'at': now_ms(),
-                'type': kind,
-                'text': str(body.get('text') or ''),
-                'media': media,
-            }
-            # Contrato 34: quem mandou (num grupo, um número falso fixo), que a resposta e a reação citam.
-            message['sender'] = FAKE_GROUP_SENDER if message['chatId'].endswith('@g.us') else message['chatId']
-            if isinstance(body.get('replyToId'), str):
-                message['replyToId'] = body['replyToId']
-            if kind in FAKE_MEDIA and body.get('downloadable') is not False:
-                message['mediaProto'] = b'fake:gone' if body.get('gone') else f'fake:{kind}'.encode()
-            self.bridge.on_message(message)
-            return {'ok': True, 'id': message_id}
+                self.armed = {'chatId': chat_id, 'text': str(body.get('text') or '')}
+            return {'ok': True}
         if action == 'sent':
             with self.lock:
                 return {'sent': list(self.sent)}
         if action == 'presences':
             with self.lock:
                 return {'presences': list(self.presences)}
+        if action == 'timeline':
+            with self.lock:
+                return {'timeline': list(self.timeline)}
         if action in ('scanned', 'pair-error'):
             self.bridge.on_pair_status(action == 'scanned')
             return {'ok': True}

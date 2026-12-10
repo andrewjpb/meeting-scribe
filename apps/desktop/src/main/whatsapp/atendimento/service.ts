@@ -14,14 +14,24 @@
 // transcrição guardada vale) e baixa a imagem, com o tipo decidido pelos bytes. Vídeo, documento, figurinha, mídia acima
 // dos limites, mais de 3 mídias, falha de download ou de transcrição: a conversa passa para o dono, sem chamar o modelo.
 // Nada disso vai para log nem para o histórico (só o motivo curto); a imagem fica só na memória desta resposta.
+//
+// Contrato 204 (ritmo humano, D6 a D10 do plan `whatsapp-ritmo`): no "Responder sozinho", depois de o motor decidir, a
+// resposta marca como lidas as mensagens que entraram nela (com `markRead`), "lê" por alguns segundos, divide-se em até
+// 3 partes e cada parte tem o "digitando…" proporcional (a espera acontece mesmo com o "digitando…" desligado, só sem a
+// presença), uma prova nova e a pausa entre partes. A pessoa escrevendo no meio corta o resto; resposta minha também, e
+// pausa. Os limites por hora e por dia (semeados do histórico) e o horário de silêncio são conferidos na chegada e de
+// novo antes da primeira parte; barrada, a conversa passa para a pessoa com o motivo e uma notificação por conversa e
+// motivo a cada hora. O ritmo é lido das Configurações a cada mensagem e a cada passo, sempre por `ritmoEfetivo`.
 import {
   ATENDIMENTO_BINDING_DEFAULTS,
   ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS,
   ATENDIMENTO_MEDIA_AUDIO_MAX_BYTES,
   ATENDIMENTO_MEDIA_IMAGE_MAX_BYTES,
   ATENDIMENTO_MEDIA_MAX_PER_REPLY,
+  ATENDIMENTO_MOTIVO_AVISO,
   ATENDIMENTO_REASON_MAX,
   isGroupChat,
+  isWithinHours,
   type AtendimentoAgent,
   type AtendimentoAgentTestResult,
   type AtendimentoBinding,
@@ -29,18 +39,21 @@ import {
   type AtendimentoDraftDiscardResult,
   type AtendimentoDraftSendResult,
   type AtendimentoLogAction,
+  type AtendimentoMotivo,
   type AtendimentoResult,
   type AtendimentoRuntime,
   type AtendimentoState,
 } from '../../../shared/atendimento'
 import { atendimentoAgentTestRequestSchema, atendimentoChatRequestSchema, atendimentoDraftSendRequestSchema } from '../../../shared/atendimento-schema'
 import type { WhatsAppMediaResult, WhatsAppMessage, WhatsAppSendRequest, WhatsAppSendResult, WhatsAppTranscribeResult } from '../../../shared/whatsapp'
+import { isQuietAt, RITMO_DELAY_MAX_SECONDS, RITMO_DELAY_MIN_SECONDS, ritmoEfetivo, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../../../shared/whatsapp-ritmo'
 import type { OneShotImage } from '../../acp/summary'
 import { sniffMedia } from '../../chat/media-files'
 import { oneLine, savedTranscripts, TRANSCRIPT_LINE_MAX } from '../export'
 import type { AgentSendAuthority, AgentSendProof } from '../send-guard'
 import type { AtendimentoLog } from './log'
 import { mediaHandoffReason, type ReplyInput, type ReplyMessage, type ReplyOutcome } from './reply'
+import { gapMs, LIMIT_NOTICE_INTERVAL_MS, readDelayMs, splitReply, TYPING_REFRESH_MS, typingMs } from './ritmo'
 import { createAtendimentoScheduler, type AtendimentoScheduler, type SchedulerDeps } from './scheduler'
 import type { AtendimentoStore } from './store'
 
@@ -48,17 +61,12 @@ import type { AtendimentoStore } from './store'
 export const HISTORY_MAX = 50
 /** Mensagem mais velha que isto (ou de antes do serviço começar) não gera resposta: reconexão do SSE. */
 export const INCOMING_MAX_AGE_MS = 5 * 60_000
-/** "Fora do horário" e "limite por hora" no histórico: no máximo uma linha por conversa neste intervalo. */
+/** "Fora do horário" e os limites no histórico: no máximo uma linha por conversa (e motivo) neste intervalo. */
 export const SKIP_LOG_INTERVAL_MS = 10 * 60_000
-/** "Digitando…": 1 s a cada 15 caracteres, entre 2 s e 12 s. */
-export const TYPING_MS_PER_CHAR = 1000 / 15
-export const TYPING_MIN_MS = 2000
-export const TYPING_MAX_MS = 12_000
 /** Ids das mensagens que o próprio atendimento enviou, guardados para reconhecer o eco. */
 const SENT_IDS_MAX = 500
-
-/** Quanto dura o "digitando…" antes de um texto. */
-export const typingDelayMs = (text: string): number => Math.min(TYPING_MAX_MS, Math.max(TYPING_MIN_MS, Math.round(Array.from(text).length * TYPING_MS_PER_CHAR)))
+/** N5: a linha `cancelled` quando a pessoa escreve entre as partes da resposta. */
+export const CUT_BY_CONTACT_REASON = 'a pessoa escreveu no meio; o resto da resposta não saiu'
 
 /** O que o serviço usa do WhatsApp; no app, o serviço do contrato 24. */
 export interface AtendimentoWhatsApp {
@@ -68,6 +76,8 @@ export interface AtendimentoWhatsApp {
   agentSend(proof: AgentSendProof, chatId: string, text: string): Promise<WhatsAppSendResult>
   /** "Digitando…" do agente. */
   agentPresence(chatId: string, state: 'composing' | 'paused'): Promise<boolean>
+  /** Contrato 204: marca como lidas as mensagens que entraram na resposta (`agentMarkRead` do contrato 203). */
+  agentMarkRead?(chatId: string, messageIds: readonly string[]): Promise<boolean>
   /**
    * O envio com o token de clique (o mesmo do `scribe:whatsapp-send`), para a proposta do modo rascunho. `onText` recebe
    * o texto que vai sair de fato (o corrigido, com "Corrigir ao enviar"), antes do envio.
@@ -111,6 +121,14 @@ export interface AtendimentoServiceDeps {
   clearTimer?: (handle: unknown) => void
   random?: () => number
   createScheduler?: (deps: SchedulerDeps) => AtendimentoScheduler
+  /**
+   * Contrato 202 (D13): repassado ao agendador; `ATENDIMENTO_SMOKE_TIME_SCALE` só no smoke. Contrato 204: vale também
+   * para a leitura, o "digitando…", o reforço dele e a pausa entre partes; nunca para as janelas dos limites, o intervalo
+   * da notificação nem a pausa quando eu respondo.
+   */
+  timeScale?: number
+  /** Contrato 204: o ritmo das Configurações, lido a cada mensagem e a cada passo; se falhar, vale o padrão. */
+  ritmo: () => Promise<WhatsAppRitmoSettings>
   /** Contrato 150: a função de mídia das Configurações (`assistant.media`), lida na hora. Sem ela, desligada. */
   mediaEnabled?: () => Promise<boolean>
   log?: (message: string) => void
@@ -142,14 +160,22 @@ interface Sending {
   echoed: boolean
 }
 
-/** Uma resposta em preparo: do vencimento do atraso até o envio. */
+/** Uma resposta em preparo: do vencimento do atraso até o envio da última parte. */
 interface Run {
   controller: AbortController
   agentId: string
   /** As mensagens ainda sem resposta. */
   pendingIds: string[]
-  /** O envio já saiu para o serviço: não há mais como cancelar. */
-  sending: boolean
+  /**
+   * Contrato 204: `preparing` até a primeira parte sair; `sending` com uma parte entregue ao serviço (não há mais como
+   * cancelar essa parte); `between` depois de uma parte, esperando ou digitando a seguinte.
+   */
+  phase: 'preparing' | 'sending' | 'between'
+  /**
+   * Alguém escreveu (ou uma resposta nova começou) enquanto uma parte saía: as seguintes não saem. `contato` grava a
+   * linha `cancelled` com o motivo de N5; `dono` e `nova`, sem motivo.
+   */
+  cut: null | 'contato' | 'dono' | 'nova'
 }
 
 const OWNER_FALLBACK = 'o dono deste WhatsApp'
@@ -190,7 +216,10 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   const setTimer = deps.setTimer ?? ((fn: () => void, ms: number): unknown => setTimeout(fn, ms))
   const clearTimer = deps.clearTimer ?? ((handle: unknown): void => clearTimeout(handle as ReturnType<typeof setTimeout>))
   const log = deps.log ?? (() => undefined)
+  const random = deps.random ?? Math.random
   const startedAt = now()
+  /** D13: só as esperas da sequência passam pela escala do smoke. */
+  const scaled = (ms: number): number => Math.round(ms * (deps.timeScale ?? 1))
   let disposed = false
 
   /** Quem é o agente da pendência de cada conversa (para a linha `cancelled`). */
@@ -206,7 +235,10 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
    */
   const sending = new Map<string, Sending[]>()
   const sentIds = new Set<string>()
+  /** A última linha de "fora do horário" ou de limite, por conversa (e motivo, quando há). */
   const lastSkipLog = new Map<string, number>()
+  /** Contrato 204: a última notificação de limite ou silêncio, por conversa e motivo. */
+  const lastLimitNotice = new Map<string, number>()
 
   const iso = (at: number): string => new Date(at).toISOString()
 
@@ -215,9 +247,17 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     deps.changed(chatId)
   }
 
-  const append = (chatId: string, agentId: string, action: AtendimentoLogAction, extra: { messageId?: string; reason?: string } = {}): Promise<void> =>
+  const append = (chatId: string, agentId: string, action: AtendimentoLogAction, extra: { messageId?: string; reason?: string; motivo?: AtendimentoMotivo } = {}): Promise<void> =>
     deps.history
-      .append({ at: iso(now()), chatId, agentId, action, ...(extra.messageId ? { messageId: extra.messageId } : {}), ...(extra.reason ? { reason: extra.reason.slice(0, ATENDIMENTO_REASON_MAX) } : {}) })
+      .append({
+        at: iso(now()),
+        chatId,
+        agentId,
+        action,
+        ...(extra.messageId ? { messageId: extra.messageId } : {}),
+        ...(extra.reason ? { reason: extra.reason.slice(0, ATENDIMENTO_REASON_MAX) } : {}),
+        ...(extra.motivo ? { motivo: extra.motivo } : {}),
+      })
       .then(
         (ok) => {
           if (!ok) log(`[atendimento] linha ${action} recusada pelo esquema`)
@@ -257,9 +297,68 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     now,
     setTimer,
     clearTimer,
-    random: deps.random ?? Math.random,
+    random,
     onDue: (chatId, pendingIds) => void respond(chatId, pendingIds),
+    ...(deps.timeScale === undefined ? {} : { timeScale: deps.timeScale }),
   })
+
+  /**
+   * Contrato 204: semeia os contadores dos limites com as respostas já gravadas no histórico (o teto do dia não zera ao
+   * reabrir o app). `onMessage` espera isto antes da primeira decisão.
+   */
+  const seeded: Promise<void> = deps.history
+    .read()
+    .then((entries) => scheduler.seed(entries.filter((entry) => entry.action === 'sent').map((entry) => ({ chatId: entry.chatId, at: Date.parse(entry.at) }))))
+    .catch(() => log('[atendimento] não deu para ler o histórico para os limites'))
+
+  /** O ritmo das Configurações agora, com os pisos e tetos de N2; se não der para ler, o padrão. */
+  async function ritmoAgora(): Promise<WhatsAppRitmoSettings> {
+    const settings = await deps.ritmo().catch(() => WHATSAPP_RITMO_DEFAULTS)
+    return ritmoEfetivo(settings ?? WHATSAPP_RITMO_DEFAULTS)
+  }
+
+  /** O atraso da conversa: o do ritmo padrão, ou o dela preso em 5 a 7200 s (o máximo nunca abaixo do mínimo). */
+  function delayOf(binding: AtendimentoBinding, settings: WhatsAppRitmoSettings): { minSeconds: number; maxSeconds: number } {
+    if (binding.ritmo === 'padrao') return { minSeconds: settings.minSeconds, maxSeconds: settings.maxSeconds }
+    const clamp = (value: number): number => (Number.isFinite(value) ? Math.min(RITMO_DELAY_MAX_SECONDS, Math.max(RITMO_DELAY_MIN_SECONDS, Math.round(value))) : RITMO_DELAY_MIN_SECONDS)
+    const minSeconds = clamp(binding.delayMinSeconds)
+    return { minSeconds, maxSeconds: Math.max(minSeconds, clamp(binding.delayMaxSeconds)) }
+  }
+
+  /** D8 e D9: o silêncio ou o limite que barra uma resposta automática agora, ou `null`. */
+  function barrier(chatId: string, binding: AtendimentoBinding, settings: WhatsAppRitmoSettings): AtendimentoMotivo | null {
+    if (isQuietAt(settings.quiet, new Date(now()))) return 'silencio'
+    return scheduler.limitReason(chatId, binding.maxPerHour, { maxPerHour: settings.maxPerHour, maxPerDay: settings.maxPerDay })
+  }
+
+  /** A linha de "fora do horário" ou de limite, no máximo uma por `key` a cada `SKIP_LOG_INTERVAL_MS`. */
+  function skipLog(key: string): boolean {
+    const at = now()
+    const previous = lastSkipLog.get(key)
+    if (previous !== undefined && at - previous < SKIP_LOG_INTERVAL_MS) return false
+    lastSkipLog.set(key, at)
+    return true
+  }
+
+  /**
+   * Contrato 204 (D10): o limite ou o silêncio barrou a resposta: a linha com o motivo, a marca de "passou para você" e a
+   * notificação, no máximo uma vez por conversa e motivo a cada hora. Nunca leva trecho de mensagem nem o `reason`.
+   */
+  async function limitHandOff(chatId: string, agent: Pick<AtendimentoAgent, 'id' | 'name'>, motivo: AtendimentoMotivo): Promise<void> {
+    const action = motivo === 'silencio' ? 'out-of-hours' : 'rate-limited'
+    const logged = skipLog(`${chatId}\n${motivo}`) ? append(chatId, agent.id, action, { motivo }) : Promise.resolve()
+    handedOff.set(chatId, iso(now()))
+    const key = `${chatId}\n${motivo}`
+    const previous = lastLimitNotice.get(key)
+    if (previous === undefined || now() - previous >= LIMIT_NOTICE_INTERVAL_MS) {
+      lastLimitNotice.set(key, now())
+      const name = names.get(chatId)?.trim() || chatId.split('@')[0] || 'um contato'
+      deps.notify({ chatId, title: deps.locked() ? deps.appName() : name, body: `${ATENDIMENTO_MOTIVO_AVISO[motivo]}. ${agent.name} passou a conversa com ${name} para você.` })
+      log(`[atendimento] conversa passada para o dono (${motivo})`)
+    }
+    emit(chatId)
+    await logged
+  }
 
   /** Cancela a pendência e a resposta em preparo da conversa; `cancelled` no histórico se havia alguma. */
   function cancelChat(chatId: string): boolean {
@@ -267,7 +366,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     const agentId = pendingAgent.get(chatId)
     pendingAgent.delete(chatId)
     const run = runs.get(chatId)
-    const stopped = run && !run.sending ? run : undefined
+    const stopped = run && run.phase !== 'sending' ? run : undefined
     if (stopped) {
       stopped.controller.abort()
       runs.delete(chatId)
@@ -276,6 +375,24 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     if ((ids.length === 0 && !stopped) || !who) return false
     void append(chatId, who, 'cancelled')
     return true
+  }
+
+  /**
+   * N5: a pessoa escreveu no meio de uma resposta dividida. Entre as partes, o resto não sai (linha `cancelled` com o
+   * motivo); com uma parte saindo, ela vai e as seguintes não. Antes da primeira parte nada muda: a mensagem nova é
+   * agendada e a resposta seguinte leva as duas.
+   */
+  function cutByContact(chatId: string): void {
+    const run = runs.get(chatId)
+    if (!run || run.cut) return
+    if (run.phase === 'sending') {
+      run.cut = 'contato'
+      return
+    }
+    if (run.phase !== 'between') return
+    run.controller.abort()
+    runs.delete(chatId)
+    void append(chatId, run.agentId, 'cancelled', { reason: CUT_BY_CONTACT_REASON })
   }
 
   /** O atendimento ainda vale agora (ligado, sem pausa, agente existente), ou `null`. */
@@ -389,13 +506,35 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     })
   }
 
+  /**
+   * D5 e D6: o "digitando…" de uma parte. Ligado, `composing` no começo e a cada 10 s (na escala) e `paused` no fim;
+   * desligado, a mesma espera sem presença nenhuma.
+   */
+  async function typing(chatId: string, on: boolean, total: number, signal: AbortSignal): Promise<void> {
+    if (!on) return wait(total, signal)
+    const refresh = scaled(TYPING_REFRESH_MS)
+    await deps.whatsapp.agentPresence(chatId, 'composing').catch(() => false)
+    let elapsed = 0
+    while (refresh > 0 && elapsed + refresh < total && !signal.aborted && !disposed) {
+      await wait(refresh, signal)
+      if (signal.aborted || disposed) break
+      elapsed += refresh
+      await deps.whatsapp.agentPresence(chatId, 'composing').catch(() => false)
+    }
+    if (!signal.aborted && !disposed) await wait(total - elapsed, signal)
+    await deps.whatsapp.agentPresence(chatId, 'paused').catch(() => false)
+  }
+
   async function respond(chatId: string, pendingIds: string[]): Promise<void> {
     if (disposed) return
     // Uma resposta ainda em preparo nesta conversa (o motor pensando) dá lugar a esta, que leva as pendentes dela.
     const previous = runs.get(chatId)
-    const carried = previous && !previous.sending ? previous.pendingIds.filter((id) => !pendingIds.includes(id)) : []
-    if (previous && !previous.sending) previous.controller.abort()
-    const run: Run = { controller: new AbortController(), agentId: pendingAgent.get(chatId) ?? previous?.agentId ?? '', pendingIds: [...carried, ...pendingIds], sending: false }
+    const carried = previous?.phase === 'preparing' ? previous.pendingIds.filter((id) => !pendingIds.includes(id)) : []
+    if (previous && previous.phase !== 'sending') previous.controller.abort()
+    // A anterior com uma parte saindo: essa parte termina, as seguintes não saem (a execução sai do mapa `runs` e nada
+    // mais a alcançaria).
+    if (previous?.phase === 'sending') previous.cut ??= 'nova'
+    const run: Run = { controller: new AbortController(), agentId: pendingAgent.get(chatId) ?? previous?.agentId ?? '', pendingIds: [...carried, ...pendingIds], phase: 'preparing', cut: null }
     pendingAgent.delete(chatId)
     runs.set(chatId, run)
     const { signal } = run.controller
@@ -470,36 +609,70 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         emit(chatId)
         return
       }
-      if (latest.binding.typing) {
-        await deps.whatsapp.agentPresence(chatId, 'composing').catch(() => false)
-        await wait(typingDelayMs(outcome.texto), signal)
-        await deps.whatsapp.agentPresence(chatId, 'paused').catch(() => false)
-      }
+      // D6, passo 1: o silêncio e os limites de novo (o atraso pode ter terminado dentro do silêncio).
+      const settings = await ritmoAgora()
       if (stopped()) return
-      // Antes de enviar, relê: desligado, pausado, trocado para rascunho ou "Pausar todos" no meio cancela.
-      const last = await current(chatId)
-      if (stopped()) return
-      if (!last || last.binding.mode !== 'auto') return void append(chatId, agent.id, 'cancelled')
-      if (media && !(await mediaOn(last.binding))) return stopped() ? undefined : handOff(chatId, last.agent, 'handed-off', MEDIA_OFF_REASON)
-      if (!scheduler.canSend(chatId, last.binding.maxPerHour)) return void append(chatId, last.agent.id, 'rate-limited')
-      const proof = deps.authority.issue(chatId)
-      if (!proof) return void append(chatId, last.agent.id, 'failed', { reason: 'conversa sem envio do agente' })
-      run.sending = true
-      const pending = beginSend(chatId, outcome.texto)
-      let result: WhatsAppSendResult
-      try {
-        result = await deps.whatsapp.agentSend(proof, chatId, outcome.texto).catch((): WhatsAppSendResult => ({ ok: false, error: 'failed' }))
-        if (result.ok) remember(result.id)
-      } finally {
-        endSend(chatId, pending)
+      const barred = barrier(chatId, latest.binding, settings)
+      if (barred) return await limitHandOff(chatId, latest.agent, barred)
+      // Passos 2 e 3: lida (só as mensagens que entraram na resposta) e a leitura; sem `markRead`, nenhuma das duas.
+      if (settings.markRead) {
+        await deps.whatsapp.agentMarkRead?.(chatId, run.pendingIds).catch(() => false)
+        const pending = new Set(run.pendingIds)
+        const read = history.filter((message) => pending.has(message.id)).reduce((total, message) => total + Array.from(message.text).length + Array.from(message.transcript ?? '').length, 0)
+        await wait(scaled(readDelayMs(read)), signal)
+        if (stopped()) return
       }
-      if (!result.ok) {
-        if (!disposed) handOff(chatId, last.agent, 'failed', 'o envio pelo WhatsApp falhou')
-        return
+      // Passos 4 a 6: as partes, cada uma com o "digitando…", a releitura, a prova dela e a pausa antes da seguinte.
+      const parts = splitReply(outcome.texto, { split: settings.split })
+      /** O "digitando…" segue a conversa como ela está na última releitura. */
+      let typingOn = latest.binding.typing
+      for (const [index, part] of parts.entries()) {
+        if (index > 0) {
+          if (run.cut) return void append(chatId, agent.id, 'cancelled', run.cut === 'contato' ? { reason: CUT_BY_CONTACT_REASON } : {})
+          await wait(scaled(gapMs(random)), signal)
+          if (stopped()) return
+        }
+        await typing(chatId, typingOn, scaled(typingMs(part, random)), signal)
+        if (stopped()) return
+        // Antes de cada parte, relê: desligado, pausado, trocado para rascunho ou "Pausar todos" no meio cancela.
+        const last = await current(chatId)
+        if (stopped()) return
+        if (!last || last.binding.mode !== 'auto') return void append(chatId, agent.id, 'cancelled')
+        if (media && !(await mediaOn(last.binding))) return stopped() ? undefined : handOff(chatId, last.agent, 'handed-off', MEDIA_OFF_REASON)
+        typingOn = last.binding.typing
+        if (index === 0) {
+          const late = barrier(chatId, last.binding, await ritmoAgora())
+          if (stopped()) return
+          if (late) return await limitHandOff(chatId, last.agent, late)
+        }
+        // A prova vale 30 s e uma vez: uma nova imediatamente antes de cada parte.
+        const proof = deps.authority.issue(chatId)
+        if (!proof) return void append(chatId, last.agent.id, 'failed', { reason: 'conversa sem envio do agente' })
+        run.phase = 'sending'
+        const pending = beginSend(chatId, part)
+        let result: WhatsAppSendResult
+        try {
+          result = await deps.whatsapp.agentSend(proof, chatId, part).catch((): WhatsAppSendResult => ({ ok: false, error: 'failed' }))
+          if (result.ok) remember(result.id)
+        } finally {
+          endSend(chatId, pending)
+        }
+        run.phase = 'between'
+        if (!result.ok) {
+          if (!disposed) handOff(chatId, last.agent, 'failed', 'o envio pelo WhatsApp falhou')
+          return
+        }
+        // A primeira parte conta a resposta: uma linha `sent` com o id dela, e o contador uma vez.
+        if (index === 0) {
+          scheduler.recordSent(chatId)
+          void append(chatId, last.agent.id, 'sent', { messageId: result.id })
+          log('[atendimento] resposta enviada pelo agente')
+        } else {
+          // As outras partes não contam de novo: só guardam o id, para o balão delas levar a marca do agente.
+          void append(chatId, last.agent.id, 'sent-part', { messageId: result.id })
+        }
+        if (disposed) return
       }
-      scheduler.recordSent(chatId)
-      void append(chatId, last.agent.id, 'sent', { messageId: result.id })
-      log('[atendimento] resposta enviada pelo agente')
     } catch {
       log('[atendimento] resposta interrompida por erro')
     } finally {
@@ -514,6 +687,9 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   async function onMine(message: WhatsAppMessage, binding: AtendimentoBinding): Promise<void> {
     const chatId = message.chatId
     if (isEcho(message)) return
+    // Uma parte saindo não se cancela, mas as seguintes não saem, com ou sem a pausa de "Pausar quando eu responder".
+    const run = runs.get(chatId)
+    if (run?.phase === 'sending') run.cut ??= 'dono'
     cancelChat(chatId)
     drafts.delete(chatId)
     handedOff.delete(chatId)
@@ -545,17 +721,32 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         if (!binding) return
         if (chatName.trim()) names.set(chatId, chatName)
         if (message.fromMe) return await onMine(message, binding)
-        const result = scheduler.onIncoming({ chatId, messageId: message.id, binding, pausedAll: state.pausedAll })
+        cutByContact(chatId)
+        // A semente dos limites vem antes da primeira decisão; o ritmo é o de agora.
+        await seeded
+        const settings = await ritmoAgora()
+        if (disposed) return
+        const auto = binding.mode === 'auto'
+        const agent = state.agents.find((known) => known.id === binding.agentId) ?? { id: binding.agentId, name: 'O agente' }
+        // D9: o silêncio vale só no "Responder sozinho", para a conversa que responderia agora.
+        const live = binding.enabled && !state.pausedAll && !(binding.pausedUntil && Date.parse(binding.pausedUntil) > now()) && isWithinHours(binding.hours, new Date(now()))
+        if (auto && live && isQuietAt(settings.quiet, new Date(now()))) return await limitHandOff(chatId, agent, 'silencio')
+        const result = scheduler.onIncoming({
+          chatId,
+          messageId: message.id,
+          binding,
+          pausedAll: state.pausedAll,
+          delay: delayOf(binding, settings),
+          ...(auto ? { limits: { maxPerHour: settings.maxPerHour, maxPerDay: settings.maxPerDay } } : {}),
+        })
         if (result.status === 'scheduled') {
           pendingAgent.set(chatId, binding.agentId)
           emit(chatId)
           return
         }
-        if (result.reason !== 'out-of-hours' && result.reason !== 'rate-limited') return
-        const at = now()
-        const previous = lastSkipLog.get(chatId)
-        if (previous !== undefined && at - previous < SKIP_LOG_INTERVAL_MS) return
-        lastSkipLog.set(chatId, at)
+        if (result.reason === 'rate-limited') return await limitHandOff(chatId, agent, result.limit)
+        // O horário da própria conversa continua como antes: a linha sem motivo e sem notificação.
+        if (result.reason !== 'out-of-hours' || !skipLog(chatId)) return
         await append(chatId, binding.agentId, result.reason)
       } catch {
         log('[atendimento] mensagem não tratada por erro')

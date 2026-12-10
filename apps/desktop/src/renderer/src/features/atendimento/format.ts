@@ -1,7 +1,7 @@
 // Textos da aba "Atendimento" das Automações (contrato 142): o que cada linha do histórico diz, quando aconteceu, em
 // quantas conversas um agente atua, o nome da cópia de um agente e o rótulo de uma conversa. Tudo puro, testado em
 // `test/renderer/atendimento-format.test.ts`.
-import { ATENDIMENTO_NAME_MAX, type AtendimentoBinding, type AtendimentoLogAction, type AtendimentoLogEntry, type AtendimentoModel } from '@shared/atendimento'
+import { ATENDIMENTO_MOTIVO_DETALHE, ATENDIMENTO_NAME_MAX, type AtendimentoBinding, type AtendimentoLogAction, type AtendimentoLogEntry, type AtendimentoModel } from '@shared/atendimento'
 import type { WhatsAppChat } from '@shared/whatsapp'
 
 export const ATENDIMENTO_MODEL_LABELS: Readonly<Record<AtendimentoModel, string>> = { haiku: 'Haiku', sonnet: 'Sonnet' }
@@ -18,13 +18,28 @@ const ACTION_LABELS: Readonly<Record<AtendimentoLogAction, string>> = {
   'out-of-hours': 'Fora do horário',
   failed: 'Não conseguiu responder',
   resumed: 'Retomado por você',
+  // Contrato 220: a linha nunca chega à tela (`logRows`); o rótulo só completa o mapa.
+  'sent-part': 'Parte da resposta',
 }
+
+/**
+ * Contrato 220: as linhas que o histórico mostra. `sent-part` só guarda o id de uma mensagem curta depois da primeira
+ * (para a marca do balão); a resposta dividida aparece numa linha só, a `sent`.
+ */
+export const logRows = <T extends Pick<AtendimentoLogEntry, 'action'>>(log: readonly T[]): T[] => log.filter((entry) => entry.action !== 'sent-part')
 
 /** "O que fez" de uma linha do histórico. */
 export const logActionLabel = (action: AtendimentoLogAction): string => ACTION_LABELS[action]
 
-/** "Detalhe": o motivo gravado, ou nada. O id da mensagem nunca aparece. */
-export const logDetail = (entry: AtendimentoLogEntry): string => entry.reason ?? ''
+/**
+ * Contrato 206 (Decisão 4 do plan `whatsapp-ritmo`): "O que fez" de uma linha inteira. A linha `out-of-hours` do horário
+ * de silêncio ganha rótulo próprio; a ação gravada continua `out-of-hours`.
+ */
+export const logActionLabelDe = (entry: Pick<AtendimentoLogEntry, 'action' | 'motivo'>): string =>
+  entry.action === 'out-of-hours' && entry.motivo === 'silencio' ? 'Horário de silêncio' : logActionLabel(entry.action)
+
+/** "Detalhe": o texto do `motivo` (contrato 206), senão o motivo gravado, ou nada. O id da mensagem nunca aparece. */
+export const logDetail = (entry: AtendimentoLogEntry): string => (entry.motivo ? ATENDIMENTO_MOTIVO_DETALHE[entry.motivo] : (entry.reason ?? ''))
 
 const pad = (value: number): string => String(value).padStart(2, '0')
 const startOfDay = (date: Date): number => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()

@@ -3,11 +3,16 @@
 // "Criar agente" até mudar de verdade, e o erro do canal volta como recusa. Canal falso. Contrato 192 (CA26): o pedido que
 // marca a conversa leva `modo: 'draft'` e o "identificar" do cartão, e o store do chat os passa adiante. Contrato 193
 // (CA11): o pedido com o modo, o "Apresenta-se" e o aceite da tela nos dois cartões, as linhas "Hoje"/"Depois", o
-// "Confirmar" travado e a linha das opções.
+// "Confirmar" travado e a linha das opções. Contrato 207 (CA2): a linha do ritmo e a das opções sem o atraso.
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatActionAtendimentoConversa, ChatActionAtendimentoCriar } from '@shared/assistant'
 import { ATENDIMENTO_BINDING_DEFAULTS } from '@shared/atendimento'
 import type { Chat } from '@shared/chat'
+import { DEFAULT_SETTINGS } from '@shared/settings-defaults'
+import { WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '@shared/whatsapp-ritmo'
 import {
   aceiteAposMudanca,
   ATENDIMENTO_OPCOES_PADRAO,
@@ -20,9 +25,14 @@ import {
   hojeDepoisTexto,
   opcoesTexto,
   podeConfirmar,
+  ritmoLinha,
   type AtendimentoEscolha,
 } from '../../src/renderer/src/features/chat/atendimentoCard'
 import { useChat } from '../../src/renderer/src/features/chat/chatStore'
+import { AtendimentoConversaCard } from '../../src/renderer/src/features/chat/AtendimentoCards'
+import { useSettings } from '../../src/renderer/src/app/settingsStore'
+
+vi.mock('zustand', async (original) => (await import('./zustand-ssr')).withCurrentState(await original()))
 
 const AT = '2026-11-23T15:00:00.000Z'
 /** Contrato 193: o bloco do Modo em Rascunho, sem "Apresenta-se" (o que a tela mostra por padrão). */
@@ -217,14 +227,51 @@ describe('contrato 193 (CA11): o cartão "Atendimento da conversa"', () => {
     expect(hojeDepoisTexto(conversa({ acao: 'desligar' }), 'draft', now)).toEqual({ hoje: 'sem atendimento', depois: 'sem atendimento' })
   })
 
-  it('opcoesTexto dos padrões (de ATENDIMENTO_BINDING_DEFAULTS) e de um atendimento com atraso 0', () => {
-    expect(ATENDIMENTO_OPCOES_PADRAO.delayMinMinutes).toBe(ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes)
-    expect(opcoesTexto(ATENDIMENTO_OPCOES_PADRAO)).toBe(
-      `Responde depois de ${ATENDIMENTO_BINDING_DEFAULTS.delayMinMinutes} a ${ATENDIMENTO_BINDING_DEFAULTS.delayMaxMinutes} minutos · até ${ATENDIMENTO_BINDING_DEFAULTS.maxPerHour} respostas por hora · pausa ${ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes} minutos quando você responde`,
-    )
-    expect(opcoesTexto({ delayMinMinutes: 2, delayMaxMinutes: 5, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde depois de 2 a 5 minutos · até 6 respostas por hora · pausa 60 minutos quando você responde')
-    expect(opcoesTexto({ delayMinMinutes: 0, delayMaxMinutes: 0, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })).toBe('Responde sem espera · até 6 respostas por hora · pausa 60 minutos quando você responde')
-    expect(opcoesTexto({ delayMinMinutes: 1, delayMaxMinutes: 1, maxPerHour: 1, pauseOnMyReplyMinutes: 0 })).toBe('Responde depois de 1 minuto · até 1 resposta por hora · sem pausa quando você responde')
+  it('contrato 207: opcoesTexto sem o atraso, com a pausa em "min" (mockup 06); os padrões de ATENDIMENTO_BINDING_DEFAULTS', () => {
+    expect(ATENDIMENTO_OPCOES_PADRAO.delayMinSeconds).toBe(ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds)
+    expect(ATENDIMENTO_OPCOES_PADRAO.ritmo).toBe('padrao')
+    expect(opcoesTexto(ATENDIMENTO_OPCOES_PADRAO)).toBe('Até 6 respostas por hora · pausa 60 min quando você responde')
+    expect(opcoesTexto({ maxPerHour: 1, pauseOnMyReplyMinutes: 0 })).toBe('Até 1 resposta por hora · sem pausa quando você responde')
+    expect(opcoesTexto({ maxPerHour: 12, pauseOnMyReplyMinutes: 1 })).toBe('Até 12 respostas por hora · pausa 1 min quando você responde')
+  })
+})
+
+describe('contrato 207 (CA2): a linha do ritmo nos cartões', () => {
+  const ritmo = (patch: Partial<WhatsAppRitmoSettings>): WhatsAppRitmoSettings => ({ ...WHATSAPP_RITMO_DEFAULTS, ...patch })
+  const invoke = vi.fn()
+
+  beforeEach(() => {
+    invoke.mockReset()
+    vi.stubGlobal('window', { __scribeApi: { invoke, send: vi.fn(), on: () => () => undefined } })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useSettings.setState({ settings: { ...DEFAULT_SETTINGS } })
+  })
+
+  /** O cartão "Atendimento da conversa" com as configurações do ritmo dadas, renderizado sem DOM. */
+  const html = (action: ChatActionAtendimentoConversa, whatsappRitmo: WhatsAppRitmoSettings): string => {
+    useSettings.setState({ settings: { ...DEFAULT_SETTINGS, whatsappRitmo }, loaded: true })
+    return renderToStaticMarkup(createElement(MemoryRouter, null, createElement(AtendimentoConversaCard, { action, actionRef: { chatId: 'c1', index: 1, actionId: action.id } })))
+  }
+  const textoDe = (out: string, attr: string): string => (new RegExp(`<p[^>]*${attr}[^>]*>([\\s\\S]*?)</p>`).exec(out)?.[1] ?? '').replace(/<!-- -->/g, '').replace(/<[^>]+>/g, '')
+
+  it('ritmoLinha: padrão com o ritmo das configurações e o link; próprio com o atraso da conversa, sem link', () => {
+    expect(ritmoLinha(ATENDIMENTO_OPCOES_PADRAO, ritmo({ preset: 'natural', split: true }))).toEqual({ texto: 'Ritmo padrão: responde em 2 a 5 min, em mensagens curtas', link: true })
+    expect(ritmoLinha(ATENDIMENTO_OPCOES_PADRAO, ritmo({ preset: 'rapido', split: false }))).toEqual({ texto: 'Ritmo padrão: responde em 20 s a 1 min', link: true })
+    // Personalizado fora dos limites vale com os pisos de `ritmoEfetivo` (5 s).
+    expect(ritmoLinha(ATENDIMENTO_OPCOES_PADRAO, ritmo({ preset: 'personalizado', minSeconds: 0, maxSeconds: 0, split: false })).texto).toBe('Ritmo padrão: responde em 5 s')
+    expect(ritmoLinha({ ritmo: 'proprio', delayMinSeconds: 60, delayMaxSeconds: 180 }, ritmo({ split: true }))).toEqual({ texto: 'Ritmo desta conversa: responde em 1 a 3 min, em mensagens curtas', link: false })
+  })
+
+  it('CA2: no cartão, Rápido sem divisão com "Mudar o ritmo"; ritmo próprio 60/180 com divisão, sem o link; nada é chamado', () => {
+    const padrao = html(conversa({ opcoes: { ...ATENDIMENTO_OPCOES_PADRAO, ritmo: 'padrao' } }), ritmo({ preset: 'rapido', split: false }))
+    expect(textoDe(padrao, 'data-atendimento-card-ritmo')).toBe('Ritmo padrão: responde em 20 s a 1 min · Mudar o ritmo')
+    expect(padrao).toContain('data-action="chat-action-atendimento-ritmo"')
+    const proprio = html(conversa({ opcoes: { ...ATENDIMENTO_OPCOES_PADRAO, ritmo: 'proprio', delayMinSeconds: 60, delayMaxSeconds: 180 } }), ritmo({ preset: 'rapido', split: true }))
+    expect(textoDe(proprio, 'data-atendimento-card-ritmo')).toBe('Ritmo desta conversa: responde em 1 a 3 min, em mensagens curtas')
+    expect(proprio).not.toContain('data-action="chat-action-atendimento-ritmo"')
+    expect(invoke).not.toHaveBeenCalled()
   })
 })
 

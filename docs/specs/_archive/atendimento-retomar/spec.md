@@ -1,7 +1,7 @@
 ---
 feature: atendimento-retomar
 titulo: Retomar agora o atendimento pausado de uma conversa
-status: aprovada
+status: arquivado
 aprovada_em: 2026-12-09
 versao_alvo: 0.30.0
 data: 2026-12-09

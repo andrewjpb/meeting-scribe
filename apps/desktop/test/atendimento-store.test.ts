@@ -2,14 +2,16 @@
 // `whatsapp/atendimento-log.jsonl`. Estado vazio sem exemplos, nome único, grupo recusado, aceite do risco antes do
 // automático, um atendimento por conversa, exclusão do agente desliga os atendimentos, pausa geral, `pausedUntil`,
 // teto do histórico, quarentena do arquivo ruim e os oito canais recusados com o app bloqueado.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { CHATS_DIR, createFileChatStore } from '../src/main/chat/store'
 import { createAtendimentoLog } from '../src/main/whatsapp/atendimento/log'
 import { createAtendimentoStore } from '../src/main/whatsapp/atendimento/store'
 import { ATENDIMENTO_LOG_MAX, type AtendimentoAgentSaveResult, type AtendimentoBindingSaveResult, type AtendimentoLogEntry, type AtendimentoResult } from '../src/shared/atendimento'
+import { atendimentoLogEntrySchema } from '../src/shared/atendimento-schema'
 import { INVOKE_CHANNELS, WHEN_LOCKED } from '../src/shared/ipc'
 
 const NOW = Date.parse('2026-11-23T15:00:00.000Z')
@@ -58,7 +60,7 @@ describe('store do atendimento', () => {
     const again = setup(dir)
     expect((await again.store.state()).agents).toEqual([agent])
     expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1, pausedAll: false, riskAcceptedAt: null })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 2, pausedAll: false, riskAcceptedAt: null })
   })
 
   it('CA3: nome igual com outra caixa é recusado e nada é gravado', async () => {
@@ -104,8 +106,9 @@ describe('store do atendimento', () => {
       agentId: agent.id,
       enabled: true,
       mode: 'draft',
-      delayMinMinutes: 2,
-      delayMaxMinutes: 5,
+      ritmo: 'padrao',
+      delayMinSeconds: 120,
+      delayMaxSeconds: 300,
       typing: true,
       identify: false,
       about: '',
@@ -123,9 +126,9 @@ describe('store do atendimento', () => {
     const { agent } = agentOk(await store.saveAgent(agente()))
     const base = { chatId: CHAT, agentId: agent.id }
     const invalidos: Record<string, unknown>[] = [
-      { delayMinMinutes: 10, delayMaxMinutes: 5 },
-      { delayMinMinutes: -1 },
-      { delayMaxMinutes: 121 },
+      { delayMinSeconds: 600, delayMaxSeconds: 300 },
+      { delayMinSeconds: -60 },
+      { delayMaxSeconds: 7260 },
       { maxPerHour: 0 },
       { maxPerHour: 31 },
       { pauseOnMyReplyMinutes: 1441 },
@@ -251,6 +254,21 @@ describe('histórico do atendimento', () => {
     writeFileSync(join(dir, 'atendimento-log.jsonl'), `não é json\n${JSON.stringify(evento(2))}\n`)
     expect(await createAtendimentoLog({ dir }).read()).toEqual([evento(2)])
   })
+
+  it('contrato 204, CA13: a linha aceita o motivo do limite ou do silêncio; a antiga, sem motivo, abre igual', async () => {
+    const base = { at: new Date(NOW).toISOString(), chatId: CHAT, agentId: 'id-1' }
+    const limite = { ...base, action: 'rate-limited', motivo: 'geral-hora' }
+    const antiga = { ...base, action: 'rate-limited' }
+    expect(atendimentoLogEntrySchema.safeParse(limite).success).toBe(true)
+    expect(atendimentoLogEntrySchema.safeParse(antiga).success).toBe(true)
+    expect(atendimentoLogEntrySchema.safeParse({ ...base, action: 'rate-limited', motivo: 'outro' }).success).toBe(false)
+    const dir = mkdtempSync(join(tmpdir(), 'atendimento-log-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'atendimento-log.jsonl'), `${JSON.stringify(antiga)}\n${JSON.stringify({ ...base, action: 'out-of-hours', motivo: 'silencio' })}\n`)
+    const lidos = await createAtendimentoLog({ dir }).read()
+    expect(lidos).toEqual([antiga, { ...base, action: 'out-of-hours', motivo: 'silencio' }])
+    expect(Object.keys(lidos[0] ?? {})).not.toContain('motivo')
+  })
 })
 
 describe('canais do atendimento', () => {
@@ -340,5 +358,114 @@ describe('store do atendimento: ler imagens e áudios (contrato 150)', () => {
     expect(state.bindings).toHaveLength(1)
     expect(state.bindings[0]?.media).toBe(false)
     expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(false)
+  })
+})
+
+describe('store do atendimento: atraso em segundos e migração da versão 1 (contrato 202)', () => {
+  const at = new Date(NOW).toISOString()
+  const TERCEIRO = '5511777770000@s.whatsapp.net'
+  const vinculoV1 = (chatId: string, delayMinMinutes: number, delayMaxMinutes: number) => ({
+    chatId,
+    agentId: 'ag-1',
+    enabled: true,
+    mode: 'auto',
+    delayMinMinutes,
+    delayMaxMinutes,
+    typing: true,
+    identify: false,
+    about: 'Cliente antigo',
+    hours: { days: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' },
+    maxPerHour: 6,
+    pauseOnMyReplyMinutes: 60,
+    media: true,
+    pausedUntil: at,
+    updatedAt: at,
+  })
+  const semAtraso = (binding: Record<string, unknown>) => {
+    const { delayMinMinutes: _min, delayMaxMinutes: _max, ...rest } = binding
+    return rest
+  }
+
+  it('CA5: a versão 1 é lida convertida, sem regravar; a primeira mutação grava a 2 com os três convertidos', async () => {
+    const { dir, file } = setup()
+    const [padrao, umATres, zero] = [vinculoV1(CHAT, 2, 5), vinculoV1(OUTRO, 1, 3), vinculoV1(TERCEIRO, 0, 0)]
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        agents: [{ id: 'ag-1', name: 'Recados', instructions: 'Anote o recado.', tone: '', never: '', model: 'haiku', createdAt: at, updatedAt: at }],
+        bindings: [padrao, umATres, zero],
+        pausedAll: false,
+        riskAcceptedAt: at,
+      }),
+    )
+    const { store } = setup(dir)
+    const convertidos = [
+      { ...semAtraso(padrao), ritmo: 'padrao', delayMinSeconds: 120, delayMaxSeconds: 300 },
+      { ...semAtraso(umATres), ritmo: 'proprio', delayMinSeconds: 60, delayMaxSeconds: 180 },
+      { ...semAtraso(zero), ritmo: 'proprio', delayMinSeconds: 5, delayMaxSeconds: 5 },
+    ]
+    expect((await store.state()).bindings).toEqual(convertidos)
+    expect(JSON.parse(readFileSync(file, 'utf8')).version).toBe(1)
+    expect(readdirSync(dir).some((name) => name.includes('.corrupt-'))).toBe(false)
+
+    bindingOk(await store.saveBinding({ chatId: '5511666660000@s.whatsapp.net', agentId: 'ag-1' }))
+    const gravado = JSON.parse(readFileSync(file, 'utf8'))
+    expect(gravado.version).toBe(2)
+    expect(gravado.bindings.slice(0, 3)).toEqual(convertidos)
+    expect((await setup(dir).store.state()).bindings.slice(0, 3)).toEqual(convertidos)
+  })
+
+  it('CA6: o pedido em segundos; os minutos de antes e o atraso fora dos limites são inválidos', async () => {
+    const { store } = setup()
+    const { agent } = agentOk(await store.saveAgent(agente()))
+    const padrao = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id })).binding
+    expect(padrao).toMatchObject({ ritmo: 'padrao', delayMinSeconds: 120, delayMaxSeconds: 300 })
+    expect(await store.saveBinding({ chatId: CHAT, agentId: agent.id, delayMinSeconds: 4 })).toEqual({ ok: false, error: 'invalid' })
+    expect(await store.saveBinding({ chatId: CHAT, agentId: agent.id, delayMinSeconds: 60, delayMaxSeconds: 30 })).toEqual({ ok: false, error: 'invalid' })
+    expect(await store.saveBinding({ chatId: CHAT, agentId: agent.id, delayMinMinutes: 2 })).toEqual({ ok: false, error: 'invalid' })
+    const proprio = bindingOk(await store.saveBinding({ chatId: CHAT, agentId: agent.id, ritmo: 'proprio', delayMinSeconds: 45, delayMaxSeconds: 180 })).binding
+    expect(proprio).toMatchObject({ ritmo: 'proprio', delayMinSeconds: 45, delayMaxSeconds: 180 })
+    expect((await store.state()).bindings).toEqual([proprio])
+  })
+
+  it('CA10: o cartão "Atendimento da conversa" gravado com os minutos abre com o ritmo e os segundos', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'atendimento-cartao-'))
+    dirs.push(dir)
+    const cartao = {
+      id: 'a1',
+      status: 'proposed',
+      result: null,
+      kind: 'atendimento-conversa',
+      acao: 'ligar',
+      chat: { id: CHAT, name: 'Bruno Lima', phone: null },
+      hoje: null,
+      agente: { id: 'ag-1', name: 'Recados' },
+      modo: 'draft',
+      identificar: false,
+      pausarAte: null,
+      opcoes: { delayMinMinutes: 1, delayMaxMinutes: 3, typing: true, maxPerHour: 6, pauseOnMyReplyMinutes: 60 },
+      aceiteRiscoEm: null,
+      error: null,
+    }
+    const conversa = {
+      id: 'c1',
+      meetingId: null,
+      title: 'Teste',
+      createdAt: at,
+      messages: [
+        { role: 'user', text: 'pedido', at },
+        { role: 'assistant', text: 'Proposta', at, actions: [cartao] },
+      ],
+      scope: { kind: 'all' },
+      model: null,
+      thinkMore: false,
+    }
+    mkdirSync(join(dir, CHATS_DIR), { recursive: true })
+    writeFileSync(join(dir, CHATS_DIR, 'c1.json'), JSON.stringify(conversa))
+    const lida = await createFileChatStore({ dir }).get('c1')
+    expect(lida).not.toBeNull()
+    expect(lida?.messages[1]?.actions?.[0]).toMatchObject({ kind: 'atendimento-conversa' })
+    expect((lida?.messages[1]?.actions?.[0] as { opcoes?: unknown } | undefined)?.opcoes).toEqual({ ritmo: 'proprio', delayMinSeconds: 60, delayMaxSeconds: 180, typing: true, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
   })
 })

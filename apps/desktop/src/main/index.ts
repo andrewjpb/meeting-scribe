@@ -139,6 +139,8 @@ import { INSTALL_TEST_ENV, runInstallTest } from './whatsapp/install-test'
 import { createAtendimentoLog, type AtendimentoLog } from './whatsapp/atendimento/log'
 import { generateReply } from './whatsapp/atendimento/reply'
 import { createAtendimentoService, type AtendimentoService } from './whatsapp/atendimento/service'
+import { ATENDIMENTO_SMOKE_TIME_SCALE } from './whatsapp/atendimento/scheduler'
+import { parseWhatsAppRitmoSave } from '../shared/whatsapp-ritmo-schema'
 import { createAtendimentoStore, type AtendimentoStore } from './whatsapp/atendimento/store'
 import { createTriagemClassifier } from './whatsapp/triagem/classify'
 import { createTriagemIpc } from './whatsapp/triagem/ipc'
@@ -1106,6 +1108,8 @@ interface AppServices {
   /** Contrato 165: os canais que mudam a lista de pastas do Assistente (só o main grava `assistant.folders`). */
   /** Contrato 166: e o "Abrir" da citação de um arquivo das pastas (revela no Finder). */
   assistantFolders: { add(): Promise<FolderAddResult>; remove(request: unknown): Promise<{ ok: boolean }>; reveal(request: unknown): Promise<{ ok: boolean; error?: 'nao-encontrado' }> }
+  /** Contrato 202 (D3): grava o ritmo padrão do WhatsApp; pedido fora dos limites volta `invalid` sem gravar. */
+  whatsappRitmo: { save(request: unknown): Promise<{ ok: true; settings: AppSettings } | { ok: false; error: 'invalid' }> }
   /**
    * Contrato 124 (R35, D11): a migração única do próximo passo e dos lembretes para tarefas, no boot, antes do
    * bloqueio, do IPC e das Automações. Nunca lança; a falha vai ao log (só o passo) e o app segue.
@@ -1638,6 +1642,8 @@ function createAppServices(userData: string): AppServices {
       lastMessages: (chatId, max) => whatsapp.lastMessages(chatId, max),
       agentSend: (proof, chatId, text) => whatsapp.agentSend(proof, chatId, text),
       agentPresence: (chatId, state) => whatsapp.agentPresence(chatId, state),
+      // Contrato 204: a "lida" das mensagens que entraram na resposta automática (só o atendimento chama).
+      agentMarkRead: (chatId, ids) => whatsapp.agentMarkRead(chatId, ids),
       clickSend: (senderId, request, onText) => whatsapp.send(senderId, request, onText),
       ownerName: () => whatsapp.status().me?.name ?? null,
       transcript: (chatId, messageId) => whatsapp.savedTranscript(chatId, messageId),
@@ -1670,6 +1676,11 @@ function createAppServices(userData: string): AppServices {
       if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-changed', { chatId })
     },
     mediaEnabled: assistantMediaEnabled,
+    // Contrato 202 (D13): só no smoke o atraso passa em 1/60 do tempo (contrato 204: a leitura, o "digitando…" e a
+    // pausa entre partes também).
+    timeScale: smoke ? ATENDIMENTO_SMOKE_TIME_SCALE : 1,
+    // Contrato 204: o ritmo padrão das Configurações, lido a cada mensagem e a cada passo.
+    ritmo: async () => (await settings.get()).whatsappRitmo,
     ...devLog,
   })
   atendimentoRef.current = atendimentoService
@@ -2765,6 +2776,13 @@ function createAppServices(userData: string): AppServices {
         ),
       reveal: (request) => revealFolderFile({ index: folderIndex, reveal: (path) => fileOpener.showItemInFolder(path) }, request),
     },
+    whatsappRitmo: {
+      async save(request) {
+        const value = parseWhatsAppRitmoSave(request)
+        if (!value) return { ok: false, error: 'invalid' }
+        return { ok: true, settings: await settings.setWhatsAppRitmo(value) }
+      },
+    },
     async migrarTarefas() {
       try {
         const result = await migrarTarefas({
@@ -3049,6 +3067,7 @@ function registerIpc(services: AppServices): void {
     }
     return next
   })
+  handle('scribe:whatsapp-ritmo-save', appOrigin, (_event, request) => services.whatsappRitmo.save(request))
   handle('scribe:key-status', appOrigin, () => settings.keyStatus())
   handle('scribe:key-save', appOrigin, (_event, request) => settings.saveKey((request as { key?: unknown } | undefined)?.key))
   handle('scribe:key-verify', appOrigin, () => settings.verifyKey())

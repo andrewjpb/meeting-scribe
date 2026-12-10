@@ -6,7 +6,7 @@ Constituição: `CLAUDE.md` do usuário e o do projeto, e `docs/specs/desktop-sh
 
 ## Pré-condições
 - 209 a 216 mesclados na `agentes-personagem`; `pnpm gates` verde na ponta.
-- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
+- **Main com a 0.31.0** (`whatsapp-ritmo`, contratos 202 a 208) e a 0.30.0 (contrato 219, "Retomar agora"). Leia a seção de waves de `docs/specs/_archive/whatsapp-ritmo/plan.md` e confira com `git log --oneline -15 -- <arquivos da Superfície>` o que elas mudaram; diga no relatório.
 - O atendimento do smoke anda na escala de tempo que a 0.31.0 pôs no agendador (contrato 202); use a mesma escala nos passos do `aoVivo` e meça os 2 s no relógio de parede.
 - Agentes prontos e a troca dos exemplos confirmados pelo dono (decisão 1 do plan).
 - **K**: leia o `expectedShots` da ponta (`SCREENS.length * THEMES.length + K`). Na `d683e82` era `+ 272`; a 0.31.0 somou os prints do ritmo do WhatsApp. Use o da ponta e diga no relatório.

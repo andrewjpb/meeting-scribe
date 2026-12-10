@@ -4,7 +4,8 @@
 import {
   ATENDIMENTO_ABOUT_MAX,
   ATENDIMENTO_BINDING_DEFAULTS,
-  ATENDIMENTO_DELAY_MAX_MINUTES,
+  ATENDIMENTO_DELAY_MAX_SECONDS,
+  ATENDIMENTO_DELAY_MIN_SECONDS,
   ATENDIMENTO_MAX_PER_HOUR_MAX,
   ATENDIMENTO_MAX_PER_HOUR_MIN,
   ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
@@ -14,8 +15,10 @@ import {
   type AtendimentoBindingInput,
   type AtendimentoLogEntry,
   type AtendimentoMode,
+  type AtendimentoRitmo,
   type AtendimentoRuntime,
 } from '@shared/atendimento'
+import { ritmoEfetivo, type WhatsAppRitmoSettings } from '@shared/whatsapp-ritmo'
 
 export type BadgeKind = 'off' | 'all-paused' | 'handed-off' | 'proposed' | 'scheduled' | 'paused' | 'out-of-hours' | 'attending'
 
@@ -61,10 +64,13 @@ export function repliesToday(log: readonly AtendimentoLogEntry[], chatId: string
   return log.filter((entry) => entry.chatId === chatId && REPLY_ACTIONS.has(entry.action) && sameDay(new Date(entry.at), now)).length
 }
 
-/** Id da mensagem → agente que a enviou, das linhas `sent` e `draft-sent` que têm o id. */
+/** Contrato 220: os balões com a marca do agente; `sent-part` (as mensagens curtas depois da primeira) não conta resposta. */
+const MARKED_ACTIONS: ReadonlySet<AtendimentoLogEntry['action']> = new Set([...REPLY_ACTIONS, 'sent-part'])
+
+/** Id da mensagem → agente que a enviou, das linhas `sent`, `draft-sent` e `sent-part` que têm o id. */
 export function agentMessageIds(log: readonly AtendimentoLogEntry[]): Map<string, string> {
   const ids = new Map<string, string>()
-  for (const entry of log) if (entry.messageId && REPLY_ACTIONS.has(entry.action)) ids.set(entry.messageId, entry.agentId)
+  for (const entry of log) if (entry.messageId && MARKED_ACTIONS.has(entry.action)) ids.set(entry.messageId, entry.agentId)
   return ids
 }
 
@@ -82,8 +88,12 @@ export interface BindingDraft {
   agentId: string
   enabled: boolean
   mode: AtendimentoMode
+  /** Contrato 206: "Usar o ritmo padrão" ligado (`padrao`) ou o atraso desta conversa (`proprio`). */
+  ritmo: AtendimentoRitmo
   delayMin: string
+  delayMinUnit: AtrasoUnidade
   delayMax: string
+  delayMaxUnit: AtrasoUnidade
   typing: boolean
   identify: boolean
   /** Contrato 152: "Ler imagens e áudios desta pessoa". */
@@ -100,6 +110,28 @@ export interface BindingDraft {
 /** Horário sugerido ao trocar "Sempre" por "Escolher" numa conversa sem horário: segunda a sexta, das 8 às 18. */
 export const DEFAULT_PICKED_HOURS = { days: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' } as const
 
+/** Contrato 206: a unidade de cada número do atraso no painel. */
+export type AtrasoUnidade = 'segundos' | 'minutos'
+
+/** Contrato 206 (D12): segundos múltiplos de 60 aparecem em minutos; os outros, em segundos. */
+export const unidadeDe = (seconds: number): AtrasoUnidade => (seconds % 60 === 0 ? 'minutos' : 'segundos')
+
+/** O número que o campo mostra para os segundos gravados, na unidade de `unidadeDe`. */
+const numeroDoFormulario = (seconds: number): string => String(unidadeDe(seconds) === 'minutos' ? seconds / 60 : seconds)
+
+/** Atraso digitado: segundos de 5 a 7200 ou minutos de 1 a 120. Em segundos; `null` fora disso. */
+function atrasoEmSegundos(value: string, unit: AtrasoUnidade): number | null {
+  const number = unit === 'minutos' ? wholeIn(value, 1, ATENDIMENTO_DELAY_MAX_SECONDS / 60) : wholeIn(value, ATENDIMENTO_DELAY_MIN_SECONDS, ATENDIMENTO_DELAY_MAX_SECONDS)
+  return number === null ? null : unit === 'minutos' ? number * 60 : number
+}
+
+/** O atraso próprio do formulário em segundos, quando os dois números valem e o máximo não é menor; senão `null`. */
+export function atrasoDoRascunho(draft: Pick<BindingDraft, 'delayMin' | 'delayMinUnit' | 'delayMax' | 'delayMaxUnit'>): { min: number; max: number } | null {
+  const min = atrasoEmSegundos(draft.delayMin, draft.delayMinUnit)
+  const max = atrasoEmSegundos(draft.delayMax, draft.delayMaxUnit)
+  return min === null || max === null || max < min ? null : { min, max }
+}
+
 /** O formulário de um atendimento salvo, ou o de um novo (`ATENDIMENTO_BINDING_DEFAULTS`, com o agente pedido). */
 export function bindingDraft(binding: AtendimentoBinding | undefined, defaultAgentId = ''): BindingDraft {
   const source = binding ?? ATENDIMENTO_BINDING_DEFAULTS
@@ -107,8 +139,12 @@ export function bindingDraft(binding: AtendimentoBinding | undefined, defaultAge
     agentId: binding?.agentId ?? defaultAgentId,
     enabled: source.enabled,
     mode: source.mode,
-    delayMin: String(source.delayMinMinutes),
-    delayMax: String(source.delayMaxMinutes),
+    // Contrato 206: conversa nova segue o ritmo padrão (`ATENDIMENTO_BINDING_DEFAULTS.ritmo`).
+    ritmo: source.ritmo,
+    delayMin: numeroDoFormulario(source.delayMinSeconds),
+    delayMinUnit: unidadeDe(source.delayMinSeconds),
+    delayMax: numeroDoFormulario(source.delayMaxSeconds),
+    delayMaxUnit: unidadeDe(source.delayMaxSeconds),
     typing: source.typing,
     identify: source.identify,
     media: source.media,
@@ -142,10 +178,13 @@ export interface BindingProblems {
 export function bindingProblems(draft: BindingDraft): BindingProblems {
   const problems: BindingProblems = {}
   if (!draft.agentId) problems.agent = 'Escolha um agente.'
-  const min = wholeIn(draft.delayMin, 0, ATENDIMENTO_DELAY_MAX_MINUTES)
-  const max = wholeIn(draft.delayMax, 0, ATENDIMENTO_DELAY_MAX_MINUTES)
-  if (min === null || max === null) problems.delay = `Use minutos inteiros de 0 a ${ATENDIMENTO_DELAY_MAX_MINUTES}.`
-  else if (max < min) problems.delay = 'O segundo número não pode ser menor que o primeiro.'
+  // Contrato 206: com o ritmo padrão, os números do atraso próprio ficam escondidos e não travam o "Salvar".
+  if (draft.ritmo === 'proprio') {
+    const min = atrasoEmSegundos(draft.delayMin, draft.delayMinUnit)
+    const max = atrasoEmSegundos(draft.delayMax, draft.delayMaxUnit)
+    if (min === null || max === null) problems.delay = 'Use de 5 segundos a 120 minutos.'
+    else if (max < min) problems.delay = 'O segundo número não pode ser menor que o primeiro.'
+  }
   if (draft.hoursMode === 'pick') {
     if (draft.days.length === 0) problems.hours = 'Escolha pelo menos um dia.'
     else if (!ATENDIMENTO_TIME_PATTERN.test(draft.start) || !ATENDIMENTO_TIME_PATTERN.test(draft.end)) problems.hours = 'Use horas no formato HH:MM, de 00:00 a 23:59.'
@@ -158,13 +197,17 @@ export function bindingProblems(draft: BindingDraft): BindingProblems {
 
 /** O pedido de `saveBinding` com os campos do painel (já sem problemas). */
 export function bindingInput(chatId: string, draft: BindingDraft): AtendimentoBindingInput {
+  // Contrato 206: com o ritmo padrão, os segundos vão junto para o painel lembrar o atraso próprio ao desligar o
+  // interruptor; números inválidos escondidos voltam ao atraso de uma conversa nova.
+  const atraso = atrasoDoRascunho(draft) ?? { min: ATENDIMENTO_BINDING_DEFAULTS.delayMinSeconds, max: ATENDIMENTO_BINDING_DEFAULTS.delayMaxSeconds }
   return {
     chatId,
     agentId: draft.agentId,
     enabled: draft.enabled,
     mode: draft.mode,
-    delayMinMinutes: Number(draft.delayMin.trim()),
-    delayMaxMinutes: Number(draft.delayMax.trim()),
+    ritmo: draft.ritmo,
+    delayMinSeconds: atraso.min,
+    delayMaxSeconds: atraso.max,
     typing: draft.typing,
     identify: draft.identify,
     media: draft.media,
@@ -176,13 +219,23 @@ export function bindingInput(chatId: string, draft: BindingDraft): AtendimentoBi
   }
 }
 
-/** As linhas da lista do aviso de risco, com os valores do formulário. */
-export function riskLines(draft: Pick<BindingDraft, 'delayMin' | 'delayMax' | 'typing' | 'maxPerHour'>): string[] {
-  const min = Number(draft.delayMin.trim())
-  const max = Number(draft.delayMax.trim())
-  return [
-    min === 0 && max === 0 ? 'responde sem espera;' : `espera de ${min} a ${max} minutos antes de responder;`,
-    ...(draft.typing ? ['mostra “digitando…” antes de enviar;'] : []),
-    `responde no máximo ${Number(draft.maxPerHour.trim())} vezes por hora.`,
-  ]
+/**
+ * Contrato 206: o que o aviso de risco do painel descreve (`riscoLinhas`). O atraso é o padrão das configurações (com os
+ * pisos de `ritmoEfetivo`) ou o próprio do formulário; lida e divisão vêm das configurações; "digitando…" e o limite por
+ * hora, da conversa.
+ */
+export function riscoDoRascunho(
+  draft: Pick<BindingDraft, 'ritmo' | 'delayMin' | 'delayMinUnit' | 'delayMax' | 'delayMaxUnit' | 'typing' | 'maxPerHour'>,
+  ritmo: WhatsAppRitmoSettings,
+): { minSeconds: number; maxSeconds: number; markRead: boolean; typing: boolean; split: boolean; maxPerHour: number } {
+  const padrao = ritmoEfetivo(ritmo)
+  const atraso = draft.ritmo === 'proprio' ? atrasoDoRascunho(draft) : null
+  return {
+    minSeconds: atraso?.min ?? padrao.minSeconds,
+    maxSeconds: atraso?.max ?? padrao.maxSeconds,
+    markRead: padrao.markRead,
+    typing: draft.typing,
+    split: padrao.split,
+    maxPerHour: Number(draft.maxPerHour.trim()),
+  }
 }

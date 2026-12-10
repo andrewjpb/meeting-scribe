@@ -3,11 +3,14 @@
 // pelo aviso (`AtendimentoRisk`). Sem agente nenhum, só o caminho para criar um nas Automações. O histórico da conversa
 // é lido aqui, com o `chatId` (a leitura da aba das Automações tem o filtro dela e não é tocada). Contrato 152: a opção
 // "Ler imagens e áudios desta pessoa", com as notas que dependem do modo, da conexão com o Claude e do interruptor geral.
+// Contrato 206: no lugar de "Responder depois de", o interruptor "Usar o ritmo padrão" com o atraso próprio em segundos
+// ou minutos.
 import { Bot, ImageOff, Info, Pause, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { ATENDIMENTO_ABOUT_MAX, ATENDIMENTO_LOG_LIST_MAX, ATENDIMENTO_MEDIA_AUDIO_MAX_SECONDS, type AtendimentoLogEntry, type AtendimentoMode } from '@shared/atendimento'
-import { ROUTE_PATHS } from '@shared/routes'
+import { ROUTE_PATHS, settingsPath, WHATSAPP_RITMO_ANCHOR } from '@shared/routes'
+import { ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_PRESET_LABELS } from '@shared/whatsapp-ritmo'
 import type { WhatsAppChat } from '@shared/whatsapp'
 import { useSettings } from '../../app/settingsStore'
 import { Button } from '../../design/Button'
@@ -21,7 +24,7 @@ import { useAutomations } from '../agents/automationsStore'
 import { useAtendimentoNow } from './AtendimentoBadge'
 import { AtendimentoRisk } from './AtendimentoRisk'
 import { useAtendimento } from './atendimentoStore'
-import { bindingDraft, bindingInput, bindingProblems, DEFAULT_PICKED_HOURS, pausedNow, repliesToday, untilLabel, type BindingDraft } from './status'
+import { bindingDraft, bindingInput, bindingProblems, DEFAULT_PICKED_HOURS, pausedNow, repliesToday, untilLabel, type AtrasoUnidade, type BindingDraft } from './status'
 
 const EMPTY_LOG: readonly AtendimentoLogEntry[] = []
 const SAVE_FAILURE = 'Não foi possível salvar.'
@@ -143,6 +146,63 @@ function SwitchRow({
   )
 }
 
+const UNIDADES: readonly { value: AtrasoUnidade; label: string }[] = [
+  { value: 'segundos', label: 'segundos' },
+  { value: 'minutos', label: 'minutos' },
+]
+
+/** Contrato 206 (mockup 05): "Mínimo" ou "Máximo" do atraso desta conversa, com o número e a unidade. */
+function DelayRow({
+  label,
+  value,
+  unit,
+  dataName,
+  describedBy,
+  onValue,
+  onUnit,
+}: {
+  label: string
+  value: string
+  unit: AtrasoUnidade
+  /** `data-<nome>` do campo e `data-<nome>-unit` da unidade (o smoke acha os dois por eles). */
+  dataName: string
+  describedBy: string | undefined
+  onValue: (value: string) => void
+  onUnit: (unit: AtrasoUnidade) => void
+}) {
+  const id = useId()
+  return (
+    <div className="flex items-center gap-2 text-13 text-text">
+      <label htmlFor={id} className="w-14 shrink-0 text-text-muted">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        aria-describedby={describedBy}
+        {...{ [`data-${dataName}`]: true }}
+        value={value}
+        onChange={(event) => onValue(event.target.value)}
+        className={NUMBER_CLASS}
+      />
+      <select
+        aria-label={`${label}, unidade`}
+        {...{ [`data-${dataName}-unit`]: true }}
+        value={unit}
+        onChange={(event) => onUnit(event.target.value as AtrasoUnidade)}
+        className={`${CONTROL_CLASS} w-[112px] px-2.5`}
+      >
+        {UNIDADES.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
 interface AtendimentoPanelProps {
   chat: WhatsAppChat
   /** O histórico da conversa (`useAtendimentoChatLog`), para "N respostas hoje". */
@@ -201,6 +261,8 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
   // O interruptor geral (`assistant.media`) e a conexão com o Claude decidem o que a opção de mídia mostra.
   const mediaAllowed = useSettings((store) => store.settings.assistant.media)
   const viaCommandLine = useSettings((store) => store.settings.claudeTransport) === 'cli'
+  // Contrato 206: o ritmo padrão (Configurações › Contas › WhatsApp), com os pisos e tetos que o atendimento usa.
+  const ritmoPadrao = ritmoEfetivo(useSettings((store) => store.settings.whatsappRitmo))
   const now = new Date(useAtendimentoNow())
   const agents = state?.agents ?? []
   const binding = state?.bindings.find((item) => item.chatId === chat.id)
@@ -284,6 +346,26 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
 
   const replies = binding ? repliesToday(log, chat.id, now) : null
   const paused = binding && pausedNow(binding, now) && binding.pausedUntil ? untilLabel(binding.pausedUntil, now) : null
+  // Contrato 206: logo abaixo do atraso próprio (mockup 05); com o ritmo padrão, no fim do formulário (mockup 04).
+  const limites = (
+    <>
+      <Group label="Limite de respostas por hora" htmlFor={ids.max}>
+        <div className="flex items-center gap-2 text-13 text-text">
+          <input id={ids.max} type="text" inputMode="numeric" data-atendimento-max-per-hour value={draft.maxPerHour} onChange={(event) => patch({ maxPerHour: event.target.value })} className={NUMBER_CLASS} />
+          por hora, nesta conversa
+        </div>
+        <Problem id={`${ids.max}-problem`} text={problems.maxPerHour} />
+      </Group>
+
+      <Group label="Pausar quando eu responder" htmlFor={ids.pause}>
+        <div className="flex items-center gap-2 text-13 text-text">
+          <input id={ids.pause} type="text" inputMode="numeric" data-atendimento-pause value={draft.pause} onChange={(event) => patch({ pause: event.target.value })} className={NUMBER_CLASS} />
+          minutos
+        </div>
+        <Problem id={`${ids.pause}-problem`} text={problems.pause} />
+      </Group>
+    </>
+  )
 
   return (
     <div data-atendimento-form className="flex min-h-0 flex-1 flex-col">
@@ -352,34 +434,58 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
           </div>
         </fieldset>
 
-        <Group label="Responder depois de" labelId={ids.delay}>
-          <div className="flex items-center gap-2 text-13 text-text">
-            <input
-              type="text"
-              inputMode="numeric"
-              aria-label="Mínimo, em minutos"
-              aria-describedby={problems.delay ? `${ids.delay}-problem` : undefined}
-              data-atendimento-delay-min
-              value={draft.delayMin}
-              onChange={(event) => patch({ delayMin: event.target.value })}
-              className={NUMBER_CLASS}
-            />
-            a
-            <input
-              type="text"
-              inputMode="numeric"
-              aria-label="Máximo, em minutos"
-              aria-describedby={problems.delay ? `${ids.delay}-problem` : undefined}
-              data-atendimento-delay-max
-              value={draft.delayMax}
-              onChange={(event) => patch({ delayMax: event.target.value })}
-              className={NUMBER_CLASS}
-            />
-            minutos
-          </div>
-          <Problem id={`${ids.delay}-problem`} text={problems.delay} />
-          <p className="text-12 text-text-muted">Sorteado a cada resposta. Iguais, o atraso é fixo.</p>
-        </Group>
+        {/* Contrato 206 (mockups 04 e 05): o ritmo padrão das configurações ou o atraso desta conversa. */}
+        <div data-atendimento-ritmo className="flex flex-col gap-1.5">
+          <SwitchRow
+            label="Usar o ritmo padrão"
+            checked={draft.ritmo === 'padrao'}
+            onChange={(on) => patch({ ritmo: on ? 'padrao' : 'proprio' })}
+            action="atendimento-binding-ritmo"
+            dataName="atendimento-ritmo-padrao"
+          />
+          {draft.ritmo === 'padrao' ? (
+            <div className="flex flex-col items-start gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-bg-raised px-3 py-2">
+              <p data-atendimento-ritmo-padrao-linha className="text-13 text-text">
+                <span className="font-semibold text-title">{WHATSAPP_RITMO_PRESET_LABELS[ritmoPadrao.preset]}:</span> responde em {ritmoFaixaCurta(ritmoPadrao.minSeconds, ritmoPadrao.maxSeconds)}
+                {ritmoPadrao.split ? ', em mensagens curtas' : ''}
+              </p>
+              <Link to={settingsPath('contas', WHATSAPP_RITMO_ANCHOR)} data-action="atendimento-ritmo-configuracoes" draggable={false} className={`${NOTE_ACTION_CLASS} text-12`}>
+                Mudar o ritmo padrão
+              </Link>
+            </div>
+          ) : (
+            <>
+              <DelayRow
+                label="Mínimo"
+                value={draft.delayMin}
+                unit={draft.delayMinUnit}
+                dataName="atendimento-delay-min"
+                describedBy={problems.delay ? `${ids.delay}-problem` : undefined}
+                onValue={(delayMin) => patch({ delayMin })}
+                onUnit={(delayMinUnit) => patch({ delayMinUnit })}
+              />
+              <DelayRow
+                label="Máximo"
+                value={draft.delayMax}
+                unit={draft.delayMaxUnit}
+                dataName="atendimento-delay-max"
+                describedBy={problems.delay ? `${ids.delay}-problem` : undefined}
+                onValue={(delayMax) => patch({ delayMax })}
+                onUnit={(delayMaxUnit) => patch({ delayMaxUnit })}
+              />
+              <Problem id={`${ids.delay}-problem`} text={problems.delay} />
+              <p className="text-12 text-text-muted">Sorteado a cada resposta. De 5 segundos a 120 minutos; iguais, o atraso é fixo.</p>
+            </>
+          )}
+        </div>
+        {draft.ritmo === 'proprio' && (
+          <>
+            {limites}
+            <p data-atendimento-ritmo-nota className="text-12 text-text-muted">
+              Marcar como lida, mensagens curtas, limites gerais e horário de silêncio vêm de Configurações › Contas › WhatsApp.
+            </p>
+          </>
+        )}
 
         <SwitchRow label="Mostrar “digitando…” antes de enviar" checked={draft.typing} onChange={(typing) => patch({ typing })} action="atendimento-binding-typing" />
         <SwitchRow
@@ -468,21 +574,7 @@ function BindingForm({ chat, log }: { chat: WhatsAppChat; log: readonly Atendime
           <Problem id={`${ids.hours}-problem`} text={problems.hours} />
         </Group>
 
-        <Group label="Limite de respostas por hora" htmlFor={ids.max}>
-          <div className="flex items-center gap-2 text-13 text-text">
-            <input id={ids.max} type="text" inputMode="numeric" data-atendimento-max-per-hour value={draft.maxPerHour} onChange={(event) => patch({ maxPerHour: event.target.value })} className={NUMBER_CLASS} />
-            por hora, nesta conversa
-          </div>
-          <Problem id={`${ids.max}-problem`} text={problems.maxPerHour} />
-        </Group>
-
-        <Group label="Pausar quando eu responder" htmlFor={ids.pause}>
-          <div className="flex items-center gap-2 text-13 text-text">
-            <input id={ids.pause} type="text" inputMode="numeric" data-atendimento-pause value={draft.pause} onChange={(event) => patch({ pause: event.target.value })} className={NUMBER_CLASS} />
-            minutos
-          </div>
-          <Problem id={`${ids.pause}-problem`} text={problems.pause} />
-        </Group>
+        {draft.ritmo === 'padrao' && limites}
 
         {failure && (
           <Note id="atendimento-binding-error" icon={TriangleAlert} role="alert" layout="stacked">

@@ -1,7 +1,7 @@
 // Textos da aba "Atendimento" (contrato 142, CA9 a CA14).
 import { describe, expect, it } from 'vitest'
 import type { AtendimentoBinding, AtendimentoLogEntry } from '../../src/shared/atendimento'
-import { agentUsage, chatLabel, duplicateName, logActionLabel, logDetail, logWhen } from '../../src/renderer/src/features/atendimento/format'
+import { agentUsage, chatLabel, duplicateName, logActionLabel, logActionLabelDe, logDetail, logRows, logWhen } from '../../src/renderer/src/features/atendimento/format'
 
 const binding = (agentId: string, mode: AtendimentoBinding['mode'], enabled = true): Pick<AtendimentoBinding, 'agentId' | 'enabled' | 'mode'> => ({ agentId, mode, enabled })
 
@@ -24,6 +24,13 @@ describe('logActionLabel (CA9)', () => {
   })
 })
 
+describe('logRows (contrato 220)', () => {
+  it('tira só as sent-part, na mesma ordem', () => {
+    const rows = (['sent-part', 'sent', 'paused', 'sent-part', 'draft-sent'] as const).map((action) => ({ action }))
+    expect(logRows(rows).map((row) => row.action)).toEqual(['sent', 'paused', 'draft-sent'])
+  })
+})
+
 describe('logDetail (CA10)', () => {
   const entry: AtendimentoLogEntry = { at: '2026-11-23T10:00:00.000Z', chatId: '5511@s.whatsapp.net', agentId: 'a', action: 'sent' }
   it('devolve o motivo quando existe', () => {
@@ -34,6 +41,32 @@ describe('logDetail (CA10)', () => {
   })
   it('nunca devolve o id da mensagem', () => {
     expect(logDetail({ ...entry, messageId: 'ABC123' })).toBe('')
+  })
+})
+
+// Contrato 206: os motivos novos no histórico (R8, R12) e o rótulo "Horário de silêncio" (Decisão 4 do plan).
+describe('logDetail e logActionLabelDe com motivo (contrato 206)', () => {
+  const linha = (patch: Partial<AtendimentoLogEntry>): AtendimentoLogEntry => ({ at: '2026-12-09T18:12:00.000Z', chatId: 'c@s.whatsapp.net', agentId: 'a1', action: 'rate-limited', ...patch })
+
+  it('CA6: limites e silêncio com o detalhe do motivo e o rótulo de cada um', () => {
+    const linhas = [linha({ motivo: 'dia' }), linha({ motivo: 'geral-hora' }), linha({ action: 'out-of-hours', motivo: 'silencio' }), linha({ motivo: 'conversa-hora' })]
+    expect(linhas.map(logActionLabelDe)).toEqual(['Limite atingido', 'Limite atingido', 'Horário de silêncio', 'Limite atingido'])
+    expect(linhas.map(logDetail)).toEqual([
+      'Limite do dia atingido: passei a conversa para você',
+      'Limite geral da hora: passei a conversa para você',
+      'Horário de silêncio: passei a conversa para você',
+      'Limite da conversa na hora: passei a conversa para você',
+    ])
+  })
+
+  it('CA7: linha antiga sem motivo, o reason de sempre e o "Retomado por você"', () => {
+    expect(logDetail(linha({ action: 'out-of-hours' }))).toBe('')
+    expect(logActionLabelDe(linha({ action: 'out-of-hours' }))).toBe('Fora do horário')
+    expect(logDetail(linha({ action: 'handed-off', reason: 'pediu desconto' }))).toBe('pediu desconto')
+    expect(logActionLabelDe(linha({ action: 'resumed' }))).toBe('Retomado por você')
+    // O motivo vence o reason; a ação gravada não muda.
+    expect(logDetail(linha({ motivo: 'dia', reason: 'interno' }))).toBe('Limite do dia atingido: passei a conversa para você')
+    expect(logActionLabelDe(linha({ motivo: 'silencio' }))).toBe('Limite atingido')
   })
 })
 

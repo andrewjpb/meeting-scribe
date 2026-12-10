@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import { ATENDIMENTO_BINDING_DEFAULTS, isWithinHours, type AtendimentoBinding, type AtendimentoLogEntry, type AtendimentoRuntimeEntry } from '../../src/shared/atendimento'
 import { isWithinHours as schedulerIsWithinHours } from '../../src/main/whatsapp/atendimento/scheduler'
-import { agentMessageIds, atendimentoStatus, bindingDraft, bindingInput, bindingProblems, repliesToday, riskLines } from '../../src/renderer/src/features/atendimento/status'
+import { DEFAULT_SETTINGS } from '../../src/shared/settings-defaults'
+import { riscoLinhas } from '../../src/renderer/src/features/atendimento/riscoTextos'
+import { agentMessageIds, atendimentoStatus, bindingDraft, bindingInput, bindingProblems, repliesToday, riscoDoRascunho, unidadeDe } from '../../src/renderer/src/features/atendimento/status'
+import * as statusModule from '../../src/renderer/src/features/atendimento/status'
 
 const CHAT = '5511900000001@s.whatsapp.net'
 // Segunda-feira, 23/11/2026, 14:00 (hora local).
@@ -98,6 +101,28 @@ describe('CA10', () => {
     ])
   })
 
+  it('contrato 220 (CA6): agentMessageIds conhece também as sent-part; sem id, ignorada; repliesToday não as conta', () => {
+    const log = [
+      entry('sent', NOW, { messageId: 'p1' }),
+      entry('sent-part', NOW, { messageId: 'p2' }),
+      entry('sent-part', NOW, { messageId: 'p3', agentId: 'a2' }),
+      entry('sent-part', NOW),
+      entry('draft-sent', NOW, { messageId: 'd1' }),
+    ]
+    expect([...agentMessageIds(log)]).toEqual([
+      ['p1', 'a1'],
+      ['p2', 'a1'],
+      ['p3', 'a2'],
+      ['d1', 'a1'],
+    ])
+    expect(repliesToday(log, CHAT, NOW)).toBe(2)
+  })
+
+  it('contrato 220 (CA2): a resposta em 3 partes, como o motor grava (uma sent e duas sent-part), conta 1 em repliesToday', () => {
+    const log = [entry('sent', NOW, { messageId: 'env-1' }), entry('sent-part', NOW, { messageId: 'env-2' }), entry('sent-part', NOW, { messageId: 'env-3' })]
+    expect(repliesToday(log, CHAT, NOW)).toBe(1)
+  })
+
   it('isWithinHours mudou de lugar sem mudar: o do agendador é o mesmo', () => {
     expect(schedulerIsWithinHours).toBe(isWithinHours)
     expect(isWithinHours(null, NOW)).toBe(true)
@@ -108,9 +133,9 @@ describe('CA10', () => {
 describe('formulário do painel', () => {
   it('conversa nova começa com os padrões e o agente pedido', () => {
     const draft = bindingDraft(undefined, 'a1')
-    expect(draft).toMatchObject({ agentId: 'a1', enabled: true, mode: 'draft', delayMin: '2', delayMax: '5', typing: true, identify: false, hoursMode: 'always', maxPerHour: '6', pause: '60' })
+    expect(draft).toMatchObject({ agentId: 'a1', enabled: true, mode: 'draft', ritmo: 'padrao', delayMin: '2', delayMinUnit: 'minutos', delayMax: '5', delayMaxUnit: 'minutos', typing: true, identify: false, hoursMode: 'always', maxPerHour: '6', pause: '60' })
     expect(bindingProblems(draft)).toEqual({})
-    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', delayMinMinutes: 2, delayMaxMinutes: 5, typing: true, identify: false, media: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
+    expect(bindingInput(CHAT, draft)).toEqual({ chatId: CHAT, agentId: 'a1', enabled: true, mode: 'draft', ritmo: 'padrao', delayMinSeconds: 120, delayMaxSeconds: 300, typing: true, identify: false, media: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60 })
     expect(draft.media).toBe(false)
   })
 
@@ -130,8 +155,8 @@ describe('formulário do painel', () => {
 
   it('problemas: atraso invertido, número fora do limite, nenhum dia', () => {
     const base = bindingDraft(undefined, 'a1')
-    expect(bindingProblems({ ...base, delayMin: '5', delayMax: '2' }).delay).toBeDefined()
-    expect(bindingProblems({ ...base, delayMin: '121' }).delay).toBeDefined()
+    expect(bindingProblems({ ...base, ritmo: 'proprio', delayMin: '5', delayMax: '2' }).delay).toBeDefined()
+    expect(bindingProblems({ ...base, ritmo: 'proprio', delayMin: '121' }).delay).toBeDefined()
     expect(bindingProblems({ ...base, maxPerHour: '0' }).maxPerHour).toBeDefined()
     expect(bindingProblems({ ...base, maxPerHour: '31' }).maxPerHour).toBeDefined()
     expect(bindingProblems({ ...base, pause: '1441' }).pause).toBeDefined()
@@ -140,8 +165,59 @@ describe('formulário do painel', () => {
     expect(bindingProblems({ ...base, hoursMode: 'pick', start: '25:00' }).hours).toBeDefined()
   })
 
-  it('linhas do aviso de risco', () => {
-    expect(riskLines({ delayMin: '2', delayMax: '5', typing: true, maxPerHour: '6' })).toEqual(['espera de 2 a 5 minutos antes de responder;', 'mostra “digitando…” antes de enviar;', 'responde no máximo 6 vezes por hora.'])
-    expect(riskLines({ delayMin: '0', delayMax: '0', typing: false, maxPerHour: '3' })).toEqual(['responde sem espera;', 'responde no máximo 3 vezes por hora.'])
+  it('contrato 207: as linhas do aviso de risco saíram daqui (o painel e os cartões usam `riscoLinhas`)', () => {
+    expect('riskLines' in statusModule).toBe(false)
+  })
+})
+
+// Contrato 206: o atraso em segundos ou minutos, o ritmo padrão e a caixa do risco do painel.
+describe('formulário do painel: ritmo (contrato 206)', () => {
+  const proprio = (min: number, max: number) => bindingDraft(binding({ mode: 'auto', ritmo: 'proprio', delayMinSeconds: min, delayMaxSeconds: max }))
+
+  it('bindingDraft: unidade pelos segundos gravados (múltiplo de 60 vira minutos)', () => {
+    expect(proprio(60, 180)).toMatchObject({ ritmo: 'proprio', delayMin: '1', delayMinUnit: 'minutos', delayMax: '3', delayMaxUnit: 'minutos' })
+    expect(proprio(45, 180)).toMatchObject({ delayMin: '45', delayMinUnit: 'segundos', delayMax: '3', delayMaxUnit: 'minutos' })
+    expect(unidadeDe(120)).toBe('minutos')
+    expect(unidadeDe(90)).toBe('segundos')
+  })
+
+  it('CA4: ligar o ritmo padrão guarda o próprio; 45 s a 3 min vai em segundos; 4 s trava; ligado, o 4 escondido não trava', () => {
+    const draft = proprio(60, 180)
+    const padrao = { ...draft, ritmo: 'padrao' as const }
+    expect(bindingProblems(padrao)).toEqual({})
+    expect(bindingInput(CHAT, padrao)).toEqual({ ...bindingInput(CHAT, draft), ritmo: 'padrao', delayMinSeconds: 60, delayMaxSeconds: 180 })
+    const misto = { ...draft, delayMin: '45', delayMinUnit: 'segundos' as const, delayMax: '3', delayMaxUnit: 'minutos' as const }
+    expect(bindingProblems(misto)).toEqual({})
+    const pedido = bindingInput(CHAT, misto)
+    expect({ ritmo: pedido.ritmo, delayMinSeconds: pedido.delayMinSeconds, delayMaxSeconds: pedido.delayMaxSeconds }).toEqual({ ritmo: 'proprio', delayMinSeconds: 45, delayMaxSeconds: 180 })
+    const quatro = { ...draft, delayMin: '4', delayMinUnit: 'segundos' as const }
+    expect(bindingProblems(quatro).delay).toBe('Use de 5 segundos a 120 minutos.')
+    expect(bindingProblems({ ...quatro, ritmo: 'padrao' }).delay).toBeUndefined()
+    expect(bindingProblems({ ...quatro, ritmo: 'padrao' })).toEqual({})
+    // Limites de cada unidade e o máximo menor que o mínimo, depois de converter.
+    expect(bindingProblems({ ...draft, delayMin: '121' }).delay).toBe('Use de 5 segundos a 120 minutos.')
+    expect(bindingProblems({ ...draft, delayMin: '7201', delayMinUnit: 'segundos' }).delay).toBe('Use de 5 segundos a 120 minutos.')
+    expect(bindingProblems({ ...draft, delayMin: '7200', delayMinUnit: 'segundos', delayMax: '120' }).delay).toBeUndefined()
+    expect(bindingProblems({ ...draft, delayMin: '200', delayMinUnit: 'segundos' }).delay).toBe('O segundo número não pode ser menor que o primeiro.')
+  })
+
+  const natural = { ...DEFAULT_SETTINGS.whatsappRitmo, preset: 'natural' as const, markRead: true, split: true }
+
+  it('CA5: as cinco linhas com o padrão Natural, e as que somem com lida, divisão e "digitando…" desligados', () => {
+    const draft = { ...bindingDraft(undefined, 'a1'), mode: 'auto' as const }
+    expect(riscoLinhas(riscoDoRascunho(draft, natural))).toEqual([
+      'espera de 2 a 5 minutos antes de responder;',
+      'marca como lida e “lê” por alguns segundos;',
+      'mostra “digitando…” antes de enviar;',
+      'manda respostas longas em até 3 mensagens curtas;',
+      'responde no máximo 6 vezes por hora.',
+    ])
+    expect(riscoLinhas(riscoDoRascunho({ ...draft, typing: false }, { ...natural, markRead: false, split: false }))).toEqual(['espera de 2 a 5 minutos antes de responder;', 'responde no máximo 6 vezes por hora.'])
+  })
+
+  it('CA5: com o ritmo próprio, o atraso da conversa (de/até e fixo)', () => {
+    expect(riscoLinhas(riscoDoRascunho(proprio(45, 180), natural))[0]).toBe('espera de 45 segundos a 3 minutos antes de responder;')
+    expect(riscoLinhas(riscoDoRascunho(proprio(180, 180), natural))[0]).toBe('espera 3 minutos antes de responder;')
+    expect(riscoLinhas({ minSeconds: 180, maxSeconds: 180, markRead: false, typing: false, split: false, maxPerHour: 6 })).toEqual(['espera 3 minutos antes de responder;', 'responde no máximo 6 vezes por hora.'])
   })
 })

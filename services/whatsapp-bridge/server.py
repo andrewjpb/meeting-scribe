@@ -19,6 +19,10 @@
 # mensagem, e o app só chama com o interruptor "Mostrar quando estou digitando" ligado. Em `/events`, `reactions` (as
 # reações juntas de uma mensagem) e `presence` (alguém digitando numa conversa; quem expira o aviso é o app).
 #
+# Contrato 203: `POST /chats/:id/read {messageIds}` marca como lidas (o recibo de leitura) de 1 a 20 mensagens recebidas e
+# guardadas na conversa. Não é mensagem e não envia texto; recusa grupo (`@g.us`) antes de qualquer conferência, e o app só
+# chama pelo atendimento do Assistente em "Responder sozinho".
+#
 # Ao subir, escreve uma linha JSON no stdout: {"event": "ready", "port": N, "version": "..."}. Logs vão para o
 # stderr e nunca levam texto de mensagem.
 import argparse
@@ -54,6 +58,8 @@ PHOTO_URL_MAX = 700_000
 CHAT_ID = re.compile(r'^[\w.+:-]{1,120}@[\w.-]{1,60}$')
 MESSAGE_ID = re.compile(r'^[A-Za-z0-9_.:+-]{1,200}$')
 PHONE = re.compile(r'^\d{8,15}$')
+# Contrato 203: quantas mensagens um pedido de leitura marca, no máximo.
+READ_IDS_MAX = 20
 # Contrato 179: o whatsmeow desiste do QR depois de uns minutos e fecha a conexão sem avisar. O "Conectar" (`/pair`) recria
 # o cliente quando o QR sumiu ou venceu (o primeiro código de cada cliente vale 60 s, os seguintes 20 s; a folga cobre a
 # consulta da tela a cada 3 s), no máximo uma vez a cada 30 s, e espera até 8 s o cliente novo dizer o QR (o socket aberto)
@@ -622,6 +628,30 @@ def make_handler(bridge, token, instance_id=''):
                 return self.send_json(502, {'error': 'presence'})
             return self.send_json(200, {'ok': True})
 
+        def read(self, chat_id, body):
+            """Contrato 203: marca como lidas as mensagens recebidas e guardadas da conversa (nunca grupo; não é mensagem)."""
+            if chat_id.endswith('@g.us'):
+                return self.send_json(400, {'error': 'group'})
+            ids = body.get('messageIds')
+            if (
+                not CHAT_ID.match(chat_id)
+                or not isinstance(ids, list)
+                or not 1 <= len(ids) <= READ_IDS_MAX
+                or not all(isinstance(item, str) and MESSAGE_ID.fullmatch(item) for item in ids)
+            ):
+                return self.send_json(400, {'error': 'read'})
+            if bridge.health()['state'] != 'connected':
+                return self.send_json(409, {'error': 'state'})
+            targets = [target for target in (bridge.store.quoted(chat_id, item) for item in dict.fromkeys(ids)) if target is not None and not target['fromMe']]
+            if not targets:
+                return self.send_json(404, {'error': 'message'})
+            try:
+                bridge.backend.mark_read(chat_id, targets)
+            except Exception as error:  # noqa: BLE001
+                log(f'leitura falhou: {type(error).__name__}')
+                return self.send_json(502, {'error': 'read'})
+            return self.send_json(200, {'ok': True, 'count': len(targets)})
+
         def do_POST(self):
             if not self.authorized():
                 return
@@ -673,6 +703,9 @@ def make_handler(bridge, token, instance_id=''):
             match = re.fullmatch(r'/chats/([^/]+)/presence', path)
             if match:
                 return self.presence(unquote(match.group(1)), body)
+            match = re.fullmatch(r'/chats/([^/]+)/read', path)
+            if match:
+                return self.read(unquote(match.group(1)), body)
             # Só o serviço falso (smoke e testes): ler o QR, receber uma mensagem.
             control = getattr(bridge.backend, 'control', None)
             if path.startswith('/_fake/') and control is not None:

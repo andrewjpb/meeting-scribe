@@ -10,7 +10,8 @@
 // 0,6 s e devolve o lote falso (`fake-ai-notes.mjs`) entre cercas. Com a dos Detalhes do WhatsApp ("Você lê uma
 // conversa do WhatsApp…", contrato 32), espera 0,6 s e devolve os Detalhes falsos (`fake-whatsapp-insights.mjs`). Com a
 // da correção ao enviar ("Você corrige mensagens de WhatsApp…", contrato 35), devolve a correção falsa (`fake-correct.mjs`).
-// Com a do atendimento ("Você responde mensagens de WhatsApp…", contrato 144), responde confirmando o recebimento.
+// Com a do atendimento ("Você responde mensagens de WhatsApp…", contrato 144), responde confirmando o recebimento
+// (contrato 208: com "SMOKE-RITMO-LONGA" numa mensagem pendente, a resposta de dois parágrafos do smoke do ritmo).
 // Com a do Painel de e-mail ("Você lê e-mails recebidos…", contrato 156), o JSON de `fake-email-dashboard.mjs`.
 // Com a do "Pedir um board…" ("Você monta boards…", contrato 188), o JSON de `fake-board-spec.mjs`.
 // Com a da triagem ("Você faz a triagem de…", contrato 164), devolve a etiqueta: urgente quando a última mensagem da
@@ -21,6 +22,9 @@
 // depois a mensagem `assistant` inteira e o `result`. A resposta cita a reunião mais recente com o link
 // `meeting:<id>` e diz quantos arquivos a pasta tem e se o histórico veio. Pergunta com "devagar" sai em 40
 // pedaços espaçados (dá tempo de clicar em "Parar"); com "ferramenta", tenta o Bash e recebe a negação.
+//
+// Contrato 200: "resuma o PDF anexado pela linha de comando" lê o `Midia - Anexo - …` do bloco dos anexos da pergunta (com
+// o passo Read) e responde com o nome do anexo entre « »; nenhuma outra pergunta muda.
 //
 // Contrato 16: toda resposta do chat anuncia o modelo no `system/init`, pensa antes (`thinking` em pedaços
 // e o bloco inteiro na mensagem `assistant`, com um `<b>` que tem de aparecer como texto), lê com três
@@ -153,6 +157,11 @@ function runMcp(command, rest) {
 }
 
 const MODEL_IDS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' }
+/** Contrato 208: uma linha "(pendente) …" do bloco da conversa com o marcador do smoke do ritmo (as respondidas não contam). */
+const RITMO_LONGA_PENDENTE = /^\(pendente\) .*SMOKE-RITMO-LONGA/m
+/** Contrato 208: a resposta de dois parágrafos do smoke do ritmo (a mesma do `fake-acp-agent.mjs`). */
+const ritmoLonga = (contact) =>
+  `Oi, ${contact}! Temos sim, a mesa de 6 lugares está disponível.\n\nPara Campinas a entrega leva de 5 a 7 dias úteis, com frete grátis acima de R$ 1.500.`
 const model = MODEL_IDS[args[args.indexOf('--model') + 1]] ?? MODEL_IDS.haiku
 
 if (args[0] === 'mcp') {
@@ -242,14 +251,31 @@ if (args[0] === 'mcp') {
       emit({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, is_error: denied, content }] } })
       if (denied) denials.push({ tool_name: name, tool_use_id: id, tool_input: input })
     }
-    if (folder.index) await use('Read', { file_path: join(process.cwd(), 'INDICE.md') })
-    if (folder.file) await use('Read', { file_path: join(process.cwd(), folder.file) })
-    await use('Grep', { pattern: 'decid', path: process.cwd() })
-    await use('Bash', { command: /ferramenta/i.test(question) ? 'ls ~' : 'cat ~/.ssh/config' }, true)
-    const cite = folder.first ? `[${folder.first.title} · ${folder.first.day}](meeting:${folder.first.id})` : 'Não encontrei nas reuniões.'
-    const text = folder.index
-      ? `Li o **INDICE.md**: ${folder.count} reuniões. A mais recente é ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
-      : `Esta conversa é só sobre ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+    // Contrato 200: o anexo pela linha de comando. Lê o primeiro `Midia - Anexo - …` do bloco dos anexos, com o passo Read,
+    // e responde com o nome entre « ».
+    const attached = /resuma o pdf anexado pela linha de comando/i.test(question) ? /^- «(.+?)» · .+? → (Midia - Anexo - [0-9a-f]+\.(?:pdf|md)) \(/m.exec(question) : null
+    let text
+    if (attached) {
+      const size = (() => {
+        try {
+          return readFileSync(join(process.cwd(), attached[2])).byteLength
+        } catch {
+          return 0
+        }
+      })()
+      const found = size > 0
+      if (found) await use('Read', { file_path: join(process.cwd(), attached[2]) })
+      text = found ? `Li o anexo «${attached[1]}» pela linha de comando: fala da receita do trimestre.` : 'Não achei o anexo na pasta.'
+    } else {
+      if (folder.index) await use('Read', { file_path: join(process.cwd(), 'INDICE.md') })
+      if (folder.file) await use('Read', { file_path: join(process.cwd(), folder.file) })
+      await use('Grep', { pattern: 'decid', path: process.cwd() })
+      await use('Bash', { command: /ferramenta/i.test(question) ? 'ls ~' : 'cat ~/.ssh/config' }, true)
+      const cite = folder.first ? `[${folder.first.title} · ${folder.first.day}](meeting:${folder.first.id})` : 'Não encontrei nas reuniões.'
+      text = folder.index
+        ? `Li o **INDICE.md**: ${folder.count} reuniões. A mais recente é ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+        : `Esta conversa é só sobre ${cite}.\n\n- Arquivos na pasta: ${folder.files.length}\n- Histórico: ${history ? 'sim' : 'não'}`
+    }
     const slow = /devagar/i.test(question)
     const parts = slow ? 40 : 6
     const size = Math.ceil(text.length / parts)
@@ -316,8 +342,11 @@ if (args[0] === 'mcp') {
     // nome do contato (o smoke confere o texto em `/_fake/sent`).
     if (systemPrompt.startsWith('Você responde mensagens de WhatsApp')) {
       const contact = /<contato>([^<]*)<\/contato>/.exec(input)?.[1]?.trim().split(' ')[0] || 'tudo bem'
+      // Contrato 208 (whatsapp-ritmo): a mensagem pendente com "SMOKE-RITMO-LONGA" recebe a resposta de dois parágrafos
+      // que o envio divide em duas mensagens curtas; as outras continuam com a confirmação de sempre.
+      const texto = RITMO_LONGA_PENDENTE.test(input) ? ritmoLonga(contact) : `Recebido, ${contact}! Já anotei aqui.`
       process.stdout.write(
-        `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, result: JSON.stringify({ acao: 'responder', texto: `Recebido, ${contact}! Já anotei aqui.` }), usage: { input_tokens: Math.ceil(input.length / 4), output_tokens: 20 }, total_cost_usd: 0.0003 })}\n`,
+        `${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, result: JSON.stringify({ acao: 'responder', texto }), usage: { input_tokens: Math.ceil(input.length / 4), output_tokens: 20 }, total_cost_usd: 0.0003 })}\n`,
         () => process.exit(0),
       )
       return

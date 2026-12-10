@@ -30,6 +30,9 @@
 # quem mandou e a mensagem citada, refeita do que ficou guardado); a reação, pelo `build_reaction`; a presença, pelo
 # `send_chat_presence` (só quando o app pede, com o interruptor ligado). O "digitando…" dos outros pode não chegar enquanto a
 # conta não estiver marcada como disponível; o serviço não marca (isso muda o "online" e as notificações do celular).
+#
+# Contrato 203: o recibo de leitura sai pelo `mark_read` do neonize (`ReceiptType.READ`), só numa conversa individual (a
+# ponte recusa grupo), com a própria conversa como remetente.
 import base64
 import hashlib
 import json
@@ -512,6 +515,15 @@ class NeonizeBackend:
         user, server = chat_id.split('@', 1)
         value = ChatPresence.CHAT_PRESENCE_COMPOSING if state == 'composing' else ChatPresence.CHAT_PRESENCE_PAUSED
         self.client.send_chat_presence(build_jid(user, server), value, ChatPresenceMedia.CHAT_PRESENCE_MEDIA_TEXT)
+
+    def mark_read(self, chat_id, targets):
+        """Contrato 203: o recibo de leitura das mensagens recebidas numa conversa individual (quem mandou é a conversa)."""
+        from neonize.utils import build_jid
+        from neonize.utils.enum import ReceiptType
+
+        user, server = chat_id.split('@', 1)
+        chat = build_jid(user, server)
+        self.client.mark_read(*[target['id'] for target in targets], chat=chat, sender=chat, receipt=ReceiptType.READ)
 
     def send_media(self, chat_id, kind, mime, data, caption, name):
         """Contrato 39: envia a imagem ou o vídeo com a legenda; `(id, mensagem serializada)`."""

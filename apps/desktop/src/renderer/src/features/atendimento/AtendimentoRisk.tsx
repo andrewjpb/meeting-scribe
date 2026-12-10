@@ -1,12 +1,14 @@
 // Aviso de risco do atendimento automático (contrato 143): aparece no painel da conversa, no lugar do formulário, antes
 // do primeiro "Responder sozinho". Como o `RiskPanel` do pareamento: o botão só se habilita com a caixa marcada e
-// "Cancelar" volta sem nada. A lista diz o que o agente vai fazer nesta conversa, com os valores do formulário.
+// "Cancelar" volta sem nada. A lista diz o que o agente vai fazer nesta conversa, com os valores do formulário e, desde
+// o contrato 206, o ritmo que vale (`riscoLinhas`).
 import { TriangleAlert } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Button } from '../../design/Button'
 import { Icon } from '../../design/Icon'
-import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO } from './riscoTextos'
-import { riskLines, type BindingDraft } from './status'
+import { useSettings } from '../../app/settingsStore'
+import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO, riscoLinhas } from './riscoTextos'
+import { riscoDoRascunho, type BindingDraft } from './status'
 
 interface AtendimentoRiskProps {
   draft: BindingDraft
@@ -16,6 +18,8 @@ interface AtendimentoRiskProps {
 }
 
 export function AtendimentoRisk({ draft, busy, onAccept, onCancel }: AtendimentoRiskProps) {
+  // Contrato 206: o ritmo que vale (o padrão das configurações ou o próprio da conversa).
+  const ritmo = useSettings((store) => store.settings.whatsappRitmo)
   const [accepted, setAccepted] = useState(false)
   const titleId = useId()
   const checkId = useId()
@@ -31,7 +35,7 @@ export function AtendimentoRisk({ draft, busy, onAccept, onCancel }: Atendimento
         <p className="text-text">{RISCO_CLIENTE}</p>
         <p className="text-text">{RISCO_DIMINUIR}</p>
         <ul data-atendimento-risk-list className="flex flex-col gap-1.5">
-          {riskLines(draft).map((line) => (
+          {riscoLinhas(riscoDoRascunho(draft, ritmo)).map((line) => (
             <li key={line} className="flex gap-2 text-text">
               <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 bg-text-faint" />
               <span className="min-w-0">{line}</span>

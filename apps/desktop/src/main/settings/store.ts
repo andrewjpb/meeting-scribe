@@ -13,6 +13,8 @@ import { z } from 'zod'
 import { ASSISTANT_FOLDERS_MAX, type AssistantFolder } from '../../shared/assistant-folders'
 import { assistantFolderSchema } from '../../shared/assistant-folders-schema'
 import { applySettingsPatch, DEFAULT_SETTINGS, type AppSettings, type SettingsPatch } from '../../shared/settings-defaults'
+import type { WhatsAppRitmoSettings } from '../../shared/whatsapp-ritmo'
+import { parseWhatsAppRitmoSave } from '../../shared/whatsapp-ritmo-schema'
 import type { EmailSignature } from '../../shared/email-signature'
 import { emailRuleListSchema, type EmailRule } from '../../shared/email-rules'
 import { audioFolderSchema, brandLogoSchema, checkEmailAccounts, claudePathSchema, emailSignatureSchema, modelIdSchema, parseEmailAccounts, parseEmailRules, parseEmailSignatures, parseSettings, parseSettingsPatch, SETTINGS_VERSION, type StoredEmailAccount } from './schema'
@@ -41,6 +43,11 @@ export interface SettingsStore {
    * lança erro e nada é gravado.
    */
   updateAssistantFolders(change: (current: readonly AssistantFolder[]) => AssistantFolder[]): Promise<AppSettings>
+  /**
+   * Contrato 202, só para o main (o canal `scribe:whatsapp-ritmo-save`): o ritmo padrão das respostas automáticas no
+   * WhatsApp. Fora dos limites lança erro e nada é gravado; num ritmo pronto, o atraso gravado é o da tabela.
+   */
+  setWhatsAppRitmo(value: WhatsAppRitmoSettings): Promise<AppSettings>
   /** Só para o main, depois de copiar o logo para `userData/branding/` (`branding/service.ts`); `null` volta ao símbolo da LAP. */
   setBrandLogo(name: string | null): Promise<AppSettings>
   /** Só para o main (`email/service.ts`): as contas de email, com a senha cifrada. */
@@ -163,6 +170,12 @@ export function createFileSettingsStore({ dir, onChange, now = Date.now }: FileS
         if (changed === current.assistant.folders) return current
         const folders = z.array(assistantFolderSchema).max(ASSISTANT_FOLDERS_MAX).parse(changed)
         return commit({ ...current, assistant: { ...current.assistant, folders } })
+      }),
+    setWhatsAppRitmo: (value) =>
+      serial(async () => {
+        const whatsappRitmo = parseWhatsAppRitmoSave(value)
+        if (!whatsappRitmo) throw new Error('ritmo do WhatsApp inválido')
+        return commit({ ...(await load()), whatsappRitmo })
       }),
     setBrandLogo: (name) => serial(async () => commit({ ...(await load()), brandLogo: name === null ? null : brandLogoSchema.parse(name) })),
     getEmailAccounts: () =>

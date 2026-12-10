@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createAtendimentoScheduler, GLOBAL_MAX_PER_HOUR, isWithinHours, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
+import { ATENDIMENTO_SMOKE_TIME_SCALE, createAtendimentoScheduler, isWithinHours, type SchedulerDeps } from '../src/main/whatsapp/atendimento/scheduler'
 import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoBinding } from '../src/shared/atendimento'
 
 const MINUTE = 60_000
@@ -54,12 +54,14 @@ function fakeDeps(randomValue = 0) {
   return { deps, advance, timers, due, created, cleared, random, now: () => now }
 }
 
-const incoming = (messageId: string, overrides: Partial<AtendimentoBinding> = {}, pausedAll = false, chatId = '5511999990000@c.us') => ({
-  chatId,
-  messageId,
-  binding: binding({ chatId, ...overrides }),
-  pausedAll,
-})
+/** Contrato 204: o atraso chega resolvido pelo serviço; aqui, o da própria conversa. */
+const incoming = (messageId: string, overrides: Partial<AtendimentoBinding> = {}, pausedAll = false, chatId = '5511999990000@c.us') => {
+  const b = binding({ chatId, ...overrides })
+  return { chatId, messageId, binding: b, pausedAll, delay: { minSeconds: b.delayMinSeconds, maxSeconds: b.delayMaxSeconds } }
+}
+
+/** Os limites gerais de hoje no ritmo padrão. */
+const LIMITES = { maxPerHour: 30, maxPerDay: 80 }
 
 describe('agendador do atendimento (contrato 140)', () => {
   it('CA1: sorteia o atraso entre o mínimo e o máximo', () => {
@@ -75,13 +77,25 @@ describe('agendador do atendimento (contrato 140)', () => {
     expect(result.dueAt).toBeGreaterThan(START + 4 * MINUTE)
 
     const fixed = fakeDeps(0.7)
-    expect(createAtendimentoScheduler(fixed.deps).onIncoming(incoming('m1', { delayMinMinutes: 3, delayMaxMinutes: 3 }))).toEqual({ status: 'scheduled', dueAt: START + 3 * MINUTE })
+    expect(createAtendimentoScheduler(fixed.deps).onIncoming(incoming('m1', { delayMinSeconds: 180, delayMaxSeconds: 180 }))).toEqual({ status: 'scheduled', dueAt: START + 3 * MINUTE })
+  })
+
+  it('contrato 202, CA11: o atraso em segundos; a escala do smoke multiplica só o atraso sorteado', () => {
+    const plain = fakeDeps(0)
+    const normal = createAtendimentoScheduler(plain.deps).onIncoming(incoming('m1', { delayMinSeconds: 60, delayMaxSeconds: 180 }))
+    expect(normal.status === 'scheduled' ? normal.dueAt - START : null).toBe(60_000)
+
+    const scaled = fakeDeps(0)
+    const smoke = createAtendimentoScheduler({ ...scaled.deps, timeScale: ATENDIMENTO_SMOKE_TIME_SCALE }).onIncoming(incoming('m1', { delayMinSeconds: 60, delayMaxSeconds: 180 }))
+    expect(smoke.status === 'scheduled' ? smoke.dueAt - START : null).toBe(1000)
+    expect(scaled.created).toEqual([1000])
+    expect(ATENDIMENTO_SMOKE_TIME_SCALE).toBe(1 / 60)
   })
 
   it('CA2: atraso zero passa pelo temporizador com 0 ms, nunca de forma síncrona', () => {
     const fake = fakeDeps(0.5)
     const scheduler = createAtendimentoScheduler(fake.deps)
-    expect(scheduler.onIncoming(incoming('m1', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(scheduler.onIncoming(incoming('m1', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
     expect(fake.due).toEqual([])
     expect(fake.created).toEqual([0])
     fake.advance(0)
@@ -131,8 +145,8 @@ describe('agendador do atendimento (contrato 140)', () => {
 
     const zero = fakeDeps(0.5)
     const immediate = createAtendimentoScheduler(zero.deps)
-    expect(immediate.onIncoming(incoming('z1', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
-    expect(immediate.onIncoming(incoming('z2', { delayMinMinutes: 0, delayMaxMinutes: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(immediate.onIncoming(incoming('z1', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
+    expect(immediate.onIncoming(incoming('z2', { delayMinSeconds: 0, delayMaxSeconds: 0 }))).toEqual({ status: 'scheduled', dueAt: START })
     zero.advance(0)
     expect(zero.due).toEqual([{ chatId: '5511999990000@c.us', ids: ['z1', 'z2'], at: START }])
   })
@@ -142,7 +156,7 @@ describe('agendador do atendimento (contrato 140)', () => {
     const scheduler = createAtendimentoScheduler(fake.deps)
     scheduler.onIncoming(incoming('a1', {}, false, 'a@c.us'))
     fake.advance(MINUTE)
-    scheduler.onIncoming(incoming('b1', { delayMinMinutes: 5, delayMaxMinutes: 5 }, false, 'b@c.us'))
+    scheduler.onIncoming(incoming('b1', { delayMinSeconds: 300, delayMaxSeconds: 300 }, false, 'b@c.us'))
     expect(fake.cleared).toEqual([])
     expect(fake.timers.size).toBe(2)
     fake.advance(MINUTE)
@@ -190,36 +204,62 @@ describe('agendador do atendimento (contrato 140)', () => {
     const fake = fakeDeps(0)
     const scheduler = createAtendimentoScheduler(fake.deps)
     for (let i = 0; i < 6; i++) {
-      expect(scheduler.canSend('a@c.us', 6)).toBe(true)
+      expect(scheduler.limitReason('a@c.us', 6, LIMITES)).toBeNull()
       scheduler.recordSent('a@c.us')
       fake.advance(5 * MINUTE)
     }
-    expect(scheduler.canSend('a@c.us', 6)).toBe(false)
-    expect(scheduler.canSend('b@c.us', 6)).toBe(true)
+    expect(scheduler.limitReason('a@c.us', 6, LIMITES)).toBe('conversa-hora')
+    expect(scheduler.limitReason('b@c.us', 6, LIMITES)).toBeNull()
     fake.advance(60 * MINUTE - 30 * MINUTE - 1)
-    expect(scheduler.canSend('a@c.us', 6)).toBe(false)
+    expect(scheduler.limitReason('a@c.us', 6, LIMITES)).toBe('conversa-hora')
     fake.advance(1)
-    expect(scheduler.canSend('a@c.us', 6)).toBe(true)
+    expect(scheduler.limitReason('a@c.us', 6, LIMITES)).toBeNull()
 
     const global = fakeDeps(0)
     const all = createAtendimentoScheduler(global.deps)
-    for (let i = 0; i < GLOBAL_MAX_PER_HOUR; i++) {
+    for (let i = 0; i < 30; i++) {
       all.recordSent(`chat-${i % 10}@c.us`)
       global.advance(MINUTE)
     }
-    expect(GLOBAL_MAX_PER_HOUR).toBe(30)
-    expect(all.canSend('chat-0@c.us', 30)).toBe(false)
-    expect(all.canSend('outra@c.us', 30)).toBe(false)
+    expect(all.limitReason('chat-0@c.us', 30, LIMITES)).toBe('geral-hora')
+    expect(all.limitReason('outra@c.us', 30, LIMITES)).toBe('geral-hora')
     global.advance(30 * MINUTE)
-    expect(all.canSend('outra@c.us', 30)).toBe(true)
+    expect(all.limitReason('outra@c.us', 30, LIMITES)).toBeNull()
   })
 
   it('CA11: sem cota na hora, a mensagem não agenda', () => {
     const fake = fakeDeps(0)
     const scheduler = createAtendimentoScheduler(fake.deps)
     scheduler.recordSent('5511999990000@c.us')
-    expect(scheduler.onIncoming(incoming('m1', { maxPerHour: 1 }))).toEqual({ status: 'skipped', reason: 'rate-limited' })
+    expect(scheduler.onIncoming(incoming('m1', { maxPerHour: 1 }))).toEqual({ status: 'skipped', reason: 'rate-limited', limit: 'conversa-hora' })
     expect(fake.created).toEqual([])
+  })
+
+  it('contrato 204, CA8: semente, ordem dos limites, hora deslizante e dia local', () => {
+    const fake = fakeDeps(0)
+    const scheduler = createAtendimentoScheduler(fake.deps)
+    // START é 10:00: 3 envios da conversa `a` nos últimos 30 min e mais 76 de hoje, antes das 9:00, em várias conversas.
+    const hoje = (minutos: number, chatId: string) => ({ chatId, at: START - minutos * MINUTE })
+    const sent = [hoje(10, 'a'), hoje(20, 'a'), hoje(30, 'a'), ...Array.from({ length: 76 }, (_, i) => hoje(61 + i * 6, `c${i % 7}`))]
+    // Fora do dia: ontem às 23:59. Fora da hora: 61 min atrás (já entre os 76).
+    const ontem = { chatId: 'b', at: new Date(2026, 10, 22, 23, 59).getTime() }
+    scheduler.seed([...sent, ontem])
+    expect(sent).toHaveLength(79)
+    expect(scheduler.limitReason('a', 3, LIMITES)).toBe('conversa-hora')
+    expect(scheduler.limitReason('b', 6, LIMITES)).toBeNull()
+    scheduler.recordSent('b')
+    expect(scheduler.limitReason('b', 6, LIMITES)).toBe('dia')
+    // Os de 61 min atrás não contam na hora: só os 3 de `a` e o de `b`.
+    expect(scheduler.limitReason('d', 6, { maxPerHour: 4, maxPerDay: 300 })).toBe('geral-hora')
+    expect(scheduler.limitReason('d', 6, { maxPerHour: 5, maxPerDay: 300 })).toBeNull()
+    // Tetos de N2: 500 por hora vale 60 e 9000 por dia vale 300.
+    const full = fakeDeps(0)
+    const capped = createAtendimentoScheduler(full.deps)
+    capped.seed(Array.from({ length: 60 }, (_, i) => ({ chatId: `x${i}`, at: START - i * 1000 })))
+    expect(capped.limitReason('y', 6, { maxPerHour: 500, maxPerDay: 9000 })).toBe('geral-hora')
+    // Na chegada, o limite geral só conta com `limits` (o "Responder sozinho"); sem eles, só o da conversa.
+    expect(capped.onIncoming({ ...incoming('m1'), limits: { maxPerHour: 500, maxPerDay: 9000 } })).toEqual({ status: 'skipped', reason: 'rate-limited', limit: 'geral-hora' })
+    expect(capped.onIncoming(incoming('m2')).status).toBe('scheduled')
   })
 
   it('CA12: cancelar devolve os ids pendentes; cancelar tudo devolve as conversas', () => {

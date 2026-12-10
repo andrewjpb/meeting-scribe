@@ -1,5 +1,5 @@
 ---
-status: proposto
+status: arquivado
 feature: whatsapp-ritmo
 tipo: plan
 data: 2026-12-09

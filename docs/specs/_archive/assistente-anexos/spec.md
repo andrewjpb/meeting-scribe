@@ -1,5 +1,5 @@
 ---
-status: aprovada
+status: arquivado
 feature: assistente-anexos
 tipo: spec
 data: 2026-12-09
