@@ -127,3 +127,24 @@ smoke. Não commitar.
   troca todo caractere de controle (código menor que 0x20, e 0x7f) por espaço, junta espaços
   repetidos, apara as pontas e só então aplica o corte em `ATENDIMENTO_TEMA_MAX`; se sobrar vazio,
   o registro fica sem `tema`. Teste com `"Or\u0007çamento\u0000  novo"` → `"Or çamento novo"`.
+
+## Adendo 2 (10/12/2026, depois da revisão cega; devolução única)
+
+A revisão aceitou os 18 critérios. Estes pontos fecham a invariante que protege o agente (o serviço
+vai chamar o acompanhamento de dentro do caminho de resposta) e cobrem regras que estavam sem teste.
+
+- **CA19 (novo), nenhum método lança, nem de forma síncrona:** todo método público é total. Com
+  argumento malformado (`m`, `o`, `ultimas` ausentes ou de tipo errado; `detalhe` ou `tema` que não
+  são texto), com `now` devolvendo `NaN` ou lançando, e com `log` lançando, o método não lança, não
+  rejeita, não grava nada inválido e avisa pelo `log` quando há `log`. `aguardando` devolve
+  `undefined` no pior caso. Teste que chama cada método com `undefined as never` nos argumentos e
+  com `now: () => NaN`.
+- **CA20 (novo), `ligou` não conta duas vezes:** uma mensagem que já pertence a um atendimento não
+  entra no `antes-de-ligar`. Ao percorrer as mensagens do contato candidatas, da mais velha para a
+  mais nova, a primeira cujo `id` já é o `id` de um atendimento no registro (`obter`), ou que este
+  processo já viu em `chegou`/`pulou`, encerra a lista: ela e as seguintes ficam de fora. Exemplo:
+  m1 (antes de existir vínculo), m2 e m3 (puladas como `desligado`, atendimento de id m2); `ligou`
+  grava um `antes-de-ligar` só com m1 (`mensagens: 1`). Se não sobrar nenhuma, não grava.
+- **Testes que faltavam (o comportamento já existe):** pulo do mesmo motivo com outro `agentId`
+  abre outro atendimento; um `chegou` aceito no meio quebra a soma dos pulos; um `chegou` logo
+  depois de `respondeu`, sem esperar a gravação, abre sequência nova e não soma na que fechou.

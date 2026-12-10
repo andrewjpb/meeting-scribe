@@ -119,3 +119,19 @@ componentes" do fora de escopo.
   `data-atendimento-totais`. Com `totais` nulo não renderiza nada.
 - CA17: as três peças só usam tokens de `tokens.css` (o gate de cores e formas passa) e ficam
   legíveis no tema escuro (mesmos tokens).
+
+## Adendo 2 (10/12/2026, na implementação; três pontos em que o contrato divergia do desenho aprovado)
+
+O desenho é o que o Andrew aprovou; onde o contrato dizia outra coisa, o erro era do contrato.
+
+- **CA9, média ausente:** com `esperaMediaMs: null` a última parte **não some**: é
+  `{ valor: 'sem dados', rotulo: 'de espera média' }`, como no desenho (função `totals` do HTML).
+- **CA15, dica da espera correndo no modo `curto`:** o `title` é o texto inteiro com a inicial
+  maiúscula, "Esperando há 4 min", como no desenho. O texto visível continua "há 4 min", e fora do
+  modo `curto` continua "esperando há 4 min".
+- **CA16, peso do valor:** 700 (`font-bold`), como `.nums b` do desenho, e não 600. O peso 700 é
+  permitido pela constituição (`docs/specs/desktop-shell/design.md`).
+- **Mantido o contrato:** em `textoDetalhe` o motivo vem antes de "N mensagens" (CA8). Nenhum
+  quadro do desenho mostra os dois juntos; na tabela, o motivo na frente deixa a coluna legível.
+- **Fixado o que o contrato não dizia:** `loadAtendimentos` não guarda erro (como `loadLog`);
+  `setFiltros({ periodo: undefined })` mantém o período; o pedido da lista vai sem `limit`.
