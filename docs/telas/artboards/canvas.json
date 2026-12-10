@@ -120,9 +120,9 @@
     "WhatsAppRitmoPainel.dc.html": { "x": 1360, "y": 24240, "w": 1280, "h": 1600, "title": "WhatsApp · painel do atendimento com o ritmo padrão e com o atraso próprio (um abaixo do outro)" },
     "AssistenteRitmoCartao.dc.html": { "x": 2720, "y": 24240, "w": 1280, "h": 1000, "title": "Assistente · Criar agente de atendimento com a linha do ritmo e Mudar o ritmo" },
     "WhatsAppRitmoConversa.dc.html": { "x": 4080, "y": 24240, "w": 1280, "h": 800, "title": "WhatsApp · resposta do agente em mensagens curtas" },
-    "AutomacoesRitmoHistorico.dc.html": { "x": 5440, "y": 24240, "w": 1280, "h": 800, "title": "Automações › Atendimento · Histórico com os motivos de limite e de silêncio" },
+    "AutomacoesRitmoHistorico.dc.html": { "x": 5440, "y": 24240, "w": 1280, "h": 800, "title": "Automações › Atendimento · Histórico com os motivos de limite e de silêncio (tabela antiga, de antes da 0.34.0: hoje uma linha por atendimento, em AutomacoesAtendimentosHistorico)" },
     "AutomacoesAgentesPersonagem.dc.html": { "x": 0, "y": 26720, "w": 1280, "h": 1600, "title": "Automações › Agentes ao vivo com personagem, no claro e no escuro (um abaixo do outro)" },
-    "AutomacoesAtendimentoPersonagem.dc.html": { "x": 1360, "y": 26720, "w": 1280, "h": 1600, "title": "Automações › Atendimento ao vivo com personagem e a folha de estados da capivara (um abaixo do outro)" },
+    "AutomacoesAtendimentoPersonagem.dc.html": { "x": 1360, "y": 26720, "w": 1280, "h": 1600, "title": "Automações › Atendimento ao vivo com personagem e a folha de estados da capivara (um abaixo do outro; o Histórico é a tabela antiga, de antes da 0.34.0)" },
     "AgenteFormPersonagem.dc.html": { "x": 2720, "y": 26720, "w": 1280, "h": 1180, "title": "Automações › Agentes · Novo agente com o seletor de personagem, o Jeito e Ícone e cor" },
     "AgenteAtendimentoFormPersonagem.dc.html": { "x": 4080, "y": 26720, "w": 1280, "h": 1180, "title": "Automações › Atendimento · Novo agente de atendimento com o seletor de personagem" },
     "WhatsAppPersonagem.dc.html": { "x": 5440, "y": 26720, "w": 1280, "h": 800, "title": "WhatsApp · selo, etiqueta e painel do atendimento com o personagem" },
@@ -132,7 +132,10 @@
     "AtendimentoProntos.dc.html": { "x": 10880, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Atendimento · galeria Agentes prontos (os 3)" },
     "AgentesInstalacaoNova.dc.html": { "x": 12240, "y": 26720, "w": 1280, "h": 800, "title": "Automações › Agentes · instalação nova com Beto, Bia e Tuca e a faixa Estes três já vieram prontos" },
     "AgentesRecuperacao.dc.html": { "x": 0, "y": 29200, "w": 1280, "h": 1600, "title": "Automações › Agentes · faixa da recuperação na volta de versão, no claro e no escuro (um abaixo do outro)" },
-    "AtendimentoRecuperacao.dc.html": { "x": 1360, "y": 29200, "w": 1280, "h": 800, "title": "Automações › Atendimento · faixa da recuperação na volta de versão" }
+    "AtendimentoRecuperacao.dc.html": { "x": 1360, "y": 29200, "w": 1280, "h": 800, "title": "Automações › Atendimento · faixa da recuperação na volta de versão (o Histórico abaixo é a tabela antiga, de antes da 0.34.0; a atual está em AutomacoesAtendimentosHistorico)" },
+
+    "WhatsAppAtendimentosConversa.dc.html": { "x": 0, "y": 31680, "w": 1280, "h": 1800, "title": "WhatsApp › painel Atendimento · Atendendo desde e Atendimentos desta conversa, no claro e no escuro (um abaixo do outro)" },
+    "AutomacoesAtendimentosHistorico.dc.html": { "x": 1360, "y": 31680, "w": 1280, "h": 3060, "title": "Automações › Atendimento · Histórico com uma linha por atendimento: 7 dias, filtrado e no escuro (um abaixo do outro)" }
   },
   "order": [
     "Main.dc.html",
@@ -208,6 +211,8 @@
     "AgentesInstalacaoNova.dc.html",
     "AgentesRecuperacao.dc.html",
     "AtendimentoRecuperacao.dc.html",
+    "WhatsAppAtendimentosConversa.dc.html",
+    "AutomacoesAtendimentosHistorico.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",
