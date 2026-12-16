@@ -2,13 +2,18 @@
 // "Editar" mudou (só isso vai em `campos`), o "Criar agente" travado pelo nome repetido e o pedido do clique. O main
 // confere tudo de novo no canal `scribe:chat-action-atendimento`. Contrato 193: o pedido leva o modo, o "Apresenta-se" e
 // o aceite da tela; as contas do cartão "Atendimento da conversa" (`AtendimentoCards.tsx`): o pedido, as linhas "Hoje" e
-// "Depois", o "Confirmar" travado e a linha das opções.
+// "Depois", o "Confirmar" travado e a linha das opções. Contrato 238: as contas do cartão "Editar agente de atendimento"
+// (`AtendimentoCards.tsx`): os campos que mudam, o formulário do "Editar", o "Salvar alterações" travado e o pedido.
 import {
+  ATENDIMENTO_AGENTE_NADA_MUDA_TEXT,
   ATENDIMENTO_MODO_LABELS,
+  ATENDIMENTO_NOME_EXISTE_TEXT,
+  type AtendimentoAgenteCampos,
   type AtendimentoConversaAcao,
   type ChatActionAtendimentoCampos,
   type ChatActionAtendimentoConversa,
   type ChatActionAtendimentoCriar,
+  type ChatActionAtendimentoEditar,
   type ChatActionAtendimentoRequest,
   type ChatActionRef,
 } from '@shared/assistant'
@@ -209,4 +214,68 @@ export const ATENDIMENTO_OPCOES_PADRAO: ChatActionAtendimentoConversa['opcoes'] 
   typing: ATENDIMENTO_BINDING_DEFAULTS.typing,
   maxPerHour: ATENDIMENTO_BINDING_DEFAULTS.maxPerHour,
   pauseOnMyReplyMinutes: ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes,
+}
+
+/** Contrato 238: os campos do cartão de editar, na ordem do cartão de criar. */
+export const ATENDIMENTO_EDITAR_CAMPOS = ['nome', 'regras', 'tom', 'nunca', 'modelo'] as const
+export type AtendimentoEditarCampo = (typeof ATENDIMENTO_EDITAR_CAMPOS)[number]
+
+/** Contrato 238 (R1): os campos em que o depois é diferente do antes (o que o cartão mostra como mudança). */
+export function atendimentoEditarMudancas(antes: AtendimentoAgenteCampos, depois: AtendimentoAgenteCampos): ReadonlySet<AtendimentoEditarCampo> {
+  return new Set(ATENDIMENTO_EDITAR_CAMPOS.filter((campo) => antes[campo] !== depois[campo]))
+}
+
+/** Os campos como o main os grava: o nome numa linha, os textos sem espaços nas pontas. */
+const limpo = (form: AtendimentoCardForm): AtendimentoAgenteCampos => ({
+  nome: form.nome.replace(/\s+/g, ' ').trim(),
+  regras: form.regras.trim(),
+  tom: form.tom.trim(),
+  nunca: form.nunca.trim(),
+  modelo: form.modelo,
+})
+
+/** Contrato 238 (R5): o que está nos campos do "Editar" é o agente de hoje (nada muda). */
+export function atendimentoEditarIgualAntes(antes: AtendimentoAgenteCampos, form: AtendimentoCardForm): boolean {
+  const agora = limpo(form)
+  return ATENDIMENTO_EDITAR_CAMPOS.every((campo) => agora[campo] === antes[campo])
+}
+
+/**
+ * Contrato 238 (R4): o nome do "Editar" continua o que outro agente já tem (o aviso da proposta vale até o nome mudar; outra
+ * caixa ou outros espaços não contam).
+ */
+export function atendimentoEditarNomeTomado(action: Pick<ChatActionAtendimentoEditar, 'depois' | 'error'>, nome: string): boolean {
+  return action.error === ATENDIMENTO_NOME_EXISTE_TEXT && action.depois !== null && nameKey(nome) === nameKey(action.depois.nome)
+}
+
+/**
+ * Contrato 238 (devolução): o nome digitado no "Editar" é o de outro agente da lista do atendimento (a mesma chave do main e
+ * do store; o próprio agente não conta).
+ */
+export function atendimentoEditarNomeDeOutro(agentes: readonly { id: string; name: string }[], agentId: string, nome: string): boolean {
+  return agentes.some((agent) => agent.id !== agentId && nameKey(agent.name) === nameKey(nome))
+}
+
+/**
+ * Contrato 238 (CA9): "Salvar alterações" habilitado. Sem o agente, nunca. Fora do "Editar", só sem aviso. No "Editar", com
+ * nome e regras preenchidos, com alguma mudança em relação ao agente de hoje e sem o nome que outro agente já tem (o da
+ * proposta ou, devolução, o de qualquer agente em `agentes`); o aviso de "nada muda" ou do nome da proposta deixa de valer
+ * quando os campos mudam (o main confere tudo de novo no clique).
+ */
+export function podeSalvarEdicao(
+  action: Pick<ChatActionAtendimentoEditar, 'status' | 'agente' | 'antes' | 'depois' | 'error'>,
+  form: AtendimentoCardForm | null,
+  agentes: readonly { id: string; name: string }[] = [],
+): boolean {
+  if (action.status !== 'proposed' || !action.agente || !action.antes || !action.depois) return false
+  if (form === null) return action.error === null
+  if (action.error !== null && action.error !== ATENDIMENTO_NOME_EXISTE_TEXT && action.error !== ATENDIMENTO_AGENTE_NADA_MUDA_TEXT) return false
+  if (!atendimentoFormValido(form) || atendimentoEditarIgualAntes(action.antes, form)) return false
+  return !atendimentoEditarNomeTomado(action, form.nome) && !atendimentoEditarNomeDeOutro(agentes, action.agente.id, form.nome)
+}
+
+/** Contrato 238 (CA5, CA9): o pedido de "Salvar alterações": os cinco campos do depois que está na tela (o do "Editar", se aberto). */
+export function atendimentoEditarPedido(depois: AtendimentoAgenteCampos, form: AtendimentoCardForm | null): AtendimentoPedido {
+  const campos = form ?? depois
+  return { campos: { nome: campos.nome, regras: campos.regras, tom: campos.tom, nunca: campos.nunca, modelo: campos.modelo } }
 }

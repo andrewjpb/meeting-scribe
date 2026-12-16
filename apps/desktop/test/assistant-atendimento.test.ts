@@ -395,7 +395,7 @@ describe('contrato 153: instrução, fonte, abrir e canal', () => {
     }
   })
 
-  it('CA13: a seção "Atendimento no WhatsApp" do AUTOMACOES.md, sem regras, tom e "nunca"; some vazia e bloqueada', async () => {
+  it('CA13: a seção "Atendimento no WhatsApp" do AUTOMACOES.md, com regras, tom e "nunca" (contrato 237); some vazia e bloqueada', async () => {
     const store = atendimentoStore()
     const snapshot = { agents: [], tasks: [], runs: [] }
     // Sem agente e sem atendimento, a seção não existe.
@@ -412,12 +412,17 @@ describe('contrato 153: instrução, fonte, abrir e canal', () => {
     const overview = await atendimentoOverview(await store.state(), (chatId) => Promise.resolve(names[chatId] ?? null), NOW)
     const text = automationsMarkdown(snapshot, SP, overview)
     expect(text).toContain('\n## Atendimento no WhatsApp\n')
-    expect(text).toContain('- Agente de atendimento: Atendente da loja · modelo Sonnet')
-    expect(text).toContain('- Agente de atendimento: Suporte · modelo Haiku')
+    // Contrato 237 (CA7): as regras, o tom e o "nunca" passam a ir, uma linha cada; o campo vazio não aparece.
+    expect(text).toContain('- Agente de atendimento: Atendente da loja · modelo Sonnet · regras: REGRA-SECRETA · tom: TOM-SECRETO · nunca: NUNCA-SECRETO\n')
+    expect(text).toContain('- Agente de atendimento: Suporte · modelo Haiku · regras: outra\n')
     expect(text).toContain(`- Conversa atendida: Pedro Alves · id da conversa: ${PEDRO} · agente Atendente da loja · modo Rascunho · ligado · apresenta-se como assistente: não · pausado até seg 23/11 12:00`)
     // Sem o nome do WhatsApp, o número do id.
     expect(text).toContain(`- Conversa atendida: 5511922220000 · id da conversa: ${BRUNO} · agente Suporte · modo Responder sozinho · desligado · apresenta-se como assistente: não`)
-    for (const secret of ['REGRA-SECRETA', 'TOM-SECRETO', 'NUNCA-SECRETO']) expect(text).not.toContain(secret)
+    // Passou do teto, o campo é cortado e termina com "… (cortado)".
+    const longo = await store.saveAgent({ id: null, name: 'Longo', instructions: 'r'.repeat(2500), tone: 't'.repeat(400), never: 'n'.repeat(1200), model: 'haiku' })
+    if (!longo.ok) throw new Error('agente')
+    const cortado = automationsMarkdown(snapshot, SP, await atendimentoOverview(await store.state(), () => Promise.resolve(null), NOW))
+    expect(cortado).toContain(`- Agente de atendimento: Longo · modelo Haiku · regras: ${'r'.repeat(2000)}… (cortado) · tom: ${'t'.repeat(300)}… (cortado) · nunca: ${'n'.repeat(1000)}… (cortado)\n`)
     // A pausa que já passou não aparece.
     const later = await atendimentoOverview(await store.state(), () => Promise.resolve(null), Date.parse('2026-11-24T00:00:00Z'))
     expect(automationsMarkdown(snapshot, SP, later)).not.toContain('pausado até')
@@ -627,7 +632,7 @@ describe('contrato 192: modo, identificar e aceite no cartão de criar', () => {
     expect(await cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_AGENTE_MARCADO_TEXT, modo: 'draft', identificar: true, aceiteRiscoEm: null })
   })
 
-  it('CA22: a fonte com o id da conversa, o modo, o desligado, o "apresenta-se", a pausa e o "Pausar todos"', async () => {
+  it('CA22: a fonte com o id da conversa, o modo, o desligado, o "apresenta-se", a pausa, o "Pausar todos" e as regras, o tom e o "nunca" (contrato 237)', async () => {
     const store = atendimentoStore()
     const agent = await store.saveAgent({ id: null, name: 'Acompanhamento Bruno', instructions: 'REGRA-SECRETA', tone: 'TOM-SECRETO', never: 'NUNCA-SECRETO', model: 'haiku' })
     if (!agent.ok) throw new Error('agente')
@@ -648,6 +653,7 @@ describe('contrato 192: modo, identificar e aceite no cartão de criar', () => {
     expect(text).toContain('Todos os atendimentos estão pausados')
     expect(text).toContain('proponha o cartão atendimento-conversa')
     expect(text).toContain('- Conversa atendida: Bruno Lima · id da conversa: 5511922220000@s.whatsapp.net · agente Acompanhamento Bruno · modo Responder sozinho · ligado · apresenta-se como assistente: não · pausado até seg 23/11 11:00')
-    for (const secret of ['REGRA-SECRETA', 'TOM-SECRETO', 'NUNCA-SECRETO']) expect(text).not.toContain(secret)
+    // Contrato 237 (CA1, CA2): as regras, o tom e o "nunca" do agente vão para a fonte, cortados pelo teto de cada campo.
+    for (const secret of ['REGRA-SECRETA', 'TOM-SECRETO', 'NUNCA-SECRETO']) expect(text).toContain(secret)
   })
 })
