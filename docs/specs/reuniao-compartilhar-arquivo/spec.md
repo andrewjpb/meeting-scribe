@@ -3,7 +3,7 @@ feature: reuniao-compartilhar-arquivo
 titulo: Compartilhar uma reunião por arquivo, com quem também tem o app
 status: aprovada
 aprovada_em: 2026-12-13
-versao_alvo: 0.35.0
+versao_alvo: 0.36.0
 data: 2026-12-13
 semana: 2026-W50
 depende_de: atendimento-historico-detalhado (0.34.0, ainda não publicada) pela fila de versões
@@ -116,7 +116,7 @@ recebe e tem o app dá dois cliques no arquivo e a reunião entra no app dela, c
 - N5. Importar não chama o Claude e não gasta nada. O conteúdo recebido só vai ao Claude se a pessoa
   pedir algo sobre aquela reunião depois, como em qualquer reunião.
 - N6. Compartilhar não muda a reunião de origem.
-- N7. Quem recebe precisa do app na versão 0.35.0 ou mais nova.
+- N7. Quem recebe precisa do app na versão 0.36.0 ou mais nova.
 
 ## Telas de impacto no usuário
 
