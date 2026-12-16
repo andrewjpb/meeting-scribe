@@ -47,3 +47,15 @@ Requisitos da spec: R10, R13–R17 e o ensino dos blocos de R1 (238) e R7–R9 (
 
 ## Gates
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar smoke. Não commitar.
+
+## Adendo 1 (16/12/2026, depois da revisão cega)
+
+- **Exceção à regra "só proponha cartões quando a pessoa pedir":** quando a conversa atendida é com um robô ou
+  atendimento automático e a pessoa está tratando do atendimento dessa conversa (ligar, criar agente, perguntar por que
+  não respondeu), o Assistente pode propor por conta própria o cartão `pausa-resposta` com 0, explicando por quê. É a
+  única exceção; continua valendo um cartão de atendimento por resposta (com outro cartão, a sugestão vai no texto).
+- **CA3 corrigido para bater com o 239:** numa conversa pausada, o `ligar` já vem com "Retomar agora" marcado
+  (`retomar: true`) e tira a pausa; para manter a pausa, `retomar: false`. O Assistente nunca diz que a pausa continua
+  sem `retomar: false` no bloco.
+- **Regras cortadas na fonte:** ao escrever `regras`, devolver as quebras de linha onde a fonte mostra " / "; se as
+  regras terminam em "(cortado)", não reescrever `regras`: avisar que essa parte se edita em Automações › Atendimento.
