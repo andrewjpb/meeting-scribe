@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ChatActionAtendimentoEditar } from '../src/shared/assistant'
+import type { ChatActionAtendimentoConversa, ChatActionAtendimentoEditar } from '../src/shared/assistant'
 import { extractActions } from '../src/main/chat/actions'
 import { assistantSystemPrompt } from '../src/main/claude-cli/chat'
 import { createAtendimentoStore } from '../src/main/whatsapp/atendimento/store'
@@ -63,6 +63,34 @@ describe('contrato 241: o prompt do Assistente para o atendimento', () => {
     expect(card).toMatchObject({ kind: 'atendimento-agente-editar', error: null })
     expect(card?.depois?.regras).toContain('Se pedirem o e-mail, informe vendas@loja.example.')
     expect(card?.depois?.regras).toContain('Para pedido de orçamento, passe para mim.')
+  })
+
+  it('Contrato 242: os exemplos de "ligar" com "retomar", "retomar" e "pausa-resposta" passam pelo esquema do 239 e viram o cartão', async () => {
+    const own = mkdtempSync(join(tmpdir(), 'prompt-atendimento-'))
+    dirs.push(own)
+    const store = createAtendimentoStore({ dir: own, now: () => NOW, newId: () => 'ag-1' })
+    const saved = await store.saveAgent({ id: null, name: 'Atendente da loja', instructions: 'Responda dúvidas sobre prazos de entrega e trocas.', model: 'haiku' })
+    expect(saved.ok).toBe(true)
+    const conversa = '5511922220000@s.whatsapp.net'
+    expect((await store.saveBinding({ chatId: conversa, agentId: 'ag-1', mode: 'draft' })).ok).toBe(true)
+    // Pausada pela resposta do dono: o "ligar" e o "retomar" têm o que tirar.
+    expect(await store.setPausedUntil(conversa, new Date(NOW + 3_600_000).toISOString())).toBe(true)
+    const linhas = [...assistantSystemPrompt('all').matchAll(/```lap-acao\n(\{"tipo": "atendimento-conversa"[^\n]+)\n```/g)].map((m) => m[1] ?? '')
+    const resolver = {
+      atendimento: () => store.state(),
+      whatsappChat: (chatId: string) => Promise.resolve(chatId === conversa ? { name: 'Cliente da loja', kind: 'person' as const, phone: '+55 11 92222-0000' } : null),
+      now: () => NOW,
+      timeZone: () => SP,
+      newId: () => 'a1',
+    }
+    const cartao = async (acao: string): Promise<ChatActionAtendimentoConversa | undefined> => {
+      const linha = linhas.find((item) => (JSON.parse(item) as { acao?: string }).acao === acao) ?? ''
+      expect(linha, acao).not.toBe('')
+      return (await extractActions(`\`\`\`lap-acao\n${linha}\n\`\`\``, resolver)).actions[0] as ChatActionAtendimentoConversa | undefined
+    }
+    expect(await cartao('ligar')).toMatchObject({ kind: 'atendimento-conversa', acao: 'ligar', retomar: true, error: null })
+    expect(await cartao('retomar')).toMatchObject({ kind: 'atendimento-conversa', acao: 'retomar', error: null })
+    expect(await cartao('pausa-resposta')).toMatchObject({ kind: 'atendimento-conversa', acao: 'pausa-resposta', pausaResposta: 0, error: null })
   })
 
   it('CA2 (R13): consultar a seção "Atendimento no WhatsApp" antes de afirmar; sem a informação, dizer que não sabe', () => {

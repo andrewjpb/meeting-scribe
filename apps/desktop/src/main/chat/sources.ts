@@ -28,6 +28,7 @@
 // Contrato 237 (D4 de `assistente-edita-atendimento`): cada agente passa a levar as regras, o tom e o "nunca" (uma linha
 // cada, com teto por campo), e cada conversa o ritmo, o horário, a pausa quando você responde e os últimos 5 atendimentos
 // dos últimos 7 dias (sem tema e sem texto de mensagem).
+// Contrato 242: a frase do cartão `atendimento-conversa` cita também o retomar e o "pausar quando eu responder" (239).
 import { randomUUID } from 'node:crypto'
 import { chmod, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -365,7 +366,7 @@ function atendimentoLines(overview: AtendimentoOverview | null | undefined, time
     '',
     '## Atendimento no WhatsApp',
     '',
-    'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia. Para ligar, trocar o agente ou o modo, pausar ou desligar o atendimento de uma conversa, proponha o cartão atendimento-conversa com o id da conversa desta lista.',
+    'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia. Para ligar, trocar o agente ou o modo, pausar, retomar, mudar o "pausar quando eu responder" ou desligar o atendimento de uma conversa, proponha o cartão atendimento-conversa com o id da conversa desta lista.',
     '',
     ...(overview.bindings.some((binding) => binding.recentes !== null) ? [`Embaixo de cada conversa atendida, os últimos ${ATENDIMENTO_FONTE_RECENTES} atendimentos dela nos últimos 7 dias, do mais novo para o mais velho.`, ''] : []),
     ...(overview.pausedAll ? ['Todos os atendimentos estão pausados (Pausar todos).'] : []),
