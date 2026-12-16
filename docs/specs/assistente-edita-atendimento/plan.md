@@ -45,10 +45,11 @@ Caminhos abaixo relativos a `apps/desktop/`.
 | 239 | Cartão da conversa: Retomar, "Retomar agora" no Ligar, `pausa-resposta`, resultado que diz a pausa | `shared/assistant.ts`, `main/chat/actions.ts`, `main/chat/store.ts`, `main/index.ts` (deps ~2469), `AtendimentoCards.tsx`, `atendimentoCard.ts`, `chatStore.ts`, testes | 238 | 2 |
 | 241 | Prompt: blocos novos e regras de conduta R10, R13–R17 | `main/claude-cli/chat.ts`, teste do prompt | 238 (formato) | 2 |
 | 240 | Envio pelo cartão do Assistente não pausa o agente | `main/whatsapp/atendimento/service.ts`, `preload/index.ts`, `shared/ipc.ts`, `main/index.ts` (canal), `ActionCards.tsx` (`WhatsAppCard`), testes | 239 (index.ts) | 3 |
+| 243 | A janela não se desloca ao abrir a conversa pelo Histórico (achado alto do teste navegado da 0.34.0) | `renderer/.../whatsapp/whatsappStore.ts` e componente da conversa, e/ou `renderer/.../atendimento/AtendimentoLog.tsx` | — | 3 |
 | 242 | Smoke, prints, agente falso, README, guia do app, artboards, notas da versão | `main/smoke.ts`, `test/fixtures/fake-acp-agent.mjs`, docs | 237–241 | 4 |
 
 Regras de wave respeitadas: na wave 1, 237 e 238 não dividem arquivo; na wave 2, 239 e 241 também não (241 só mexe no
-prompt). 240 fica sozinho na wave 3 porque divide `main/index.ts` com 239 e `ActionCards.tsx` com 238.
+prompt). 243 entrou na wave 3 em 16/12 a pedido do Andrew e não divide arquivo com o 240 (só renderer do WhatsApp/Automações). 240 não vai para a wave 2 porque divide `main/index.ts` com 239 e `ActionCards.tsx` com 238.
 
 ## Gates desta feature
 
