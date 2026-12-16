@@ -3,7 +3,8 @@
 // "Criar agente" até mudar de verdade, e o erro do canal volta como recusa. Canal falso. Contrato 192 (CA26): o pedido que
 // marca a conversa leva `modo: 'draft'` e o "identificar" do cartão, e o store do chat os passa adiante. Contrato 193
 // (CA11): o pedido com o modo, o "Apresenta-se" e o aceite da tela nos dois cartões, as linhas "Hoje"/"Depois", o
-// "Confirmar" travado e a linha das opções. Contrato 207 (CA2): a linha do ritmo e a das opções sem o atraso.
+// "Confirmar" travado e a linha das opções. Contrato 207 (CA2): a linha do ritmo e a das opções sem o atraso. Contrato 239
+// (CA1 a CA5, CA10): "Retomar agora" no ligar pausado, o retomar, a pausa por resposta e o store do chat levando os dois.
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
@@ -18,12 +19,15 @@ import {
   ATENDIMENTO_OPCOES_PADRAO,
   atendimentoCamposAlterados,
   atendimentoCardForm,
+  atendimentoConversaExtra,
   atendimentoConversaPedido,
   atendimentoFormValido,
   atendimentoNomeBloqueado,
   atendimentoPedido,
+  comRetomarAgora,
   hojeDepoisTexto,
   opcoesTexto,
+  pausaRespostaMinutos,
   podeConfirmar,
   ritmoLinha,
   type AtendimentoEscolha,
@@ -236,6 +240,79 @@ describe('contrato 193 (CA11): o cartão "Atendimento da conversa"', () => {
   })
 })
 
+describe('contrato 239: "Retomar agora", retomar e "Pausar quando eu responder" no cartão da conversa', () => {
+  const now = new Date(2026, 11, 9, 11, 0)
+  const pausa = new Date(2026, 11, 9, 12, 13).toISOString()
+  const PAUSADO = { ...HOJE, pausedUntil: pausa, pauseOnMyReplyMinutes: 60 }
+
+  it('CA1: no ligar pausado, o "Depois" diz "sem pausa" com "Retomar agora" e "pausado até" sem; sem pausa, como antes', () => {
+    const ligar = conversa({ hoje: PAUSADO, modo: 'auto', retomar: true })
+    expect(hojeDepoisTexto(ligar, 'auto', now, true)).toEqual({
+      hoje: 'Acompanhamento Bruno · Rascunho · ligado · pausado até 12:13',
+      depois: 'Acompanhamento Bruno · Responder sozinho · ligado · sem pausa',
+    })
+    expect(hojeDepoisTexto(ligar, 'auto', now, false).depois).toBe('Acompanhamento Bruno · Responder sozinho · ligado · pausado até 12:13')
+    expect(hojeDepoisTexto(conversa({ hoje: HOJE }), 'draft', now, true).depois).toBe('Acompanhamento Bruno · Rascunho · ligado')
+    expect(comRetomarAgora(ligar)).toBe(true)
+    expect(comRetomarAgora(conversa({ hoje: HOJE }))).toBe(false)
+    expect(comRetomarAgora(conversa({ acao: 'desligar', hoje: PAUSADO }))).toBe(false)
+  })
+
+  it('CA2: o pedido do ligar pausado leva a caixa; sem pausa, não leva; podeConfirmar com tudo igual só com "Retomar agora"', () => {
+    const ligar = conversa({ hoje: PAUSADO, retomar: true })
+    const extra = atendimentoConversaExtra(ligar)
+    expect(extra.retomar).toBe(true)
+    expect(atendimentoConversaPedido(ligar, RASCUNHO, extra)).toEqual({ modo: 'draft', identificar: false, retomar: true })
+    expect(atendimentoConversaPedido(ligar, RASCUNHO, { ...extra, retomar: false })).toEqual({ modo: 'draft', identificar: false, retomar: false })
+    expect(atendimentoConversaPedido(ligar, RASCUNHO)).toEqual({ modo: 'draft', identificar: false, retomar: true })
+    expect(atendimentoConversaPedido(ligar, SOZINHO, extra)).toBeNull()
+    expect(atendimentoConversaPedido(conversa({ hoje: HOJE }), RASCUNHO, { ...extra, retomar: true })).toEqual({ modo: 'draft', identificar: false })
+    // Tudo igual ao de hoje: só "Retomar agora" muda alguma coisa.
+    expect(podeConfirmar(ligar, RASCUNHO, extra)).toBe(true)
+    expect(podeConfirmar(ligar, RASCUNHO, { ...extra, retomar: false })).toBe(false)
+  })
+
+  it('CA3: retomar: "sem pausa" no "Depois", pedido só com a referência, "Confirmar" só com pausa e sem aviso', () => {
+    const retomar = conversa({ acao: 'retomar', hoje: PAUSADO })
+    expect(hojeDepoisTexto(retomar, 'draft', now).depois).toBe('Acompanhamento Bruno · Rascunho · ligado · sem pausa')
+    expect(atendimentoConversaPedido(retomar, ACEITO, atendimentoConversaExtra(retomar))).toEqual({})
+    expect(podeConfirmar(retomar, RASCUNHO, atendimentoConversaExtra(retomar))).toBe(true)
+    expect(podeConfirmar(conversa({ acao: 'retomar', hoje: HOJE }), RASCUNHO)).toBe(false)
+    expect(podeConfirmar(conversa({ acao: 'retomar', hoje: PAUSADO, error: 'Nada muda: a conversa não está pausada.' }), RASCUNHO)).toBe(false)
+  })
+
+  it('CA4/CA5: pausa-resposta: o estado inicial, os minutos com os limites do painel, o pedido e o "Confirmar"', () => {
+    const naoPausar = conversa({ acao: 'pausa-resposta', hoje: { ...HOJE, pauseOnMyReplyMinutes: 60 }, pausaResposta: 0 })
+    const inicial = atendimentoConversaExtra(naoPausar)
+    // Proposto "Não pausar": o "Pausar" guarda os minutos de hoje.
+    expect(inicial.pausa).toEqual({ pausar: false, minutos: '60' })
+    expect(atendimentoConversaExtra(conversa({ acao: 'pausa-resposta', hoje: HOJE, pausaResposta: 30 })).pausa).toEqual({ pausar: true, minutos: '30' })
+    // Cartão sem `pauseOnMyReplyMinutes` no "Hoje" (gravado antes): o de `opcoes`.
+    expect(atendimentoConversaExtra(conversa({ acao: 'pausa-resposta', hoje: HOJE, opcoes: { ...ATENDIMENTO_OPCOES_PADRAO, pauseOnMyReplyMinutes: 15 }, pausaResposta: 0 })).pausa).toEqual({ pausar: false, minutos: '15' })
+    expect(pausaRespostaMinutos({ pausar: false, minutos: 'x' })).toBe(0)
+    expect(pausaRespostaMinutos({ pausar: true, minutos: ' 45 ' })).toBe(45)
+    expect(pausaRespostaMinutos({ pausar: true, minutos: '0' })).toBe(0)
+    expect(pausaRespostaMinutos({ pausar: true, minutos: '1440' })).toBe(1440)
+    for (const minutos of ['1441', '-1', '1.5', '', 'trinta', '123456']) expect(pausaRespostaMinutos({ pausar: true, minutos }), minutos).toBeNull()
+    expect(atendimentoConversaPedido(naoPausar, RASCUNHO, inicial)).toEqual({ pausaResposta: 0 })
+    expect(atendimentoConversaPedido(naoPausar, RASCUNHO, { ...inicial, pausa: { pausar: true, minutos: '20' } })).toEqual({ pausaResposta: 20 })
+    expect(atendimentoConversaPedido(naoPausar, RASCUNHO, { ...inicial, pausa: { pausar: true, minutos: '2000' } })).toBeNull()
+    expect(atendimentoConversaPedido(naoPausar, RASCUNHO)).toEqual({ pausaResposta: 0 })
+    expect(podeConfirmar(naoPausar, RASCUNHO, inicial)).toBe(true)
+    // Os minutos de hoje (60) ou inválidos travam o "Confirmar".
+    expect(podeConfirmar(naoPausar, RASCUNHO, { ...inicial, pausa: { pausar: true, minutos: '60' } })).toBe(false)
+    expect(podeConfirmar(naoPausar, RASCUNHO, { ...inicial, pausa: { pausar: true, minutos: '2000' } })).toBe(false)
+    expect(podeConfirmar(naoPausar, RASCUNHO, { ...inicial, pausa: { pausar: true, minutos: '30' } })).toBe(true)
+    expect(hojeDepoisTexto(naoPausar, 'draft', now).hoje).toBe('Acompanhamento Bruno · Rascunho · ligado')
+  })
+
+  it('as ações de antes continuam iguais com o terceiro argumento', () => {
+    for (const acao of ['pausar', 'desligar'] as const) expect(atendimentoConversaPedido(conversa({ acao, hoje: PAUSADO }), ACEITO, atendimentoConversaExtra(conversa({ acao })))).toEqual({})
+    expect(atendimentoConversaPedido(conversa({ acao: 'trocar-modo', hoje: PAUSADO }), ACEITO, { retomar: true, pausa: { pausar: true, minutos: '60' } })).toEqual({ modo: 'auto', identificar: false, aceiteRisco: true })
+    expect(podeConfirmar(conversa({ acao: 'trocar-modo', hoje: PAUSADO }), RASCUNHO, { retomar: true, pausa: { pausar: true, minutos: '60' } })).toBe(false)
+  })
+})
+
 describe('contrato 207 (CA2): a linha do ritmo nos cartões', () => {
   const ritmo = (patch: Partial<WhatsAppRitmoSettings>): WhatsAppRitmoSettings => ({ ...WHATSAPP_RITMO_DEFAULTS, ...patch })
   const invoke = vi.fn()
@@ -313,6 +390,14 @@ describe('store do chat: atendimentoAction (contrato 154, CA9)', () => {
     invoke.mockResolvedValue({ ok: false, error: 'invalid' })
     await useChat.getState().atendimentoAction(ref, { modo: 'auto', identificar: false, aceiteRisco: true })
     expect(invoke).toHaveBeenCalledWith('scribe:chat-action-atendimento', { ...ref, modo: 'auto', identificar: false, aceiteRisco: true })
+  })
+
+  it('contrato 239: "Retomar agora" e os minutos da pausa por resposta vão ao canal (o falso também)', async () => {
+    invoke.mockResolvedValue({ ok: false, error: 'invalid' })
+    await useChat.getState().atendimentoAction(ref, { modo: 'draft', identificar: false, retomar: false })
+    expect(invoke).toHaveBeenLastCalledWith('scribe:chat-action-atendimento', { ...ref, modo: 'draft', identificar: false, retomar: false })
+    await useChat.getState().atendimentoAction(ref, { pausaResposta: 0 })
+    expect(invoke).toHaveBeenLastCalledWith('scribe:chat-action-atendimento', { ...ref, pausaResposta: 0 })
   })
 
   it('o canal recusado (app bloqueado) vira invalid', async () => {

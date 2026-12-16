@@ -691,6 +691,8 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
           mode: z.enum(ATENDIMENTO_MODES),
           identify: z.boolean(),
           pausedUntil: isoDate.nullable(),
+          // Contrato 239: cartão gravado antes abre sem o campo (vale o de `opcoes`, lido do mesmo vínculo na proposta).
+          pauseOnMyReplyMinutes: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX).optional(),
         })
         .strict()
         .nullable(),
@@ -713,6 +715,9 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
           .strict(),
       ),
       aceiteRiscoEm: isoDate.nullable(),
+      // Contrato 239: só no ligar e em pausa-resposta; o cartão gravado antes abre sem os dois (o padrão: sem retomar).
+      retomar: z.boolean().optional(),
+      pausaResposta: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX).nullable().optional(),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .passthrough(),

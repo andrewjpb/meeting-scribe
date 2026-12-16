@@ -48,6 +48,9 @@
 // Contrato 238: editar um agente de atendimento que já existe (`atendimento-agente-editar`). O agente é achado pelo nome
 // no estado do atendimento; o "antes" é o gravado e o "depois", o antes com o que o bloco muda. O clique relê o agente pelo
 // id e grava pelo `saveAgent` com o id, mantendo o personagem; nenhum atendimento de conversa muda.
+// Contrato 239: no cartão da conversa, `retomar` (o `resume` do serviço, o mesmo "Retomar agora" do painel), a caixa
+// "Retomar agora" no `ligar` de uma conversa pausada e `pausa-resposta` ("Pausar quando eu responder", pelo `saveBinding`).
+// O resultado do `ligar` sempre diz se a pausa continua.
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -76,12 +79,20 @@ import {
   ATENDIMENTO_MARCAR_FALHOU_TEXT,
   ATENDIMENTO_MODO_LABELS,
   ATENDIMENTO_NADA_MUDA_TEXT,
+  ATENDIMENTO_NAO_PAUSADO_TEXT,
   ATENDIMENTO_NOME_EXISTE_TEXT,
   ATENDIMENTO_PAUSA_FAIXA_TEXT,
   ATENDIMENTO_PAUSADO_TEXT,
+  ATENDIMENTO_RETOMADO_TEXT,
   ATENDIMENTO_SEM_ATENDIMENTO_TEXT,
   atendimentoAgenteTrocadoText,
+  atendimentoAteLabel,
+  atendimentoLigadoPausadoText,
+  atendimentoLigadoSemPausaText,
   atendimentoLigadoText,
+  atendimentoPausaRespostaLabel,
+  atendimentoPausaRespostaText,
+  pausaRespostaDeHoje,
   atendimentoModoTrocadoText,
   EMAIL_CARD_ITEMS_MAX,
   emailSentText,
@@ -151,6 +162,7 @@ import {
   type ChatAction,
   type ChatActionBoard,
   type ChatActionBoardEditar,
+  type AtendimentoConversaAcao,
   type AtendimentoConversaHoje,
   type ChatActionAtendimento,
   type ChatActionAtendimentoCampos,
@@ -204,6 +216,7 @@ import {
   ATENDIMENTO_MODES,
   ATENDIMENTO_NAME_MAX,
   ATENDIMENTO_NEVER_MAX,
+  ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
   ATENDIMENTO_TONE_MAX,
   atendimentoBindingInputDe,
   isGroupChat,
@@ -307,7 +320,9 @@ const funilOpcional = (max: number) =>
 /** Contrato 192 (D1): o modo no bloco da IA, nas palavras do cartão; o cartão guarda o do store (`draft`, `auto`). */
 const ATENDIMENTO_BLOCO_MODOS = ['rascunho', 'sozinho'] as const
 /** Contrato 192 (D2): as chaves dos blocos de atendimento que o app conhece; nenhuma é de aceite. */
-const ATENDIMENTO_BLOCO_CHAVES: readonly string[] = ['tipo', 'nome', 'regras', 'tom', 'nunca', 'modelo', 'conversa', 'modo', 'identificar', 'acao', 'agente', 'pausarAte']
+const ATENDIMENTO_BLOCO_CHAVES: readonly string[] = ['tipo', 'nome', 'regras', 'tom', 'nunca', 'modelo', 'conversa', 'modo', 'identificar', 'acao', 'agente', 'pausarAte', 'retomar', 'pausaResposta']
+/** Contrato 192 (D8), contrato 239: as ações do cartão da conversa sem modo nem "Apresenta-se" (nem no bloco, nem no clique). */
+const ATENDIMENTO_CONVERSA_SEM_MODO: ReadonlySet<AtendimentoConversaAcao> = new Set(['pausar', 'desligar', 'retomar', 'pausa-resposta'])
 /** Contrato 192 (D2): a frase da recusa do bloco com campo de aceite (também a marca para o log em `extractActions`). */
 const ATENDIMENTO_ACEITE_NO_BLOCO = 'campo de aceite no bloco'
 /**
@@ -485,7 +500,9 @@ const proposedSchema = z.discriminatedUnion('tipo', [
     .loose()
     .superRefine(semCampoDeAceite),
   // Contrato 192 (D8): o atendimento de uma conversa, com um agente que já existe. `agente` em ligar e trocar-agente; `modo`
-  // em trocar-modo; `pausarAte` só em pausar; pausar e desligar sem modo nem "identificar".
+  // em trocar-modo; `pausarAte` só em pausar; pausar e desligar sem modo nem "identificar". Contrato 239: `retomar`
+  // (booleano) só no ligar; `pausaResposta` (minutos, 0 a 1440; 0 = "Não pausar") obrigatório em pausa-resposta e só nela;
+  // retomar e pausa-resposta também sem modo nem "identificar".
   z
     .object({
       tipo: z.literal('atendimento-conversa'),
@@ -495,13 +512,20 @@ const proposedSchema = z.discriminatedUnion('tipo', [
       modo: z.enum(ATENDIMENTO_BLOCO_MODOS).optional(),
       identificar: z.boolean().optional(),
       pausarAte: zonedIso.optional(),
+      retomar: z.boolean().optional(),
+      pausaResposta: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX).optional(),
     })
     .loose()
     .superRefine(semCampoDeAceite)
     .refine((value) => (value.acao === 'ligar' || value.acao === 'trocar-agente' ? value.agente !== undefined : true), 'agente')
     .refine((value) => (value.acao === 'trocar-modo' ? value.modo !== undefined : true), 'modo')
     .refine((value) => (value.acao === 'pausar' ? value.pausarAte !== undefined : value.pausarAte === undefined), 'pausarAte')
-    .refine((value) => (value.acao === 'pausar' || value.acao === 'desligar' ? value.modo === undefined && value.identificar === undefined : true), 'modo em pausar ou desligar'),
+    .refine(
+      (value) => (ATENDIMENTO_CONVERSA_SEM_MODO.has(value.acao) ? value.modo === undefined && value.identificar === undefined : true),
+      'modo em pausar, desligar, retomar ou pausa-resposta',
+    )
+    .refine((value) => (value.acao === 'ligar' ? true : value.retomar === undefined), 'retomar fora do ligar')
+    .refine((value) => (value.acao === 'pausa-resposta' ? value.pausaResposta !== undefined : value.pausaResposta === undefined), 'pausaResposta'),
   // Contrato 238 (D2): editar um agente de atendimento que já existe, citado pelo nome de hoje (`agente`), só com os campos
   // que mudam, nas chaves do bloco de criar. Estrito: uma chave desconhecida reprova o bloco inteiro. `tom` e `nunca`
   // nulos ficam como estão (vazio apaga).
@@ -1314,28 +1338,43 @@ function modoProposto(modo: (typeof ATENDIMENTO_BLOCO_MODOS)[number] | undefined
 
 /**
  * Contrato 192 (D8): o atendimento da conversa agora, como o cartão o guarda em `hoje` (a pausa só se ainda vale); `null`
- * sem atendimento. O nome do agente que sumiu: "agente excluído".
+ * sem atendimento. O nome do agente que sumiu: "agente excluído". Contrato 239: com o "Pausar quando eu responder".
  */
 export function hojeDaConversa(state: AtendimentoState, chatId: string, now: number): AtendimentoConversaHoje | null {
   const binding = state.bindings.find((item) => item.chatId === chatId)
   if (!binding) return null
   const pausedUntil = binding.pausedUntil !== null && Date.parse(binding.pausedUntil) > now ? binding.pausedUntil : null
   const agentName = state.agents.find((agent) => agent.id === binding.agentId)?.name ?? 'agente excluído'
-  return { agentId: binding.agentId, agentName, enabled: binding.enabled, mode: binding.mode, identify: binding.identify, pausedUntil }
+  return { agentId: binding.agentId, agentName, enabled: binding.enabled, mode: binding.mode, identify: binding.identify, pausedUntil, pauseOnMyReplyMinutes: binding.pauseOnMyReplyMinutes }
 }
 
-/** Contrato 192: o mesmo atendimento, sem olhar o nome do agente (o estado relido no clique contra o do cartão). */
+/**
+ * Contrato 192: o mesmo atendimento, sem olhar o nome do agente (o estado relido no clique contra o do cartão). Contrato 239
+ * (CA6): a pausa e o "Pausar quando eu responder" também contam.
+ */
 const mesmoHoje = (a: AtendimentoConversaHoje | null, b: AtendimentoConversaHoje | null): boolean =>
-  a === null || b === null ? a === b : a.agentId === b.agentId && a.enabled === b.enabled && a.mode === b.mode && a.identify === b.identify && a.pausedUntil === b.pausedUntil
+  a === null || b === null
+    ? a === b
+    : a.agentId === b.agentId &&
+      a.enabled === b.enabled &&
+      a.mode === b.mode &&
+      a.identify === b.identify &&
+      a.pausedUntil === b.pausedUntil &&
+      (a.pauseOnMyReplyMinutes === undefined || b.pauseOnMyReplyMinutes === undefined || a.pauseOnMyReplyMinutes === b.pauseOnMyReplyMinutes)
 
 /**
  * Contrato 192 (D8): o depois do clique igual ao de hoje (ligar o que já está ligado com o mesmo agente, modo e
- * "identificar"; desligar o desligado; trocar para o agente e o modo de hoje). Pausar sempre muda.
+ * "identificar"; desligar o desligado; trocar para o agente e o modo de hoje). Pausar sempre muda. Contrato 239 (CA6): o
+ * `ligar` de uma conversa pausada com "Retomar agora" muda (tira a pausa); `retomar` sem pausa que ainda vale e
+ * `pausa-resposta` com os minutos de hoje não mudam nada.
  */
-function nadaMuda(action: Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'modo' | 'identificar'>): boolean {
+function nadaMuda(action: Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'modo' | 'identificar' | 'retomar' | 'pausaResposta' | 'opcoes'>): boolean {
   const { hoje } = action
   if (!hoje || action.acao === 'pausar') return false
   if (action.acao === 'desligar') return !hoje.enabled
+  if (action.acao === 'retomar') return hoje.pausedUntil === null
+  if (action.acao === 'pausa-resposta') return action.pausaResposta === pausaRespostaDeHoje(action)
+  if (action.acao === 'ligar' && action.retomar === true && hoje.pausedUntil !== null) return false
   const agentId = action.acao === 'trocar-modo' ? hoje.agentId : (action.agente?.id ?? null)
   const enabled = action.acao === 'ligar' ? true : hoje.enabled
   return agentId === hoje.agentId && enabled === hoje.enabled && action.modo === hoje.mode && action.identificar === hoje.identify
@@ -1359,7 +1398,7 @@ async function resolveAtendimentoConversa(proposed: AtendimentoConversaProposed,
   const citado = citaAgente ? (state.agents.find((agent) => agent.id === pedido) ?? state.agents.find((agent) => atendimentoNameKey(agent.name) === atendimentoNameKey(pedido))) : undefined
   const deHoje = hoje ? state.agents.find((agent) => agent.id === hoje.agentId) : undefined
   const agente = citaAgente ? citado : deHoje
-  const muda = proposed.acao !== 'pausar' && proposed.acao !== 'desligar'
+  const muda = !ATENDIMENTO_CONVERSA_SEM_MODO.has(proposed.acao)
   const modo = (muda ? modoProposto(proposed.modo, resolver) : null) ?? hoje?.mode ?? 'draft'
   const identificar = (muda ? proposed.identificar : undefined) ?? hoje?.identify ?? false
   const pausa = proposed.pausarAte !== undefined ? Date.parse(proposed.pausarAte) : null
@@ -1383,6 +1422,10 @@ async function resolveAtendimentoConversa(proposed: AtendimentoConversaProposed,
       pauseOnMyReplyMinutes: opcoesDe.pauseOnMyReplyMinutes,
     },
     aceiteRiscoEm: null,
+    // Contrato 239 (R8, CA1): no `ligar`, "Retomar agora" marcado por padrão quando há pausa que ainda vale (ou o do bloco);
+    // sem pausa, `false`. Em `pausa-resposta`, os minutos do bloco.
+    ...(proposed.acao === 'ligar' ? { retomar: hoje?.pausedUntil ? (proposed.retomar ?? true) : false } : {}),
+    ...(proposed.acao === 'pausa-resposta' ? { pausaResposta: proposed.pausaResposta ?? null } : {}),
     error: null,
   }
   const error = grupo
@@ -1395,9 +1438,11 @@ async function resolveAtendimentoConversa(proposed: AtendimentoConversaProposed,
           ? ATENDIMENTO_DESLIGADO_AVISO_TEXT
           : pausa !== null && (pausa <= now || pausa > now + ATENDIMENTO_CARD_PAUSA_MAX_DIAS * 86_400_000)
             ? ATENDIMENTO_PAUSA_FAIXA_TEXT
-            : nadaMuda(action)
-              ? ATENDIMENTO_NADA_MUDA_TEXT
-              : null
+            : proposed.acao === 'retomar' && nadaMuda(action)
+              ? ATENDIMENTO_NAO_PAUSADO_TEXT
+              : nadaMuda(action)
+                ? ATENDIMENTO_NADA_MUDA_TEXT
+                : null
   return { ...action, error }
 }
 
@@ -1870,7 +1915,8 @@ function atendimentoConversaHistorico(action: ChatActionAtendimentoConversa): st
   const agente = action.agente?.name ?? 'agente excluído'
   switch (action.acao) {
     case 'ligar':
-      return `ligar com o agente ${agente} em ${ATENDIMENTO_MODO_LABELS[action.modo]}`
+      // Contrato 239: com "Retomar agora", também tira a pausa.
+      return `ligar com o agente ${agente} em ${ATENDIMENTO_MODO_LABELS[action.modo]}${action.retomar === true ? ' e retomar (tirar a pausa)' : ''}`
     case 'trocar-agente':
       return `trocar o agente para ${agente}`
     case 'trocar-modo':
@@ -1884,6 +1930,11 @@ function atendimentoConversaHistorico(action: ChatActionAtendimentoConversa): st
     }
     case 'desligar':
       return 'desligar'
+    // Contrato 239.
+    case 'retomar':
+      return 'retomar (tirar a pausa)'
+    case 'pausa-resposta':
+      return `pausar quando eu responder: ${action.pausaResposta === null || action.pausaResposta === undefined ? '—' : atendimentoPausaRespostaLabel(action.pausaResposta)}`
   }
 }
 
@@ -2067,6 +2118,12 @@ export interface ChatActionsDeps {
     acceptRisk: () => Promise<AtendimentoResult>
     /** Contrato 192 (D9): a pausa da conversa, a mesma que o atendimento grava quando o dono responde. */
     setPausedUntil: (chatId: string, iso: string) => Promise<boolean>
+    /**
+     * Contrato 239 (D5): o "Retomar agora" do painel (`resume` do serviço, contrato 219): limpa a pausa e grava `resumed` no
+     * registro; não envia nada e não responde o que chegou durante a pausa. Sem ela, o `retomar` é recusado e o `ligar`
+     * diz que a pausa continua.
+     */
+    resume?: (chatId: string) => Promise<AtendimentoResult>
     saved: (state: AtendimentoState) => void
   }
   /**
@@ -2299,10 +2356,16 @@ const atendimentoRequestSchema = z
     identificar: z.boolean().optional(),
     aceiteRisco: z.literal(true).optional(),
     personagem: personagemDoPedido,
+    // Contrato 239: a caixa "Retomar agora" (só no ligar) e os minutos de "Pausar quando eu responder" (só em pausa-resposta).
+    retomar: z.boolean().optional(),
+    pausaResposta: z.number().int().min(0).max(ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX).optional(),
   })
   .strict()
-/** Contrato 192: o pedido do clique sem a referência do cartão. Contrato 215: com o personagem (só no de criar). */
-export type AtendimentoPedido = Pick<ChatActionAtendimentoRequest, 'campos' | 'bind' | 'modo' | 'identificar' | 'aceiteRisco' | 'personagem'>
+/**
+ * Contrato 192: o pedido do clique sem a referência do cartão. Contrato 215: com o personagem (só no de criar). Contrato
+ * 239: com o "Retomar agora" e os minutos da pausa por resposta (só no cartão da conversa).
+ */
+export type AtendimentoPedido = Pick<ChatActionAtendimentoRequest, 'campos' | 'bind' | 'modo' | 'identificar' | 'aceiteRisco' | 'personagem' | 'retomar' | 'pausaResposta'>
 
 /**
  * Contrato 192 (D4, D5): a regra do pedido por cartão (a tabela do D4). O clique que grava um atendimento leva `modo` e
@@ -2314,6 +2377,9 @@ export function checarPedidoAtendimento(
   card: ChatActionAtendimento,
   pedido: AtendimentoPedido,
 ): { ok: true; grava: { modo: AtendimentoMode; identificar: boolean } | null } | { ok: false } {
+  // Contrato 239: o "Retomar agora" só no ligar de uma conversa pausada (o cartão diz se está); os minutos só em pausa-resposta.
+  if (pedido.retomar !== undefined && (card.kind !== 'atendimento-conversa' || card.acao !== 'ligar' || (pedido.retomar && !card.hoje?.pausedUntil))) return { ok: false }
+  if (pedido.pausaResposta !== undefined && (card.kind !== 'atendimento-conversa' || card.acao !== 'pausa-resposta')) return { ok: false }
   // Contrato 238: o "Salvar alterações" do cartão de editar só leva os campos; nenhum atendimento é gravado.
   if (card.kind === 'atendimento-agente-editar') {
     const soCampos = pedido.bind === undefined && pedido.modo === undefined && pedido.identificar === undefined && pedido.aceiteRisco === undefined && pedido.personagem === undefined
@@ -2323,7 +2389,7 @@ export function checarPedidoAtendimento(
   if (card.kind === 'atendimento-agente-criar') grava = (pedido.bind ?? card.bind) && card.chat !== null
   else {
     if (pedido.campos !== undefined || pedido.bind !== undefined || pedido.personagem !== undefined) return { ok: false }
-    grava = card.acao === 'ligar' || card.acao === 'trocar-agente' || card.acao === 'trocar-modo'
+    grava = !ATENDIMENTO_CONVERSA_SEM_MODO.has(card.acao)
   }
   if (!grava) return pedido.modo === undefined && pedido.identificar === undefined && pedido.aceiteRisco === undefined ? { ok: true, grava: null } : { ok: false }
   if (pedido.modo === undefined || pedido.identificar === undefined) return { ok: false }
@@ -2423,19 +2489,59 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
     ref: Ref,
     current: ChatActionAtendimentoConversa,
     grava: { modo: AtendimentoMode; identificar: boolean } | null,
+    pedido: Pick<AtendimentoPedido, 'retomar' | 'pausaResposta'>,
     atendimento: NonNullable<ChatActionsDeps['atendimento']>,
   ): Promise<ChatActionResult> {
     if (current.error) return { ok: false, error: 'invalid' }
+    // Contrato 239: o "Retomar agora" e os minutos do clique (ausentes, os do cartão) ficam no cartão feito.
+    const retomar = current.acao === 'ligar' ? (pedido.retomar ?? current.retomar ?? false) : undefined
+    const pausaResposta = current.acao === 'pausa-resposta' ? (pedido.pausaResposta ?? current.pausaResposta ?? null) : undefined
+    const doClique = { ...(retomar === undefined ? {} : { retomar }), ...(pausaResposta === undefined ? {} : { pausaResposta }) }
     const failed = (error: string): Promise<ChatActionResult> =>
       write(ref, (action) => (action.kind === 'atendimento-conversa' ? { ...action, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) } : null))
     const done = (result: string, aceiteRiscoEm: string | null = null): Promise<ChatActionResult> =>
       write(ref, (action) =>
-        action.kind === 'atendimento-conversa' ? { ...action, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}), aceiteRiscoEm, status: 'done', result, error: null } : null,
+        action.kind === 'atendimento-conversa'
+          ? { ...action, ...(grava ? { modo: grava.modo, identificar: grava.identificar } : {}), ...doClique, aceiteRiscoEm, status: 'done', result, error: null }
+          : null,
       )
     const chatId = current.chat.id
     const state = await atendimento.state()
-    if (!mesmoHoje(hojeDaConversa(state, chatId, now()), current.hoje)) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
+    // Contrato 239 (CA6, CA7): o cartão gravado antes do "Pausar quando eu responder" no `hoje` compara pelo de `opcoes`.
+    // Devolução: a pausa do cartão que venceu antes do clique conta como sem pausa (o estado de agora também já a ignora);
+    // uma pausa nova que apareceu depois da proposta continua sendo "mudou".
+    const pausaDoCartao = current.hoje?.pausedUntil && Date.parse(current.hoje.pausedUntil) > now() ? current.hoje.pausedUntil : null
+    const hojeDoCartao = current.hoje ? { ...current.hoje, pausedUntil: pausaDoCartao, pauseOnMyReplyMinutes: pausaRespostaDeHoje(current) ?? undefined } : null
+    if (!mesmoHoje(hojeDaConversa(state, chatId, now()), hojeDoCartao)) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
     const binding = state.bindings.find((item) => item.chatId === chatId)
+
+    // Contrato 239 (R7, D5): o mesmo "Retomar agora" do painel. Só vale se a pausa saiu de fato.
+    if (current.acao === 'retomar') {
+      if (!atendimento.resume) return { ok: false, error: 'invalid' }
+      if (!binding) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
+      // Devolução: a pausa venceu antes do clique; o atendimento já voltou a responder e nada é gravado.
+      if (!pausaDoCartao) return await done(ATENDIMENTO_RETOMADO_TEXT)
+      const resumed = await atendimento.resume(chatId)
+      if (!resumed.ok) return await failed(atendimentoErrorText(resumed.error))
+      atendimento.saved(resumed.state)
+      if (hojeDaConversa(resumed.state, chatId, now())?.pausedUntil) return await failed(ATENDIMENTO_SALVAR_FALHOU_TEXT)
+      return await done(ATENDIMENTO_RETOMADO_TEXT)
+    }
+
+    // Contrato 239 (R9, D6): o vínculo de hoje com só o "Pausar quando eu responder" diferente.
+    if (current.acao === 'pausa-resposta') {
+      if (!binding) return await failed(ATENDIMENTO_CONVERSA_MUDOU_TEXT)
+      if (pausaResposta === null || pausaResposta === undefined || !Number.isInteger(pausaResposta) || pausaResposta < 0 || pausaResposta > ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX) return { ok: false, error: 'invalid' }
+      // O mesmo valor de hoje não grava nada (o cartão trava o "Confirmar" antes).
+      if (pausaResposta === binding.pauseOnMyReplyMinutes) return { ok: false, error: 'invalid' }
+      const saved = await atendimento.saveBinding({ ...atendimentoBindingInputDe(binding), pauseOnMyReplyMinutes: pausaResposta })
+      if (!saved.ok) {
+        deps.log?.(`[assistente] atendimento: a pausa por resposta não foi gravada (${saved.error})`)
+        return await failed(atendimentoErrorText(saved.error))
+      }
+      atendimento.saved(saved.state)
+      return await done(atendimentoPausaRespostaText(pausaResposta))
+    }
 
     if (current.acao === 'pausar') {
       const ate = current.pausarAte ? Date.parse(current.pausarAte) : Number.NaN
@@ -2477,6 +2583,22 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
       return await failed(atendimentoErrorText(saved.error))
     }
     atendimento.saved(saved.state)
+    // Contrato 239 (R8, D5, CA2): o `ligar` de uma conversa pausada diz sempre se a pausa continua. Com "Retomar agora",
+    // depois de gravar, o `resume` do serviço; o resultado sai do estado de depois (a pausa que não saiu continua dita).
+    // Devolução: a pausa que venceu antes do clique não chama o `resume` e o resultado diz "sem pausa".
+    if (current.acao === 'ligar' && current.hoje?.pausedUntil) {
+      let depois = saved.state
+      if (retomar && pausaDoCartao) {
+        const resumed = atendimento.resume ? await atendimento.resume(chatId) : null
+        if (resumed?.ok) {
+          atendimento.saved(resumed.state)
+          depois = resumed.state
+        } else deps.log?.(`[assistente] atendimento: retomar no ligar não foi gravado (${resumed?.error ?? 'sem resume'})`)
+      }
+      const modo = grava?.modo ?? current.modo
+      const pausa = hojeDaConversa(depois, chatId, now())?.pausedUntil ?? null
+      result = pausa ? atendimentoLigadoPausadoText(modo, atendimentoAteLabel(pausa, now(), deps.timeZone())) : atendimentoLigadoSemPausaText(modo)
+    }
     return await done(result, aceiteRiscoEm)
   }
 
@@ -3204,7 +3326,7 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         // D4: o pedido fora da tabela não grava nada (nem muda o cartão).
         const checado = checarPedidoAtendimento(current, parsed.data)
         if (!checado.ok) return { ok: false, error: 'invalid' }
-        if (current.kind === 'atendimento-conversa') return await atendimentoConversa(ref, current, checado.grava, deps.atendimento)
+        if (current.kind === 'atendimento-conversa') return await atendimentoConversa(ref, current, checado.grava, parsed.data, deps.atendimento)
         if (current.kind === 'atendimento-agente-editar') return await atendimentoEditar(ref, current, parsed.data.campos, deps.atendimento)
         const atendimento = deps.atendimento
         // O que o cartão mudou passa pelos mesmos limites da proposta.

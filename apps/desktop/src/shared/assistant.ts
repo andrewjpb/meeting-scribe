@@ -732,8 +732,11 @@ export interface ChatActionAtendimentoEditar extends ActionBase {
   error: string | null
 }
 
-/** Contrato 192 (D8): o que o cartão "Atendimento da conversa" faz. */
-export const ATENDIMENTO_CONVERSA_ACOES = ['ligar', 'trocar-agente', 'trocar-modo', 'pausar', 'desligar'] as const
+/**
+ * Contrato 192 (D8): o que o cartão "Atendimento da conversa" faz. Contrato 239 (R7, R9): `retomar` tira a pausa (o "Retomar
+ * agora" do painel) e `pausa-resposta` muda o "Pausar quando eu responder" da conversa.
+ */
+export const ATENDIMENTO_CONVERSA_ACOES = ['ligar', 'trocar-agente', 'trocar-modo', 'pausar', 'desligar', 'retomar', 'pausa-resposta'] as const
 export type AtendimentoConversaAcao = (typeof ATENDIMENTO_CONVERSA_ACOES)[number]
 
 /** Contrato 192: o atendimento da conversa como estava ao montar o cartão; `null` = sem atendimento. */
@@ -745,6 +748,11 @@ export interface AtendimentoConversaHoje {
   identify: boolean
   /** Só a pausa que ainda vale. */
   pausedUntil: string | null
+  /**
+   * Contrato 239: o "Pausar quando eu responder" da conversa (0 = não pausa). Cartão gravado antes, sem o campo: vale o de
+   * `opcoes` do cartão (lido do mesmo atendimento), por `pausaRespostaDeHoje`.
+   */
+  pauseOnMyReplyMinutes?: number | undefined
 }
 
 /**
@@ -767,6 +775,13 @@ export interface ChatActionAtendimentoConversa extends ActionBase {
   /** Contrato 202: o atraso em segundos com o `ritmo` da conversa (cartão gravado antes, em minutos, é convertido ao ler). */
   opcoes: { ritmo: AtendimentoRitmo; delayMinSeconds: number; delayMaxSeconds: number; typing: boolean; maxPerHour: number; pauseOnMyReplyMinutes: number }
   aceiteRiscoEm: string | null
+  /**
+   * Contrato 239 (R8, D5): só no `ligar`: tirar a pausa no mesmo clique ("Retomar agora"). Verdadeiro por padrão quando a
+   * conversa está pausada; sem pausa que ainda vale, `false`. Depois do clique, o do clique. Cartão gravado antes: ausente.
+   */
+  retomar?: boolean | undefined
+  /** Contrato 239 (R9, D6): só em `pausa-resposta`: os minutos de depois (0 = "Não pausar"); depois do clique, o gravado. */
+  pausaResposta?: number | null | undefined
   error: string | null
 }
 
@@ -950,6 +965,10 @@ export interface ChatActionAtendimentoRequest extends ChatActionRef {
   aceiteRisco?: true | undefined
   /** Contrato 215 (D11): o personagem escolhido no cartão de criar; `null` = sem personagem; ausente = o do cartão. */
   personagem?: CharacterId | null | undefined
+  /** Contrato 239 (R8): a caixa "Retomar agora", só no `ligar` de uma conversa pausada; ausente = o do cartão. */
+  retomar?: boolean | undefined
+  /** Contrato 239 (R9): os minutos de "Pausar quando eu responder", só em `pausa-resposta` (0 a 1440); ausente = o do cartão. */
+  pausaResposta?: number | undefined
 }
 
 /**
@@ -1092,6 +1111,33 @@ export const ATENDIMENTO_MODO_LABELS: Readonly<Record<AtendimentoMode, string>> 
 export const atendimentoLigadoText = (modo: AtendimentoMode): string => `Atendimento ligado em ${ATENDIMENTO_MODO_LABELS[modo]}.`
 export const atendimentoAgenteTrocadoText = (nome: string): string => `Agente trocado para ${nome}.`.slice(0, 200)
 export const atendimentoModoTrocadoText = (modo: AtendimentoMode): string => `Modo trocado para ${ATENDIMENTO_MODO_LABELS[modo]}.`
+/**
+ * Contrato 239 (R8): o `ligar` de uma conversa pausada nunca diz só "ligado": com "Retomar agora", "Ligado em Rascunho, sem
+ * pausa."; sem, "Ligado em Rascunho; continua pausado até 12:13." (`ate`, como `atendimentoAteLabel` escreve).
+ */
+export const atendimentoLigadoSemPausaText = (modo: AtendimentoMode): string => `Ligado em ${ATENDIMENTO_MODO_LABELS[modo]}, sem pausa.`
+export const atendimentoLigadoPausadoText = (modo: AtendimentoMode, ate: string): string => `Ligado em ${ATENDIMENTO_MODO_LABELS[modo]}; continua pausado até ${ate}.`
+/** Contrato 239 (R7, N4): o resultado e o aviso do `retomar`, e a frase fixa do cartão (no `retomar` e no `ligar` pausado). */
+export const ATENDIMENTO_RETOMADO_TEXT = 'Atendimento retomado.'
+export const ATENDIMENTO_NAO_PAUSADO_TEXT = 'Nada muda: a conversa não está pausada.'
+export const ATENDIMENTO_RETOMAR_FRASE = 'Retomar não envia nada e não responde o que chegou durante a pausa.'
+/** Contrato 239 (R9): o resultado da `pausa-resposta`. */
+export const atendimentoPausaRespostaText = (minutos: number): string => (minutos === 0 ? 'Não pausa mais quando você responde.' : `Pausa ${minutos} min quando você responde.`)
+/** Contrato 239 (R9, quadro 06): "60 min" ou "Não pausar", os dois lados de "Pausar quando eu responder". */
+export const atendimentoPausaRespostaLabel = (minutos: number): string => (minutos === 0 ? 'Não pausar' : `${minutos} min`)
+/** Contrato 239: o "Pausar quando eu responder" de hoje do cartão (o de `opcoes` no cartão gravado antes do campo); `null` sem atendimento. */
+export const pausaRespostaDeHoje = (action: Pick<ChatActionAtendimentoConversa, 'hoje' | 'opcoes'>): number | null =>
+  action.hoje ? (action.hoje.pauseOnMyReplyMinutes ?? action.opcoes.pauseOnMyReplyMinutes) : null
+/** Contrato 239: "12:13" no mesmo dia de `now`; "17/12 12:13" em outro (como o `untilLabel` do painel), no fuso. */
+export function atendimentoAteLabel(iso: string, now: number, timeZone: string): string {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return iso
+  const two = (value: number): string => String(value).padStart(2, '0')
+  const at = wallTime(ms, timeZone)
+  const today = wallTime(now, timeZone)
+  const time = `${two(at.hour)}:${two(at.minute)}`
+  return at.year === today.year && at.month === today.month && at.day === today.day ? time : `${two(at.day)}/${two(at.month)} ${time}`
+}
 export const ATENDIMENTO_PAUSADO_TEXT = 'Atendimento pausado.'
 export const ATENDIMENTO_DESLIGADO_TEXT = 'Atendimento desligado.'
 /** Contrato 192 (D8): o atendimento relido no clique não é o do cartão; nada é gravado. */
