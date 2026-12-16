@@ -2,6 +2,8 @@
 // "Hoje" e o agente lidos do store; os avisos de grupo, agente que não existe, sem atendimento, desligado, pausa fora da faixa
 // e "nada muda"), o clique que só muda o que a ação pede (o resto do atendimento fica), o automático só com o aceite no
 // pedido, o estado relido no clique, o clique duplo, um cartão de atendimento por resposta, o histórico e a persistência.
+// Contrato 239 (CA1 a CA8, CA10): "Retomar agora" no ligar pausado, a ação `retomar` (pelo `resume` do serviço), a
+// `pausa-resposta` (pelo `saveBinding`), os limites do bloco e do pedido, o "Hoje" com a pausa por resposta e o cartão antigo.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,7 +12,11 @@ import {
   ATENDIMENTO_AGENTE_CITADO_TEXT,
   ATENDIMENTO_CONVERSA_MUDOU_TEXT,
   ATENDIMENTO_DESLIGADO_TEXT,
+  ATENDIMENTO_NADA_MUDA_TEXT,
+  ATENDIMENTO_NAO_PAUSADO_TEXT,
   ATENDIMENTO_PAUSADO_TEXT,
+  ATENDIMENTO_RETOMADO_TEXT,
+  ATENDIMENTO_SEM_ATENDIMENTO_TEXT,
   type ChatAction,
   type ChatActionAtendimentoConversa,
 } from '../src/shared/assistant'
@@ -101,8 +107,9 @@ const chatWith = (actions: ChatAction[]): Chat => ({
 })
 const ref = (actionId = 'a1') => ({ chatId: 'c1', index: 1, actionId })
 
-function setup(store: AtendimentoStore) {
-  const calls = { saveBinding: 0, acceptRisk: 0, setPausedUntil: [] as [string, string][], bindings: [] as unknown[], order: [] as string[] }
+/** `agora`: a hora do clique (padrão NOW; o cartão é sempre proposto em NOW). */
+function setup(store: AtendimentoStore, agora = NOW) {
+  const calls = { saveBinding: 0, acceptRisk: 0, setPausedUntil: [] as [string, string][], bindings: [] as unknown[], order: [] as string[], resume: [] as string[] }
   const saved: AtendimentoState[] = []
   const atendimento: NonNullable<ChatActionsDeps['atendimento']> = {
     state: () => store.state(),
@@ -122,11 +129,19 @@ function setup(store: AtendimentoStore) {
       calls.setPausedUntil.push([chatId, iso])
       return store.setPausedUntil(chatId, iso)
     },
+    // Contrato 239: o `resume` do serviço (contrato 219): só limpa a pausa que ainda vale.
+    resume: async (chatId) => {
+      calls.resume.push(chatId)
+      calls.order.push('resume')
+      const binding = (await store.state()).bindings.find((item) => item.chatId === chatId)
+      if (binding?.pausedUntil && Date.parse(binding.pausedUntil) > NOW) await store.setPausedUntil(chatId, null)
+      return { ok: true, state: await store.state() }
+    },
     saved: (state) => void saved.push(state),
   }
   const chats = createFileChatStore({ dir })
   const logs: string[] = []
-  const actions = createChatActions({ store: chats, timeZone: () => SP, now: () => NOW, atendimento, log: (message) => void logs.push(message) })
+  const actions = createChatActions({ store: chats, timeZone: () => SP, now: () => agora, atendimento, log: (message) => void logs.push(message) })
   const cardOf = async (actionId = 'a1') => (await chats.get('c1'))?.messages[1]?.actions?.find((item) => item.id === actionId) as ChatActionAtendimentoConversa
   /** O cartão proposto a partir do bloco, gravado na conversa como `a1`. */
   const card = async (text: string, pergunta?: string): Promise<ChatActionAtendimentoConversa> => {
@@ -159,6 +174,8 @@ describe('contrato 192: a proposta do cartão da conversa', () => {
         pausarAte: null,
         opcoes: PADROES,
         aceiteRiscoEm: null,
+        // Contrato 239 (CA1): no ligar sem pausa, "Retomar agora" é falso.
+        retomar: false,
         error: null,
       },
     ])
@@ -444,5 +461,311 @@ describe('contrato 192: o clique no cartão da conversa', () => {
     const at = new Date(NOW).toISOString()
     await chats.save({ ...chatWith([]), messages: [{ role: 'user', text: 'pedido', at }, { role: 'assistant', text: 'x', at, actions: [antigo as unknown as ChatAction] }] })
     expect((await chats.get('c1'))?.messages[1]?.actions?.[0]).toMatchObject({ modo: 'draft', identificar: false, aceiteRiscoEm: null })
+  })
+})
+
+describe('contrato 239: Retomar, "Retomar agora" no ligar e "Pausar quando eu responder"', () => {
+  const UMA_HORA = new Date(NOW + 3_600_000).toISOString()
+  /** O atendimento de hoje (agente A, Rascunho, apresenta-se) pausado até 11:00 (NOW + 1 h) porque o dono respondeu. */
+  async function pausado(store: AtendimentoStore): Promise<{ a: string; b: string }> {
+    const ids = await comAgentes(store)
+    await atendimentoDeHoje(store, ids.a)
+    expect(await store.setPausedUntil(BRUNO, UMA_HORA)).toBe(true)
+    return ids
+  }
+  const ligarA = (extra: Record<string, unknown> = {}) => conversa({ acao: 'ligar', agente: 'Acompanhamento Bruno', modo: 'rascunho', ...extra })
+
+  it('CA1: ligar numa conversa pausada nasce com retomar verdadeiro (ou o do bloco); sem pausa, falso; o "Hoje" traz a pausa por resposta', async () => {
+    const store = atendimentoStore()
+    const { a } = await pausado(store)
+    const [padrao] = (await propor(store, ligarA())).actions
+    expect(padrao).toMatchObject({ acao: 'ligar', retomar: true, error: null, hoje: { agentId: a, pausedUntil: UMA_HORA, pauseOnMyReplyMinutes: 60 } })
+    expect(padrao && 'pausaResposta' in padrao).toBe(false)
+    // O bloco com retomar falso e tudo igual ao de hoje: nada muda.
+    expect((await propor(store, ligarA({ retomar: false }))).actions[0]).toMatchObject({ retomar: false, error: ATENDIMENTO_NADA_MUDA_TEXT })
+    // Sem pausa que ainda vale, falso (mesmo com o bloco pedindo).
+    const semPausa = atendimentoStore()
+    const ids = await comAgentes(semPausa)
+    await atendimentoDeHoje(semPausa, ids.a)
+    expect((await propor(semPausa, ligarA({ retomar: true }))).actions[0]).toMatchObject({ retomar: false, error: ATENDIMENTO_NADA_MUDA_TEXT })
+    expect(await semPausa.setPausedUntil(BRUNO, new Date(NOW - 60_000).toISOString())).toBe(true)
+    expect((await propor(semPausa, ligarA())).actions[0]).toMatchObject({ retomar: false, hoje: { pausedUntil: null } })
+    // As outras ações não ganham os campos novos.
+    const [desligar] = (await propor(store, conversa({ acao: 'desligar' }))).actions
+    expect(desligar && ('retomar' in desligar || 'pausaResposta' in desligar)).toBe(false)
+  })
+
+  it('CA2: o clique com "Retomar agora" grava e chama o resume; sem ele, o resultado diz que continua pausado', async () => {
+    const store = atendimentoStore()
+    const { a } = await pausado(store)
+    const retoma = setup(store)
+    await retoma.card(ligarA())
+    expect((await retoma.actions.atendimento({ ...ref(), modo: 'draft', identificar: true, retomar: true })).ok).toBe(true)
+    expect(retoma.calls.order).toEqual(['saveBinding', 'resume'])
+    expect(retoma.calls.resume).toEqual([BRUNO])
+    expect(retoma.calls.setPausedUntil).toEqual([])
+    expect((await store.state()).bindings[0]).toMatchObject({ agentId: a, enabled: true, pausedUntil: null })
+    expect(retoma.saved.at(-1)?.bindings[0]?.pausedUntil).toBeNull()
+    expect(await retoma.cardOf()).toMatchObject({ status: 'done', result: 'Ligado em Rascunho, sem pausa.', retomar: true })
+
+    // Sem "Retomar agora" (a caixa desmarcada no cartão) e com outro "Apresenta-se": grava, não retoma, e diz a pausa.
+    const outro = atendimentoStore()
+    await pausado(outro)
+    const fica = setup(outro)
+    await fica.card(ligarA())
+    expect((await fica.actions.atendimento({ ...ref(), modo: 'draft', identificar: false, retomar: false })).ok).toBe(true)
+    expect(fica.calls.resume).toEqual([])
+    expect((await outro.state()).bindings[0]).toMatchObject({ identify: false, pausedUntil: UMA_HORA })
+    expect(await fica.cardOf()).toMatchObject({ status: 'done', result: 'Ligado em Rascunho; continua pausado até 11:00.', retomar: false })
+
+    // Sem o campo no pedido, vale o do cartão (verdadeiro).
+    const terceiro = atendimentoStore()
+    await pausado(terceiro)
+    const cartao = setup(terceiro)
+    await cartao.card(ligarA({ identificar: false }))
+    expect((await cartao.actions.atendimento({ ...ref(), modo: 'draft', identificar: false })).ok).toBe(true)
+    expect(cartao.calls.resume).toEqual([BRUNO])
+    expect(await cartao.cardOf()).toMatchObject({ result: 'Ligado em Rascunho, sem pausa.' })
+
+    // Sem pausa nenhuma, o resultado de antes (invariante).
+    const livre = atendimentoStore()
+    await comAgentes(livre)
+    const liga = setup(livre)
+    await liga.card(conversa({ acao: 'ligar', agente: 'Suporte' }))
+    expect((await liga.actions.atendimento({ ...ref(), modo: 'draft', identificar: false })).ok).toBe(true)
+    expect(liga.calls.resume).toEqual([])
+    expect(await liga.cardOf()).toMatchObject({ result: 'Atendimento ligado em Rascunho.' })
+  })
+
+  it('CA3: retomar sem atendimento é aviso; sem pausa, "Nada muda"; com pausa, o resume no clique', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    expect((await propor(store, conversa({ acao: 'retomar' }))).actions[0]).toMatchObject({ acao: 'retomar', error: ATENDIMENTO_SEM_ATENDIMENTO_TEXT })
+    await atendimentoDeHoje(store, a)
+    expect((await propor(store, conversa({ acao: 'retomar' }))).actions[0]).toMatchObject({ error: ATENDIMENTO_NAO_PAUSADO_TEXT })
+    expect(ATENDIMENTO_NAO_PAUSADO_TEXT).toBe('Nada muda: a conversa não está pausada.')
+    expect(await store.setPausedUntil(BRUNO, UMA_HORA)).toBe(true)
+    const { actions, calls, saved, cardOf, card } = setup(store)
+    const proposto = await card(conversa({ acao: 'retomar' }))
+    expect(proposto).toMatchObject({ acao: 'retomar', agente: { id: a }, error: null, hoje: { pausedUntil: UMA_HORA } })
+    expect((await actions.atendimento(ref())).ok).toBe(true)
+    expect(calls.resume).toEqual([BRUNO])
+    expect(calls.saveBinding).toBe(0)
+    expect(calls.setPausedUntil).toEqual([])
+    expect((await store.state()).bindings[0]?.pausedUntil).toBeNull()
+    expect(saved.at(-1)?.bindings[0]?.pausedUntil).toBeNull()
+    expect(await cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_RETOMADO_TEXT })
+    expect(ATENDIMENTO_RETOMADO_TEXT).toBe('Atendimento retomado.')
+  })
+
+  it('CA3: o resume que não tirou a pausa vira falha; sem a dependência, o clique é recusado', async () => {
+    const store = atendimentoStore()
+    await pausado(store)
+    const { chats, card } = setup(store)
+    await card(conversa({ acao: 'retomar' }))
+    const base = { store: chats, timeZone: () => SP, now: () => NOW }
+    const atendimento: NonNullable<ChatActionsDeps['atendimento']> = {
+      state: () => store.state(),
+      saveAgent: (input) => store.saveAgent(input),
+      saveBinding: (input) => store.saveBinding(input),
+      acceptRisk: () => store.acceptRisk(),
+      setPausedUntil: (chatId, iso) => store.setPausedUntil(chatId, iso),
+      saved: () => undefined,
+    }
+    expect(await createChatActions({ ...base, atendimento }).atendimento(ref())).toEqual({ ok: false, error: 'invalid' })
+    const semEfeito = createChatActions({ ...base, atendimento: { ...atendimento, resume: async () => ({ ok: true, state: await store.state() }) } })
+    expect((await semEfeito.atendimento(ref())).ok).toBe(true)
+    expect((await chats.get('c1'))?.messages[1]?.actions?.[0]).toMatchObject({ status: 'failed', error: 'Não foi possível salvar.' })
+  })
+
+  it('CA4: pausa-resposta mostra os minutos; o mesmo de hoje não muda nada; o clique grava só esse campo', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    expect((await propor(store, conversa({ acao: 'pausa-resposta', pausaResposta: 0 }))).actions[0]).toMatchObject({ error: ATENDIMENTO_SEM_ATENDIMENTO_TEXT })
+    await atendimentoDeHoje(store, a)
+    expect((await propor(store, conversa({ acao: 'pausa-resposta', pausaResposta: 60 }))).actions[0]).toMatchObject({ pausaResposta: 60, error: ATENDIMENTO_NADA_MUDA_TEXT })
+    const antes = (await store.state()).bindings[0]
+    if (!antes) throw new Error('atendimento')
+
+    const naoPausa = setup(store)
+    const proposto = await naoPausa.card(conversa({ acao: 'pausa-resposta', pausaResposta: 0 }))
+    expect(proposto).toMatchObject({ acao: 'pausa-resposta', pausaResposta: 0, agente: { id: a }, hoje: { pauseOnMyReplyMinutes: 60 }, error: null })
+    expect('retomar' in proposto).toBe(false)
+    expect((await naoPausa.actions.atendimento(ref())).ok).toBe(true)
+    expect(naoPausa.calls.bindings).toEqual([{ ...atendimentoBindingInputDe(antes), pauseOnMyReplyMinutes: 0 }])
+    expect(naoPausa.calls.acceptRisk).toBe(0)
+    expect(naoPausa.calls.resume).toEqual([])
+    const depois = (await store.state()).bindings[0]
+    expect(depois && atendimentoBindingInputDe(depois)).toEqual({ ...atendimentoBindingInputDe(antes), pauseOnMyReplyMinutes: 0 })
+    expect(await naoPausa.cardOf()).toMatchObject({ status: 'done', result: 'Não pausa mais quando você responde.', pausaResposta: 0 })
+
+    // N minutos; o pedido com outro valor (o campo do cartão) vale e fica no cartão.
+    const trinta = setup(store)
+    await trinta.card(conversa({ acao: 'pausa-resposta', pausaResposta: 30 }))
+    expect((await trinta.actions.atendimento({ ...ref(), pausaResposta: 45 })).ok).toBe(true)
+    expect((await store.state()).bindings[0]?.pauseOnMyReplyMinutes).toBe(45)
+    expect(await trinta.cardOf()).toMatchObject({ status: 'done', result: 'Pausa 45 min quando você responde.', pausaResposta: 45 })
+  })
+
+  it('CA4/CA5: o pedido com os minutos de hoje ou fora de 0 a 1440 é recusado sem gravar', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    await atendimentoDeHoje(store, a)
+    const { actions, calls, cardOf, card } = setup(store)
+    await card(conversa({ acao: 'pausa-resposta', pausaResposta: 30 }))
+    for (const pausaResposta of [60, 1441, -1, 1.5, '30'])
+      expect(await actions.atendimento({ ...ref(), pausaResposta }), String(pausaResposta)).toEqual({ ok: false, error: 'invalid' })
+    expect(calls.saveBinding).toBe(0)
+    expect((await cardOf()).status).toBe('proposed')
+  })
+
+  it('CA5: o bloco com os minutos fora de 0 a 1440, sem eles, ou com os campos novos fora da ação é reprovado', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    await atendimentoDeHoje(store, a)
+    for (const extra of [
+      { acao: 'pausa-resposta', pausaResposta: 1441 },
+      { acao: 'pausa-resposta', pausaResposta: -1 },
+      { acao: 'pausa-resposta', pausaResposta: 1.5 },
+      { acao: 'pausa-resposta', pausaResposta: '30' },
+      { acao: 'pausa-resposta' },
+      { acao: 'pausa-resposta', pausaResposta: 0, modo: 'rascunho' },
+      { acao: 'retomar', identificar: true },
+      { acao: 'retomar', retomar: true },
+      { acao: 'desligar', pausaResposta: 0 },
+      { acao: 'trocar-modo', modo: 'rascunho', retomar: true },
+      { acao: 'ligar', agente: 'Suporte', retomar: 'sim' },
+    ])
+      expect((await propor(store, conversa(extra))).actions, JSON.stringify(extra)).toEqual([])
+    expect((await propor(store, conversa({ acao: 'pausa-resposta', pausaResposta: 1440 }))).actions[0]).toMatchObject({ pausaResposta: 1440, error: null })
+  })
+
+  it('pedido: retomar só no ligar de uma conversa pausada; pausaResposta só em pausa-resposta', async () => {
+    const store = atendimentoStore()
+    await pausado(store)
+    const recusa = async (text: string, pedidos: Record<string, unknown>[]) => {
+      const { actions, calls, cardOf, card } = setup(store)
+      await card(text)
+      for (const pedido of pedidos) expect(await actions.atendimento({ ...ref(), ...pedido }), JSON.stringify(pedido)).toEqual({ ok: false, error: 'invalid' })
+      expect(calls).toMatchObject({ saveBinding: 0, resume: [] })
+      expect((await cardOf()).status).toBe('proposed')
+    }
+    await recusa(conversa({ acao: 'retomar' }), [{ retomar: true }, { pausaResposta: 0 }, { modo: 'draft', identificar: false }])
+    await recusa(conversa({ acao: 'desligar' }), [{ retomar: false }])
+    await recusa(ligarA(), [{ modo: 'draft', identificar: true, pausaResposta: 0 }])
+    await recusa(conversa({ acao: 'pausa-resposta', pausaResposta: 0 }), [{ retomar: true }, { modo: 'draft', identificar: true }])
+    // O ligar sem pausa não aceita retomar verdadeiro.
+    const livre = atendimentoStore()
+    await comAgentes(livre)
+    const { actions, calls, card } = setup(livre)
+    await card(conversa({ acao: 'ligar', agente: 'Suporte' }))
+    expect(await actions.atendimento({ ...ref(), modo: 'draft', identificar: false, retomar: true })).toEqual({ ok: false, error: 'invalid' })
+    expect(calls.saveBinding).toBe(0)
+  })
+
+  it('CA6: o "Pausar quando eu responder" mudado por fora vira "mudou" no clique', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    await atendimentoDeHoje(store, a)
+    const { actions, calls, cardOf, card } = setup(store)
+    await card(conversa({ acao: 'desligar' }))
+    const binding = (await store.state()).bindings[0]
+    if (!binding) throw new Error('atendimento')
+    expect((await store.saveBinding({ ...atendimentoBindingInputDe(binding), pauseOnMyReplyMinutes: 15 })).ok).toBe(true)
+    expect((await actions.atendimento(ref())).ok).toBe(true)
+    expect(await cardOf()).toMatchObject({ status: 'failed', error: ATENDIMENTO_CONVERSA_MUDOU_TEXT })
+    expect(calls.saveBinding).toBe(0)
+  })
+
+  it('CA7: o cartão gravado antes (sem os campos novos) abre e grava; o "Hoje" sem a pausa por resposta compara pela das opções', async () => {
+    const store = atendimentoStore()
+    const { a } = await comAgentes(store)
+    await atendimentoDeHoje(store, a)
+    const [novo] = (await propor(store, conversa({ acao: 'desligar' }))).actions
+    if (!novo || novo.kind !== 'atendimento-conversa' || !novo.hoje) throw new Error('sem cartão')
+    const { pauseOnMyReplyMinutes: _fora, ...hojeAntigo } = novo.hoje
+    const antigo = { ...novo, hoje: hojeAntigo }
+    expect(chatActionSchema.safeParse(antigo).success).toBe(true)
+    expect(chatActionSchema.safeParse({ ...antigo, acao: 'ligar' }).success).toBe(true)
+    for (const patch of [{ retomar: true }, { retomar: false }, { pausaResposta: 0 }, { pausaResposta: 1440 }, { pausaResposta: null }])
+      expect(chatActionSchema.safeParse({ ...novo, ...patch }).success, JSON.stringify(patch)).toBe(true)
+    for (const patch of [{ pausaResposta: 1441 }, { retomar: 'sim' }, { hoje: { ...novo.hoje, pauseOnMyReplyMinutes: -1 } }])
+      expect(chatActionSchema.safeParse({ ...novo, ...patch }).success, JSON.stringify(patch)).toBe(false)
+    for (const acao of ['retomar', 'pausa-resposta']) expect(chatActionSchema.safeParse({ ...novo, acao }).success).toBe(true)
+    // Pelo disco, e o clique no antigo grava (o "Hoje" sem o campo usa o de `opcoes`).
+    const { actions, chats, cardOf } = setup(store)
+    await chats.save(chatWith([antigo as ChatAction]))
+    expect((await chats.get('c1'))?.messages[1]?.actions?.[0]).toMatchObject({ kind: 'atendimento-conversa', acao: 'desligar' })
+    expect((await actions.atendimento(ref())).ok).toBe(true)
+    expect(await cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_DESLIGADO_TEXT })
+  })
+
+  it('devolução: a pausa que venceu antes do clique não é "mudou"; uma pausa nova continua sendo', async () => {
+    const DUAS_HORAS = NOW + 2 * 3_600_000
+    // ligar com "Retomar agora": grava, não chama o resume (não há pausa) e diz "sem pausa".
+    const ligar = atendimentoStore()
+    const { a } = await pausado(ligar)
+    const liga = setup(ligar, DUAS_HORAS)
+    await liga.card(ligarA({ identificar: false }))
+    expect((await liga.actions.atendimento({ ...ref(), modo: 'draft', identificar: false, retomar: true })).ok).toBe(true)
+    expect(liga.calls.resume).toEqual([])
+    expect(liga.calls.saveBinding).toBe(1)
+    expect((await ligar.state()).bindings[0]).toMatchObject({ agentId: a, enabled: true, identify: false })
+    expect(await liga.cardOf()).toMatchObject({ status: 'done', result: 'Ligado em Rascunho, sem pausa.', retomar: true })
+
+    // retomar: "Atendimento retomado." sem gravar nada.
+    const retomar = atendimentoStore()
+    await pausado(retomar)
+    const retoma = setup(retomar, DUAS_HORAS)
+    await retoma.card(conversa({ acao: 'retomar' }))
+    const antes = await retomar.state()
+    expect((await retoma.actions.atendimento(ref())).ok).toBe(true)
+    expect(retoma.calls).toMatchObject({ resume: [], saveBinding: 0, setPausedUntil: [] })
+    expect(await retomar.state()).toEqual(antes)
+    expect(await retoma.cardOf()).toMatchObject({ status: 'done', result: ATENDIMENTO_RETOMADO_TEXT })
+
+    // Uma pausa nova (mais longa) que apareceu depois da proposta: "mudou", sem gravar.
+    for (const text of [ligarA({ identificar: false }), conversa({ acao: 'retomar' })]) {
+      const store = atendimentoStore()
+      await pausado(store)
+      const nova = setup(store, DUAS_HORAS)
+      await nova.card(text)
+      expect(await store.setPausedUntil(BRUNO, new Date(NOW + 3 * 3_600_000).toISOString())).toBe(true)
+      const pedido = text.includes('"ligar"') ? { modo: 'draft' as const, identificar: false, retomar: true } : {}
+      expect((await nova.actions.atendimento({ ...ref(), ...pedido })).ok).toBe(true)
+      expect(await nova.cardOf()).toMatchObject({ status: 'failed', error: ATENDIMENTO_CONVERSA_MUDOU_TEXT })
+      expect(nova.calls).toMatchObject({ resume: [], saveBinding: 0 })
+    }
+  })
+
+  it('CA8: bloqueado, nenhum cartão de retomar nem de pausa por resposta; sem o atendimento nas dependências, recusado', async () => {
+    for (const extra of [{ acao: 'retomar' }, { acao: 'pausa-resposta', pausaResposta: 0 }]) {
+      const text = conversa(extra)
+      expect(await extractActions(text, resolver(() => Promise.resolve(null)))).toEqual({ text, actions: [] })
+    }
+    const store = atendimentoStore()
+    await pausado(store)
+    const { chats, card } = setup(store)
+    await card(conversa({ acao: 'retomar' }))
+    const semAtendimento = createChatActions({ store: chats, timeZone: () => SP, now: () => NOW })
+    expect(await semAtendimento.atendimento(ref())).toEqual({ ok: false, error: 'invalid' })
+    expect((await store.state()).bindings[0]?.pausedUntil).toBe(UMA_HORA)
+  })
+
+  it('o histórico diz retomar, a pausa por resposta e o ligar que retoma', async () => {
+    const store = atendimentoStore()
+    await pausado(store)
+    const { chats } = setup(store)
+    const [ligar] = (await propor(store, ligarA())).actions
+    const [retomar] = (await propor(store, conversa({ acao: 'retomar' }))).actions
+    const [pausa] = (await propor(store, conversa({ acao: 'pausa-resposta', pausaResposta: 0 }))).actions
+    const [pausa30] = (await propor(store, conversa({ acao: 'pausa-resposta', pausaResposta: 30 }))).actions
+    if (!ligar || !retomar || !pausa || !pausa30) throw new Error('sem cartão')
+    await chats.save(chatWith([ligar, { ...retomar, id: 'a2' }, { ...pausa, id: 'a3' }, { ...pausa30, id: 'a4' }]))
+    const history = actionsHistory((await chats.get('c1'))?.messages[1]?.actions)
+    expect(history).toContain('- atendimento da conversa com Bruno Lima: ligar com o agente Acompanhamento Bruno em Rascunho e retomar (tirar a pausa) (')
+    expect(history).toContain('- atendimento da conversa com Bruno Lima: retomar (tirar a pausa) (')
+    expect(history).toContain('- atendimento da conversa com Bruno Lima: pausar quando eu responder: Não pausar (')
+    expect(history).toContain('- atendimento da conversa com Bruno Lima: pausar quando eu responder: 30 min (')
   })
 })

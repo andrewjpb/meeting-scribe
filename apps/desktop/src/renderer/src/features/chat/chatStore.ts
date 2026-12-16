@@ -643,6 +643,9 @@ export const useChat = create<ChatState>()((set, get) => {
           ...(request.aceiteRisco === true ? { aceiteRisco: true as const } : {}),
           // Contrato 215: o personagem escolhido no cartão de criar (`null` = sem personagem).
           ...(request.personagem !== undefined ? { personagem: request.personagem } : {}),
+          // Contrato 239: a caixa "Retomar agora" (ligar pausado) e os minutos de "Pausar quando eu responder".
+          ...(request.retomar !== undefined ? { retomar: request.retomar } : {}),
+          ...(request.pausaResposta !== undefined ? { pausaResposta: request.pausaResposta } : {}),
         })
         if (result.ok) keepChat(result.chat)
         return result

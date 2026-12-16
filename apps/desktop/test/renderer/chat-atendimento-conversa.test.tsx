@@ -4,6 +4,8 @@
 // marcada e o botão fica desabilitado sem ela. Nada de estilo inline. Contrato 207 (CA1, CA3, CA4, CA5, mockup 06): a
 // linha do ritmo com "Mudar o ritmo" (o clique é o `href` do link levado a um roteador em memória, como o `Link` faz no
 // app), a linha das opções sem o atraso, nenhum controle de ritmo no cartão e a caixa do risco com o ritmo que vale.
+// Contrato 239 (CA9, quadros 04, 05 e 06 de `assistente-edita-atendimento`): a nota da pausa com "Retomar agora" no ligar,
+// o retomar com a frase fixa e a pausa por resposta com "Pausar | Não pausar" e os minutos.
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createMemoryRouter, MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -157,6 +159,107 @@ describe('renderer: o cartão "Atendimento da conversa" (contrato 193)', () => {
     expect(out).toContain('role="alert"')
     expect(tag(out, 'data-action="chat-action-atendimento-conversa"')).toContain('disabled=""')
     expect(out).not.toContain('style=')
+  })
+})
+
+describe('renderer: retomar e a pausa por resposta no cartão da conversa (contrato 239, quadros 04, 05 e 06)', () => {
+  const ate = new Date(Date.now() + 3_600_000)
+  const hhmm = `${String(ate.getHours()).padStart(2, '0')}:${String(ate.getMinutes()).padStart(2, '0')}`
+  const PAUSADO = { ...HOJE, mode: 'auto' as const, pausedUntil: ate.toISOString(), pauseOnMyReplyMinutes: 60 }
+
+  it('quadro 04: ligar pausado: a nota da pausa, "Retomar agora" marcado, a frase, "Depois" sem pausa, antes do Modo', () => {
+    const out = html(conversa({ hoje: PAUSADO, modo: 'auto', retomar: true }))
+    const lido = texto(out)
+    expect(lido).toContain('Ligar atendimento · Bruno Lima')
+    expect(lido).toMatch(new RegExp(`Hoje: Acompanhamento Bruno · Responder sozinho · ligado · pausado até (\\d\\d/\\d\\d )?${hhmm}`))
+    expect(lido).toContain('Depois: Acompanhamento Bruno · Responder sozinho · ligado · sem pausa')
+    expect(out).toContain('data-atendimento-conversa-pausa="true"')
+    expect(lido).toMatch(new RegExp(`Pausado até (\\d\\d/\\d\\d )?${hhmm} porque você respondeu\\.`))
+    const caixa = tag(out, 'data-atendimento-conversa-retomar')
+    expect(caixa).toContain('type="checkbox"')
+    expect(caixa).toContain('checked=""')
+    expect(lido).toContain('Retomar agora')
+    expect(lido).toContain('Retomar não envia nada e não responde o que chegou durante a pausa.')
+    expect(out).toContain('lucide-pause')
+    // A ordem do quadro: "Hoje"/"Depois", a nota, o Modo, o aviso do risco.
+    expect(out.indexOf('data-atendimento-depois')).toBeLessThan(out.indexOf('data-atendimento-conversa-pausa'))
+    expect(out.indexOf('data-atendimento-conversa-pausa')).toBeLessThan(out.indexOf('data-atendimento-card-modo-campos'))
+    // O aceite do risco continua nascendo desmarcado.
+    expect(tag(out, 'data-atendimento-card-risco=')).not.toContain('checked')
+    expect(out).not.toContain('style=')
+  })
+
+  it('quadro 04: a caixa desmarcada no cartão gravado diz "pausado até" no "Depois"; sem pausa, nada da nota', () => {
+    const desmarcado = texto(html(conversa({ hoje: PAUSADO, retomar: false })))
+    expect(desmarcado).toMatch(new RegExp(`Depois: Acompanhamento Bruno · Rascunho · ligado · pausado até (\\d\\d/\\d\\d )?${hhmm}`))
+    expect(tag(html(conversa({ hoje: PAUSADO, retomar: false })), 'data-atendimento-conversa-retomar')).not.toContain('checked')
+    const livre = html(conversa({ hoje: { ...HOJE, enabled: false }, retomar: false }))
+    expect(livre).not.toContain('data-atendimento-conversa-pausa')
+    expect(livre).not.toContain('data-atendimento-conversa-retomar')
+  })
+
+  it('quadro 04: feito, o resultado que diz a pausa', () => {
+    const out = html(conversa({ hoje: PAUSADO, retomar: true, status: 'done', result: 'Ligado em Responder sozinho, sem pausa.' }))
+    expect(texto(out)).toContain('Ligado em Responder sozinho, sem pausa.')
+    expect(out).toContain('data-action="chat-action-atendimento-open-chat"')
+    expect(out).not.toContain('data-atendimento-conversa-pausa')
+  })
+
+  it('quadro 05: retomar: título, "Hoje" pausado, "Depois" sem pausa, a frase com o ícone de informação, sem Modo nem aviso', () => {
+    const out = html(conversa({ acao: 'retomar', hoje: PAUSADO }))
+    const lido = texto(out)
+    expect(lido).toContain('Retomar atendimento · Bruno Lima')
+    expect(lido).toContain('Depois: Acompanhamento Bruno · Responder sozinho · ligado · sem pausa')
+    expect(out).toContain('data-atendimento-conversa-retomar-frase')
+    expect(lido).toContain('Retomar não envia nada e não responde o que chegou durante a pausa.')
+    expect(out).toContain('lucide-info')
+    expect(out).not.toContain('data-atendimento-card-modo')
+    expect(out).not.toContain('data-atendimento-card-risco')
+    expect(out).not.toContain('data-atendimento-conversa-retomar=')
+    expect(tag(out, 'data-action="chat-action-atendimento-conversa"')).not.toContain('disabled=""')
+    expect(texto(html(conversa({ acao: 'retomar', hoje: PAUSADO, status: 'done', result: 'Atendimento retomado.' })))).toContain('Atendimento retomado.')
+    // Sem pausa, o aviso e o "Confirmar" desabilitado.
+    const nada = html(conversa({ acao: 'retomar', hoje: HOJE, error: 'Nada muda: a conversa não está pausada.' }))
+    expect(texto(nada)).toContain('Nada muda: a conversa não está pausada.')
+    expect(tag(nada, 'data-action="chat-action-atendimento-conversa"')).toContain('disabled=""')
+    expect(out).not.toContain('style=')
+  })
+
+  it('quadro 06: pausa-resposta: "Ajustar a pausa", o agente só leitura, "60 min → Não pausar" e o segmentado, sem minutos', () => {
+    const out = html(conversa({ acao: 'pausa-resposta', hoje: { ...HOJE, mode: 'auto', pauseOnMyReplyMinutes: 60 }, pausaResposta: 0 }))
+    const lido = texto(out)
+    expect(lido).toContain('Ajustar a pausa · Bruno Lima')
+    expect(lido).toContain('Acompanhamento Bruno · Responder sozinho · ligado')
+    expect(lido).not.toContain('Hoje:')
+    expect(lido).not.toContain('Depois:')
+    expect(lido).toContain('Pausar quando eu responder')
+    expect(lido).toContain('60 minNão pausar')
+    expect(out).toContain('lucide-arrow-right')
+    expect(out).toContain('data-atendimento-conversa-pausa-resposta="nao-pausar"')
+    expect(tag(out, 'data-atendimento-conversa-pausa-resposta-opcao="nao-pausar"')).toContain('aria-pressed="true"')
+    expect(tag(out, 'data-atendimento-conversa-pausa-resposta-opcao="pausar"')).toContain('aria-pressed="false"')
+    expect(out).not.toContain('data-atendimento-conversa-pausa-minutos')
+    expect(out).not.toContain('data-atendimento-card-modo')
+    expect(tag(out, 'data-action="chat-action-atendimento-conversa"')).not.toContain('disabled=""')
+    expect(out).not.toContain('style=')
+  })
+
+  it('quadro 06: em "Pausar", o campo de minutos do painel; feito, o antes e o depois e o resultado', () => {
+    const out = html(conversa({ acao: 'pausa-resposta', hoje: { ...HOJE, pauseOnMyReplyMinutes: 0 }, pausaResposta: 30 }))
+    expect(texto(out)).toContain('Não pausar30 min')
+    expect(out).toContain('data-atendimento-conversa-pausa-resposta="pausar"')
+    const minutos = tag(out, 'data-atendimento-conversa-pausa-minutos')
+    expect(minutos).toContain('value="30"')
+    expect(minutos).toContain('inputMode="numeric"')
+    expect(texto(out)).toContain('minutos')
+    const feito = html(conversa({ acao: 'pausa-resposta', hoje: { ...HOJE, pauseOnMyReplyMinutes: 60 }, pausaResposta: 0, status: 'done', result: 'Não pausa mais quando você responde.' }))
+    const lido = texto(feito)
+    expect(lido).toContain('Pausar quando eu responder')
+    expect(lido).toContain('60 minNão pausar')
+    expect(lido).toContain('Não pausa mais quando você responde.')
+    expect(feito).not.toContain('data-atendimento-conversa-pausa-resposta-opcao')
+    expect(feito).not.toContain('data-action="chat-action-atendimento-conversa"')
+    expect(feito).not.toContain('style=')
   })
 })
 

@@ -2478,6 +2478,8 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
       // Contrato 192 (D6, D9): o mesmo aceite do `scribe:atendimento-risk-accept` e a pausa do próprio atendimento.
       acceptRisk: () => atendimento.acceptRisk(),
       setPausedUntil: (chatId, iso) => atendimento.setPausedUntil(chatId, iso),
+      // Contrato 239 (D5): o mesmo `resume` do "Retomar agora" do painel (`scribe:atendimento-resume`), com o `resumed` no registro.
+      resume: (chatId) => atendimentoService.resume({ chatId }),
       saved: (state) => {
         atendimentoService.stateChanged(state)
         if (!lockService?.isLocked()) broadcast(appWindows(), 'scribe:atendimento-state-changed', undefined)

@@ -4,26 +4,40 @@
 // desmarcada, nunca vem do main e volta a desmarcada quando o modo volta a Rascunho. Nada grava sem o clique, pelo
 // `scribe:chat-action-atendimento`, que confere tudo de novo no main. Contrato 238: o "Editar agente de atendimento"
 // (quadros 01, 02 e 03 de `docs/specs/assistente-edita-atendimento/mockups/`), com o antes e o depois de cada campo que muda.
-import { ArrowRight, Bot, Check, CircleAlert, Info, Pencil, TriangleAlert } from 'lucide-react'
+// Contrato 239 (quadros 04, 05 e 06 do mesmo desenho): no cartão da conversa, a nota da pausa com "Retomar agora" no `ligar`,
+// o `retomar` com a frase do que ele não faz e a `pausa-resposta` com "Pausar | Não pausar" e os minutos.
+import { ArrowRight, Bot, Check, CircleAlert, Info, Pause, Pencil, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
   ATENDIMENTO_AGENTE_NADA_MUDA_TEXT,
   ATENDIMENTO_EDITAR_TITULO,
   ATENDIMENTO_NOME_EXISTE_TEXT,
+  ATENDIMENTO_RETOMAR_FRASE,
   atendimentoEditarValeText,
+  atendimentoPausaRespostaLabel,
+  pausaRespostaDeHoje,
   type AtendimentoAgenteCampos,
   type AtendimentoConversaAcao,
   type ChatActionAtendimentoConversa,
   type ChatActionAtendimentoEditar,
   type ChatActionRef,
 } from '@shared/assistant'
-import { ATENDIMENTO_INSTRUCTIONS_MAX, ATENDIMENTO_MODELS, ATENDIMENTO_NAME_MAX, ATENDIMENTO_NEVER_MAX, ATENDIMENTO_TONE_MAX, type AtendimentoMode } from '@shared/atendimento'
+import {
+  ATENDIMENTO_INSTRUCTIONS_MAX,
+  ATENDIMENTO_MODELS,
+  ATENDIMENTO_NAME_MAX,
+  ATENDIMENTO_NEVER_MAX,
+  ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX,
+  ATENDIMENTO_TONE_MAX,
+  type AtendimentoMode,
+} from '@shared/atendimento'
 import { isCharacterId } from '@shared/personagens'
 import { ROUTE_PATHS, settingsPath, WHATSAPP_RITMO_ANCHOR, type WhatsAppNavigationState } from '@shared/routes'
 import { Button } from '../../design/Button'
 import { CONTROL_CLASS } from '../../design/Field'
 import { Icon } from '../../design/Icon'
+import { Note } from '../../design/Note'
 import { Segmented } from '../../design/Segmented'
 import { Switch } from '../../design/Switch'
 import { useSettings } from '../../app/settingsStore'
@@ -31,24 +45,29 @@ import { AgentAvatar } from '../agents/AgentAvatar'
 import { useAutomations } from '../agents/automationsStore'
 import { useAtendimento } from '../atendimento/atendimentoStore'
 import { ATENDIMENTO_MODEL_LABELS } from '../atendimento/format'
+import { untilLabel } from '../atendimento/status'
 import { RISCO_CLIENTE, RISCO_DIMINUIR, RISCO_MESMO_ASSIM, RISCO_TITULO, riscoLinhas } from '../atendimento/riscoTextos'
 import {
   aceiteAposMudanca,
   ATENDIMENTO_CONVERSA_COM_MODO,
   atendimentoCardForm,
+  atendimentoConversaExtra,
   atendimentoConversaPedido,
   atendimentoEditarIgualAntes,
   atendimentoEditarMudancas,
   atendimentoEditarNomeDeOutro,
   atendimentoEditarNomeTomado,
   atendimentoEditarPedido,
+  comRetomarAgora,
   hojeDepoisTexto,
   opcoesTexto,
+  pausaRespostaMinutos,
   podeConfirmar,
   podeSalvarEdicao,
   riscoDoCartao,
   ritmoLinha,
   type AtendimentoCardForm,
+  type AtendimentoConversaExtra,
   type AtendimentoEditarCampo,
   type AtendimentoEscolha,
 } from './atendimentoCard'
@@ -182,6 +201,112 @@ const CONVERSA_TITULOS: Readonly<Record<AtendimentoConversaAcao, string>> = {
   'trocar-modo': 'Trocar modo',
   pausar: 'Pausar atendimento',
   desligar: 'Desligar atendimento',
+  // Contrato 239 (quadros 05 e 06).
+  retomar: 'Retomar atendimento',
+  'pausa-resposta': 'Ajustar a pausa',
+}
+
+/** Contrato 239 (quadro 06): o segmentado "Pausar | Não pausar" (o 0 do painel é "Não pausar"). */
+const PAUSA_RESPOSTA_OPCOES: readonly { value: 'pausar' | 'nao-pausar'; label: string }[] = [
+  { value: 'pausar', label: 'Pausar' },
+  { value: 'nao-pausar', label: 'Não pausar' },
+]
+/** O campo de minutos do painel da conversa (`AtendimentoPanel.tsx`). */
+const MINUTOS_CLASS = `${CONTROL_CLASS} w-14 px-2 text-center tabular select-text`
+
+/**
+ * Contrato 239 (R8, quadro 04): a nota da pausa do painel ("Pausado até 12:13 porque você respondeu.") com a caixa "Retomar
+ * agora" (marcada por padrão) e a frase do que retomar não faz.
+ */
+function NotaDaPausa({ ate, retomar, disabled, onChange }: { ate: string; retomar: boolean; disabled: boolean; onChange: (retomar: boolean) => void }) {
+  return (
+    <div data-atendimento-conversa-pausa>
+      <Note
+        id="atendimento-conversa-pausa"
+        icon={Pause}
+        layout="stacked"
+        action={
+          <>
+            <label className="flex items-center gap-2 text-13 text-text">
+              <input
+                type="checkbox"
+                data-atendimento-conversa-retomar
+                checked={retomar}
+                disabled={disabled}
+                onChange={(event) => onChange(event.target.checked)}
+                className="no-drag size-4 shrink-0 accent-accent"
+              />
+              Retomar agora
+            </label>
+            <p className="text-12 text-text-muted">{ATENDIMENTO_RETOMAR_FRASE}</p>
+          </>
+        }
+      >
+        Pausado até {ate} porque você respondeu.
+      </Note>
+    </div>
+  )
+}
+
+/**
+ * Contrato 239 (R9, CA5, quadro 06): "Pausar quando eu responder" com "60 min → Não pausar" e o segmentado "Pausar | Não
+ * pausar"; em "Pausar", ao lado, o campo de minutos do painel (os mesmos limites). Feito, só o antes e o depois.
+ */
+function PausaResposta({ antes, extra, editavel, disabled, onChange }: { antes: number | null; extra: AtendimentoConversaExtra; editavel: boolean; disabled: boolean; onChange: (extra: AtendimentoConversaExtra) => void }) {
+  const ids = useId()
+  const minutos = pausaRespostaMinutos(extra.pausa)
+  const depois = minutos === null ? null : atendimentoPausaRespostaLabel(minutos)
+  return (
+    <div data-atendimento-conversa-pausa-resposta={extra.pausa.pausar ? 'pausar' : 'nao-pausar'} className="flex flex-col gap-1.5">
+      <p id={`${ids}-rotulo`} className="text-12 font-medium text-text-muted">
+        Pausar quando eu responder
+      </p>
+      <p className="flex flex-wrap items-center gap-2 text-13 leading-5">
+        <span data-atendimento-conversa-pausa-antes className="text-text-muted">
+          {antes === null ? '—' : atendimentoPausaRespostaLabel(antes)}
+        </span>
+        <Icon icon={ArrowRight} size={14} className="shrink-0 text-text-faint" />
+        <span data-atendimento-conversa-pausa-depois className={editavel ? 'font-medium text-title' : 'text-text-muted'}>
+          {depois ?? '—'}
+        </span>
+      </p>
+      {editavel && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented
+              value={extra.pausa.pausar ? 'pausar' : 'nao-pausar'}
+              options={PAUSA_RESPOSTA_OPCOES}
+              labelledBy={`${ids}-rotulo`}
+              dataName="atendimento-conversa-pausa-resposta-opcao"
+              disabled={disabled}
+              onChange={(valor) => onChange({ ...extra, pausa: { ...extra.pausa, pausar: valor === 'pausar' } })}
+            />
+            {extra.pausa.pausar && (
+              <span className="flex items-center gap-2 text-13 text-text">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  aria-labelledby={`${ids}-rotulo`}
+                  aria-invalid={minutos === null || undefined}
+                  data-atendimento-conversa-pausa-minutos
+                  value={extra.pausa.minutos}
+                  disabled={disabled}
+                  onChange={(event) => onChange({ ...extra, pausa: { ...extra.pausa, minutos: event.target.value } })}
+                  className={MINUTOS_CLASS}
+                />
+                minutos
+              </span>
+            )}
+          </div>
+          {minutos === null && (
+            <p role="alert" className="text-12 text-rec">
+              Use minutos inteiros de 0 a {ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX}.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
 /** Os erros do canal (o clique não chegou a gravar), no padrão de `BOARD_CARD_ERRORS`. */
@@ -226,13 +351,17 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
     const aceite = aceiteAposMudanca({ status, bind: true }, { status: action.status, bind: true }, escolha.aceite)
     if (aceite !== escolha.aceite) setEscolha({ ...escolha, aceite })
   }
+  // Contrato 239: a caixa "Retomar agora" e o "Pausar quando eu responder" da tela.
+  const [extra, setExtra] = useState<AtendimentoConversaExtra>(() => atendimentoConversaExtra(action))
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const abrir = useAbrirConversa(action.chat.id)
   const proposed = action.status === 'proposed'
   const comModo = ATENDIMENTO_CONVERSA_COM_MODO.has(action.acao)
-  const { hoje, depois } = hojeDepoisTexto(action, escolha.modo, new Date())
-  const pode = podeConfirmar(action, escolha)
+  const agora = new Date()
+  const { hoje, depois } = hojeDepoisTexto(action, escolha.modo, agora, extra.retomar)
+  const pode = podeConfirmar(action, escolha, extra)
+  const pausaResposta = action.acao === 'pausa-resposta'
   // Contrato 214: os personagens das linhas "Hoje" e "Depois" vêm do atendimento; fora do WhatsApp ele pode não ter sido lido.
   const atendimentoLido = useAtendimento((store) => store.loaded)
   useEffect(() => {
@@ -240,7 +369,7 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
   }, [atendimentoLido])
 
   const confirm = async (): Promise<void> => {
-    const pedido = atendimentoConversaPedido(action, escolha)
+    const pedido = atendimentoConversaPedido(action, escolha, extra)
     if (busy || !pode || !pedido) return
     setBusy(true)
     setFailure(null)
@@ -260,10 +389,31 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
       </p>
       {proposed ? (
         <div className="flex flex-col gap-2 pl-[22px]">
-          <div className="flex flex-col gap-0.5">
-            <HojeDepoisLinha campo="hoje" rotulo="Hoje" valor={hoje} agentId={action.hoje?.agentId ?? null} />
-            <HojeDepoisLinha campo="depois" rotulo="Depois" valor={depois} agentId={action.agente?.id ?? action.hoje?.agentId ?? null} />
-          </div>
+          {pausaResposta ? (
+            // Contrato 239 (quadro 06): o agente e o modo só para leitura, sem "Hoje"/"Depois".
+            <>
+              <p data-atendimento-hoje className="text-12 text-text-muted">
+                {hoje}
+              </p>
+              <PausaResposta antes={pausaRespostaDeHoje(action)} extra={extra} editavel disabled={busy} onChange={setExtra} />
+            </>
+          ) : (
+            <div className="flex flex-col gap-0.5">
+              <HojeDepoisLinha campo="hoje" rotulo="Hoje" valor={hoje} agentId={action.hoje?.agentId ?? null} />
+              <HojeDepoisLinha campo="depois" rotulo="Depois" valor={depois} agentId={action.agente?.id ?? action.hoje?.agentId ?? null} />
+            </div>
+          )}
+          {comRetomarAgora(action) && action.hoje?.pausedUntil && (
+            <NotaDaPausa ate={untilLabel(action.hoje.pausedUntil, agora)} retomar={extra.retomar} disabled={busy} onChange={(retomar) => setExtra({ ...extra, retomar })} />
+          )}
+          {action.acao === 'retomar' && (
+            // Contrato 239 (R7, quadro 05): a frase fixa do que retomar não faz.
+            <div data-atendimento-conversa-retomar-frase>
+              <Note id="atendimento-conversa-retomar" icon={Info} layout="stacked">
+                {ATENDIMENTO_RETOMAR_FRASE}
+              </Note>
+            </div>
+          )}
           {comModo && <AtendimentoModoCampos chatId={action.chat.id} escolha={escolha} opcoes={action.opcoes} disabled={busy} onChange={setEscolha} />}
           {action.error && <CardError text={action.error} />}
           <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -277,6 +427,12 @@ export function AtendimentoConversaCard({ action, actionRef }: { action: ChatAct
         <div className="pl-[22px]">{action.error && <CardError text={action.error} />}</div>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5 pl-[22px]">
+          {/* Contrato 239 (quadro 06): feito, o antes e o depois da pausa por resposta acima do resultado. */}
+          {pausaResposta && action.status === 'done' && (
+            <div className="basis-full">
+              <PausaResposta antes={pausaRespostaDeHoje(action)} extra={atendimentoConversaExtra(action)} editavel={false} disabled onChange={setExtra} />
+            </div>
+          )}
           <Outcome action={action} />
           {action.status === 'done' && (
             <>
