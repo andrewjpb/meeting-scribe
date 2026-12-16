@@ -62,7 +62,7 @@ export function AutomationsScreen() {
           <Tabs value={tab} tabs={TABS} onChange={(next) => useAutomations.getState().setTab(next)} label="Seções das automações" id={TABS_ID} />
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-4 pb-8" role="tabpanel" id={tabPanelId(TABS_ID, tab)} aria-labelledby={tabId(TABS_ID, tab)} data-automations-tab={tab}>
+      <div className="relative min-h-0 flex-1 overflow-y-auto px-8 pt-4 pb-8" role="tabpanel" id={tabPanelId(TABS_ID, tab)} aria-labelledby={tabId(TABS_ID, tab)} data-automations-tab={tab}>
         {tab === 'atendimento' ? (
           <AtendimentoTab />
         ) : failure && !loaded ? (

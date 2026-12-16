@@ -10,7 +10,10 @@ import { ROUTE_PATHS, type WhatsAppNavigationState } from '../../src/shared/rout
 import type { WhatsAppChat, WhatsAppMessage } from '../../src/shared/whatsapp'
 import { WhatsAppScreen } from '../../src/renderer/src/features/whatsapp/WhatsAppScreen'
 import telaFonte from '../../src/renderer/src/features/whatsapp/WhatsAppScreen.tsx?raw'
-import { carregarAteMensagem, irParaMensagem, PAGINAS_ATE_MENSAGEM, pedidoDeFocoVigente, REALCE_MS, useWhatsApp } from '../../src/renderer/src/features/whatsapp/whatsappStore'
+import detalhesFonte from '../../src/renderer/src/features/whatsapp/DetailsPanel.tsx?raw'
+import atendimentoFonte from '../../src/renderer/src/features/atendimento/AtendimentoPanel.tsx?raw'
+import automacoesFonte from '../../src/renderer/src/features/agents/AutomationsScreen.tsx?raw'
+import { carregarAteMensagem, centralizarNaLista, irParaMensagem, PAGINAS_ATE_MENSAGEM, pedidoDeFocoVigente, REALCE_MS, useWhatsApp } from '../../src/renderer/src/features/whatsapp/whatsappStore'
 
 vi.mock('zustand', async (original) => (await import('./zustand-ssr')).withCurrentState(await original()))
 
@@ -306,5 +309,66 @@ describe('o pedido da navegação vale só para a abertura que ela fez (contrato
     expect(pedidoDeFocoVigente(pedido, null)).toBeNull()
     // Já descartado, voltar a c1 não o traz de volta.
     expect(pedidoDeFocoVigente(null, C1)).toBeNull()
+  })
+})
+
+describe('abrir na mensagem não desloca a janela (contrato 243)', () => {
+  /** Uma caixa com só o que `centralizarNaLista` lê: o retângulo na janela e, na lista, a altura visível e a rolagem. */
+  const caixa = (top: number, height: number, extra: { clientHeight?: number; scrollTop?: number } = {}) =>
+    ({ getBoundingClientRect: () => ({ top, height }), scrollIntoView: vi.fn(), ...extra }) as unknown as HTMLElement & { scrollIntoView: ReturnType<typeof vi.fn> }
+
+  it('CA1: centra a mensagem rolando só a lista, sem scrollIntoView (que rolava a raiz da janela junto)', () => {
+    // A lista começa a 100 px do topo da janela, mostra 400 px e já está rolada 50 px; a mensagem está 900 px abaixo do
+    // topo da lista (na janela), com 40 px: o meio dela vai para o meio da lista.
+    const lista = caixa(100, 400, { clientHeight: 400, scrollTop: 50 })
+    const alvo = caixa(1000, 40)
+    centralizarNaLista(lista, alvo)
+    expect(lista.scrollTop).toBe(50 + 900 - (400 - 40) / 2)
+    expect(alvo.scrollIntoView).not.toHaveBeenCalled()
+    expect(lista.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('CA1: a mensagem realçada rola com centralizarNaLista na lista; o scrollIntoView fica só na citação (CA4)', () => {
+    const efeito = telaFonte.slice(telaFonte.indexOf('// Contrato 230: a mensagem realçada'), telaFonte.indexOf('const onScroll ='))
+    expect(efeito).toContain('centralizarNaLista(el, target)')
+    expect(efeito).not.toContain('scrollIntoView(')
+    // O clique na citação (contrato 34) segue como era.
+    expect(telaFonte.slice(telaFonte.indexOf('const scrollToMessage ='), telaFonte.indexOf('const react ='))).toContain("target.scrollIntoView({ block: 'center' })")
+  })
+
+  it('CA1: a lista de mensagens é relative: os textos só para leitor de tela (absolutos) não esticam a janela', () => {
+    stubWindow(servico(200))
+    useWhatsApp.setState({ status: { state: 'connected' } as never, chats: [chat(C1, 'Ana Souza')], messages: { [C1]: range(151, 200) }, exhausted: { [C1]: false }, foco: null })
+    const out = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[{ pathname: ROUTE_PATHS.whatsapp, state: { chatId: C1 } }]}>
+        <WhatsAppScreen />
+      </MemoryRouter>,
+    )
+    vi.unstubAllGlobals()
+    const lista = /<div[^>]*data-whatsapp-messages[^>]*>/.exec(out)?.[0] ?? ''
+    expect(lista).toMatch(/class="[^"]*\brelative\b[^"]*\boverflow-y-auto\b/)
+    // E as mensagens levam mesmo esses textos (o "Ana: " de cada uma), que antes ficavam fora da lista.
+    expect(out.slice(out.indexOf('data-whatsapp-messages'))).toContain('<span class="sr-only">Ana: </span>')
+  })
+
+  it('CA1/CA4: as outras colunas com rolagem própria e textos só para leitor de tela também são relative', () => {
+    // A lista de conversas, renderizada (o "Grupo:" de cada grupo fica nela).
+    stubWindow(servico(200))
+    useWhatsApp.setState({ status: { state: 'connected' } as never, chats: [{ ...chat(C1, 'Ana Souza'), kind: 'group' }], messages: {}, exhausted: {}, foco: null })
+    const out = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[{ pathname: ROUTE_PATHS.whatsapp }]}>
+        <WhatsAppScreen />
+      </MemoryRouter>,
+    )
+    vi.unstubAllGlobals()
+    const antes = out.slice(0, out.indexOf('data-whatsapp-chats'))
+    const coluna = antes.slice(antes.lastIndexOf('<div'))
+    expect(coluna).toMatch(/class="[^"]*\brelative\b[^"]*\boverflow-y-auto\b/)
+    expect(out.slice(out.indexOf('data-whatsapp-chats'))).toContain('<span class="sr-only">Grupo:</span>')
+    // Os painéis Detalhes e Atendimento e a aba das Automações (onde fica o Histórico): a tag de abertura no código.
+    const tag = (fonte: string, marca: string): string => /<[a-z]+[^>]*>/.exec(fonte.slice(fonte.lastIndexOf('<', fonte.indexOf(marca))))?.[0] ?? ''
+    expect(tag(detalhesFonte, 'data-wa-details aria-label="Detalhes"')).toMatch(/className="relative\b[^"]*\boverflow-y-auto\b/)
+    expect(tag(atendimentoFonte, 'gap-4 overflow-y-auto px-3 py-3')).toMatch(/className="relative\b[^"]*\boverflow-y-auto\b/)
+    expect(tag(automacoesFonte, 'role="tabpanel"')).toMatch(/className="relative\b[^"]*\boverflow-y-auto\b/)
   })
 })

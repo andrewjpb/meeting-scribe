@@ -11,6 +11,7 @@
 // conversa, com o aviso vencendo sozinho 10 s depois do último (`interactions.ts`).
 //
 // Contrato 230: abrir a conversa numa mensagem (`carregarAteMensagem`, `irParaMensagem`) e o realce dela por 3 s.
+// Contrato 243: a lista rola até ela sozinha (`centralizarNaLista`), sem levar a janela junto.
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import type { WhatsAppChat, WhatsAppMessage, WhatsAppPresence, WhatsAppReaction, WhatsAppStatus } from '@shared/whatsapp'
@@ -348,6 +349,17 @@ export async function irParaMensagem(chatId: string, messageId: string, vigente:
  */
 export function pedidoDeFocoVigente<T extends { chatId: string }>(pedido: T | null, selecionada: string | null): T | null {
   return pedido && pedido.chatId === selecionada ? pedido : null
+}
+
+/**
+ * Contrato 243: põe a mensagem no meio da lista rolando só a lista. O `scrollIntoView` rolava também os ancestrais, até
+ * a raiz da janela (que tem `overflow: hidden`, mas rola por código): a janela inteira subia e sobrava uma faixa embaixo.
+ * A lista não passa do começo nem do fim (o navegador limita o `scrollTop`).
+ */
+export function centralizarNaLista(lista: HTMLElement, alvo: HTMLElement): void {
+  const caixa = lista.getBoundingClientRect()
+  const item = alvo.getBoundingClientRect()
+  lista.scrollTop += item.top - caixa.top - (lista.clientHeight - item.height) / 2
 }
 
 /** O main avisa cada mudança do serviço e cada mensagem nova; nada chega com o app bloqueado. */

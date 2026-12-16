@@ -39,7 +39,7 @@ import { createTypingSignal, quotedBlock, quoteFor, reactionToSend, typingLabel,
 import { visibleMessages, visiblePending, type PendingSend } from './pending'
 import { TriagemTabs } from './TriagemTabs'
 import { useTriagem } from './triagemStore'
-import { irParaMensagem, pedidoDeFocoVigente, useWhatsApp } from './whatsappStore'
+import { centralizarNaLista, irParaMensagem, pedidoDeFocoVigente, useWhatsApp } from './whatsappStore'
 
 const SEND_ERRORS: Record<'click' | 'state' | 'invalid' | 'failed', string> = {
   click: 'A mensagem só sai com o seu clique em "Enviar". Clique de novo.',
@@ -514,13 +514,15 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
     } else if (atBottom.current) el.scrollTop = el.scrollHeight
   }, [messages, pendingAll])
 
-  // Contrato 230: a mensagem realçada (já na lista) fica à vista; depois, a conversa não volta sozinha para ela.
+  // Contrato 230: a mensagem realçada (já na lista) fica à vista; depois, a conversa não volta sozinha para ela. Contrato
+  // 243: rola só a lista (o `scrollIntoView` levava a janela inteira junto).
   useLayoutEffect(() => {
-    if (!realce) return
-    const target = messageElement(list.current, realce)
+    const el = list.current
+    if (!realce || !el) return
+    const target = messageElement(el, realce)
     if (!target) return
     atBottom.current = false
-    target.scrollIntoView({ block: 'center' })
+    centralizarNaLista(el, target)
   }, [realce])
 
   const onScroll = (event: UIEvent<HTMLDivElement>): void => {
@@ -800,7 +802,8 @@ function Conversation({ chat, initialText, detailsOpen, onDetails, atendimentoOp
       </header>
       {/* Contrato 162: a etiqueta da triagem (pessoa ou grupo), à mão, e o "Triar agora". */}
       <EtiquetaBar chatId={chat.id} />
-      <div ref={list} onScroll={onScroll} data-whatsapp-messages className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+      {/* Contrato 243: `relative` prende na lista os textos só para leitor de tela (absolutos), que esticavam a janela. */}
+      <div ref={list} onScroll={onScroll} data-whatsapp-messages className="relative min-h-0 flex-1 overflow-y-auto px-5 py-3">
         {messages === undefined ? (
           <div className="flex flex-col gap-3" aria-hidden="true">
             {[0, 1, 2].map((key) => (
@@ -1279,7 +1282,7 @@ export function WhatsAppScreen() {
               </div>
             </div>
             <AtendimentoPauseBar />
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            <div className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-3">
               {chats === null ? (
                 <p className="px-2 text-12 text-text-muted">Carregando…</p>
               ) : vazioTriagem ? (
