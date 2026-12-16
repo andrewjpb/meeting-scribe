@@ -4,10 +4,13 @@
 // o aceite da tela; as contas do cartão "Atendimento da conversa" (`AtendimentoCards.tsx`): o pedido, as linhas "Hoje" e
 // "Depois", o "Confirmar" travado e a linha das opções. Contrato 238: as contas do cartão "Editar agente de atendimento"
 // (`AtendimentoCards.tsx`): os campos que mudam, o formulário do "Editar", o "Salvar alterações" travado e o pedido.
+// Contrato 239: no cartão da conversa, a caixa "Retomar agora" do `ligar` pausado, o `retomar` e a `pausa-resposta` (o
+// "Pausar | Não pausar" com os minutos), nas linhas "Hoje"/"Depois", no "Confirmar" travado e no pedido.
 import {
   ATENDIMENTO_AGENTE_NADA_MUDA_TEXT,
   ATENDIMENTO_MODO_LABELS,
   ATENDIMENTO_NOME_EXISTE_TEXT,
+  pausaRespostaDeHoje,
   type AtendimentoAgenteCampos,
   type AtendimentoConversaAcao,
   type ChatActionAtendimentoCampos,
@@ -17,7 +20,7 @@ import {
   type ChatActionAtendimentoRequest,
   type ChatActionRef,
 } from '@shared/assistant'
-import { ATENDIMENTO_BINDING_DEFAULTS, type AtendimentoMode, type AtendimentoModel } from '@shared/atendimento'
+import { ATENDIMENTO_BINDING_DEFAULTS, ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX, type AtendimentoMode, type AtendimentoModel } from '@shared/atendimento'
 import { ritmoEfetivo, ritmoFaixaCurta, type WhatsAppRitmoSettings } from '@shared/whatsapp-ritmo'
 import { untilLabel } from '../atendimento/status'
 
@@ -120,48 +123,120 @@ export function atendimentoPedido(
 /** Contrato 193 (D16): as ações do cartão da conversa que mostram o Modo, o aviso, a caixa e o "Apresenta-se". */
 export const ATENDIMENTO_CONVERSA_COM_MODO: ReadonlySet<AtendimentoConversaAcao> = new Set(['ligar', 'trocar-agente', 'trocar-modo'])
 
-/** Contrato 193 (CA9): `ligar` e `trocar-*` levam o modo da tela; `pausar` e `desligar`, só o `ChatActionRef`. */
-export function atendimentoConversaPedido(action: Pick<ChatActionAtendimentoConversa, 'acao'>, escolha: AtendimentoEscolha): AtendimentoPedido | null {
-  if (!ATENDIMENTO_CONVERSA_COM_MODO.has(action.acao)) return {}
-  return modoDoPedido(escolha)
+/**
+ * Contrato 239: o "Pausar quando eu responder" na tela do cartão (quadro 06): "Pausar" com os minutos digitados (texto, como
+ * no painel) ou "Não pausar" (0).
+ */
+export interface PausaRespostaEscolha {
+  pausar: boolean
+  minutos: string
 }
 
-type ConversaEstado = Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'pausarAte'>
+/** Contrato 239: o que o cartão da conversa tem na tela além do Modo: a caixa "Retomar agora" e a pausa por resposta. */
+export interface AtendimentoConversaExtra {
+  retomar: boolean
+  pausa: PausaRespostaEscolha
+}
 
-/** Contrato 193 (CA6): as linhas "Hoje" e "Depois" do cartão da conversa (os valores; o rótulo é da tela). */
-export function hojeDepoisTexto(action: ConversaEstado, modo: AtendimentoMode, now: Date): { hoje: string; depois: string } {
+type ConversaExtraBase = Pick<ChatActionAtendimentoConversa, 'hoje' | 'opcoes' | 'retomar' | 'pausaResposta'>
+
+/**
+ * Contrato 239: o estado inicial da tela: "Retomar agora" como o cartão propôs (marcado por padrão numa conversa pausada) e
+ * a pausa com os minutos propostos; proposto "Não pausar", o "Pausar" mostra os minutos de hoje (ou os 60 do padrão).
+ */
+export function atendimentoConversaExtra(action: ConversaExtraBase): AtendimentoConversaExtra {
+  const proposto = action.pausaResposta ?? null
+  const hoje = pausaRespostaDeHoje(action)
+  const minutos = proposto !== null && proposto > 0 ? proposto : hoje !== null && hoje > 0 ? hoje : ATENDIMENTO_BINDING_DEFAULTS.pauseOnMyReplyMinutes
+  return { retomar: action.retomar ?? false, pausa: { pausar: proposto === null ? (hoje ?? 0) > 0 : proposto > 0, minutos: String(minutos) } }
+}
+
+/** Contrato 239 (CA5): os minutos da tela, com os limites do painel (inteiro de 0 a 1440); `null` fora disso. "Não pausar": 0. */
+export function pausaRespostaMinutos(pausa: PausaRespostaEscolha): number | null {
+  if (!pausa.pausar) return 0
+  const texto = pausa.minutos.trim()
+  if (!/^\d{1,5}$/.test(texto)) return null
+  const numero = Number(texto)
+  return numero >= 0 && numero <= ATENDIMENTO_PAUSE_ON_MY_REPLY_MAX ? numero : null
+}
+
+/** Contrato 239 (R8): a caixa "Retomar agora" aparece (o `ligar` de uma conversa com pausa que ainda vale). */
+export const comRetomarAgora = (action: Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje'>): boolean => action.acao === 'ligar' && Boolean(action.hoje?.pausedUntil)
+
+/**
+ * Contrato 193 (CA9): `ligar` e `trocar-*` levam o modo da tela; `pausar` e `desligar`, só o `ChatActionRef`. Contrato 239:
+ * o `ligar` de uma conversa pausada leva também a caixa "Retomar agora"; `retomar`, só a referência; `pausa-resposta`, os
+ * minutos da tela (`null` com os minutos inválidos). Sem `extra`, o do cartão.
+ */
+export function atendimentoConversaPedido(
+  action: Pick<ChatActionAtendimentoConversa, 'acao'> & Partial<ConversaExtraBase>,
+  escolha: AtendimentoEscolha,
+  extra?: AtendimentoConversaExtra,
+): AtendimentoPedido | null {
+  if (action.acao === 'pausa-resposta') {
+    const minutos = extra ? pausaRespostaMinutos(extra.pausa) : (action.pausaResposta ?? null)
+    return minutos === null ? null : { pausaResposta: minutos }
+  }
+  if (!ATENDIMENTO_CONVERSA_COM_MODO.has(action.acao)) return {}
+  const modo = modoDoPedido(escolha)
+  if (!modo || !comRetomarAgora({ acao: action.acao, hoje: action.hoje ?? null })) return modo
+  return { ...modo, retomar: extra ? extra.retomar : (action.retomar ?? false) }
+}
+
+type ConversaEstado = Pick<ChatActionAtendimentoConversa, 'acao' | 'hoje' | 'agente' | 'pausarAte'> & Partial<Pick<ChatActionAtendimentoConversa, 'opcoes' | 'retomar' | 'pausaResposta'>>
+
+/**
+ * Contrato 193 (CA6): as linhas "Hoje" e "Depois" do cartão da conversa (os valores; o rótulo é da tela). Contrato 239 (R8,
+ * quadros 04 e 05): no `ligar` de uma conversa pausada, o "Depois" diz "sem pausa" com "Retomar agora" marcado e
+ * "pausado até" sem; no `retomar`, "sem pausa". Em `pausa-resposta` o cartão não mostra as linhas (só o "Hoje", como dica).
+ */
+export function hojeDepoisTexto(action: ConversaEstado, modo: AtendimentoMode, now: Date, retomar = false): { hoje: string; depois: string } {
   const { hoje } = action
   const ligado = (enabled: boolean): string => (enabled ? 'ligado' : 'desligado')
-  const hojeTexto = hoje
-    ? `${hoje.agentName} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · ${ligado(hoje.enabled)}${hoje.pausedUntil ? ` · pausado até ${untilLabel(hoje.pausedUntil, now)}` : ''}`
-    : 'sem atendimento'
+  const pausadoAte = hoje?.pausedUntil ? ` · pausado até ${untilLabel(hoje.pausedUntil, now)}` : ''
+  const hojeTexto = hoje ? `${hoje.agentName} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · ${ligado(hoje.enabled)}${pausadoAte}` : 'sem atendimento'
   const agente = action.agente?.name ?? hoje?.agentName ?? '—'
   const depois = ((): string => {
-    if (action.acao === 'ligar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[modo]} · ligado`
+    if (action.acao === 'ligar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[modo]} · ligado${pausadoAte && (retomar ? ' · sem pausa' : pausadoAte)}`
     if (!hoje) return 'sem atendimento'
     if (action.acao === 'trocar-agente' || action.acao === 'trocar-modo') return `${agente} · ${ATENDIMENTO_MODO_LABELS[modo]} · ${ligado(hoje.enabled)}`
     if (action.acao === 'pausar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · pausado até ${action.pausarAte ? untilLabel(action.pausarAte, now) : '—'}`
+    if (action.acao === 'retomar') return `${agente} · ${ATENDIMENTO_MODO_LABELS[hoje.mode]} · ${ligado(hoje.enabled)} · sem pausa`
+    if (action.acao === 'pausa-resposta') return hojeTexto
     return `${agente} · desligado`
   })()
   return { hoje: hojeTexto, depois }
 }
 
-/** Contrato 193 (CA8): o "Depois" fica igual ao "Hoje" (o mesmo agente, ligado como hoje, o mesmo modo e o mesmo "Apresenta-se"). */
-function depoisIgualHoje(action: ConversaEstado, escolha: AtendimentoEscolha): boolean {
+/**
+ * Contrato 193 (CA8): o "Depois" fica igual ao "Hoje" (o mesmo agente, ligado como hoje, o mesmo modo e o mesmo
+ * "Apresenta-se"). Contrato 239: o `ligar` pausado com "Retomar agora" muda; `retomar` sem pausa e `pausa-resposta` com os
+ * minutos de hoje, não.
+ */
+function depoisIgualHoje(action: ConversaEstado, escolha: AtendimentoEscolha, extra: AtendimentoConversaExtra | undefined): boolean {
   const { hoje } = action
   if (!hoje) return false
   if (action.acao === 'desligar') return !hoje.enabled
   if (action.acao === 'pausar') return false
+  if (action.acao === 'retomar') return hoje.pausedUntil === null
+  if (action.acao === 'pausa-resposta') {
+    const minutos = extra ? pausaRespostaMinutos(extra.pausa) : (action.pausaResposta ?? null)
+    return action.opcoes !== undefined && minutos === pausaRespostaDeHoje({ hoje, opcoes: action.opcoes })
+  }
+  if (action.acao === 'ligar' && hoje.pausedUntil && (extra ? extra.retomar : action.retomar === true)) return false
   const agentId = action.agente?.id ?? hoje.agentId
   const enabled = action.acao === 'ligar' ? true : hoje.enabled
   return agentId === hoje.agentId && enabled === hoje.enabled && escolha.modo === hoje.mode && escolha.identificar === hoje.identify
 }
 
-/** Contrato 193 (CA8): "Confirmar" só sem `error`, com a caixa em "Responder sozinho" e com alguma mudança. */
-export function podeConfirmar(action: ConversaEstado & Pick<ChatActionAtendimentoConversa, 'error'>, escolha: AtendimentoEscolha): boolean {
+/**
+ * Contrato 193 (CA8): "Confirmar" só sem `error`, com a caixa em "Responder sozinho" e com alguma mudança. Contrato 239: em
+ * `pausa-resposta`, só com os minutos dentro dos limites e diferentes dos de hoje.
+ */
+export function podeConfirmar(action: ConversaEstado & Pick<ChatActionAtendimentoConversa, 'error'>, escolha: AtendimentoEscolha, extra?: AtendimentoConversaExtra): boolean {
   if (action.error !== null) return false
-  if (atendimentoConversaPedido(action, escolha) === null) return false
-  return !depoisIgualHoje(action, escolha)
+  if (atendimentoConversaPedido(action, escolha, extra) === null) return false
+  return !depoisIgualHoje(action, escolha, extra)
 }
 
 /**
