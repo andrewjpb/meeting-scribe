@@ -206,6 +206,16 @@ const actionBase = {
 const chatIdOfWhatsApp = z.string().regex(WHATSAPP_CHAT_ID_PATTERN)
 /** Contrato 192: o id de um agente de atendimento num cartão. */
 const atendimentoCardAgentId = z.string().regex(/^[\w-]{1,100}$/)
+/** Contrato 238: os cinco campos de um agente de atendimento no cartão de editar (o antes e o depois). */
+const atendimentoAgenteCamposSchema = z
+  .object({
+    nome: z.string().max(ATENDIMENTO_NAME_MAX),
+    regras: z.string().max(ATENDIMENTO_INSTRUCTIONS_MAX),
+    tom: z.string().max(ATENDIMENTO_TONE_MAX),
+    nunca: z.string().max(ATENDIMENTO_NEVER_MAX),
+    modelo: z.enum(ATENDIMENTO_MODELS),
+  })
+  .strict()
 /** Contrato 202: as `opcoes` gravadas com `delayMinMinutes`/`delayMaxMinutes` inteiros trocam os minutos pelo formato novo. */
 function opcoesDeMinutos(raw: unknown): unknown {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
@@ -703,6 +713,19 @@ export const chatActionSchema = z.discriminatedUnion('kind', [
           .strict(),
       ),
       aceiteRiscoEm: isoDate.nullable(),
+      error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
+    })
+    .passthrough(),
+  // Contrato 238: editar um agente de atendimento (o agente, o antes e o depois lidos do app; sem o agente, os três nulos).
+  z
+    .object({
+      kind: z.literal('atendimento-agente-editar'),
+      ...actionBase,
+      citado: z.string().max(100),
+      agente: z.object({ id: atendimentoCardAgentId, name: z.string().max(ATENDIMENTO_NAME_MAX) }).strict().nullable(),
+      antes: atendimentoAgenteCamposSchema.nullable(),
+      depois: atendimentoAgenteCamposSchema.nullable(),
+      vale: z.number().int().min(0),
       error: z.string().max(CHAT_ACTION_ERROR_MAX).nullable(),
     })
     .passthrough(),
