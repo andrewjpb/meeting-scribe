@@ -1821,12 +1821,17 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
     pastas: { index: (chatId: string) => folderIndex.markdown(chatId) },
     // Contrato 149 (CA10): a função de mídia desligada leva os arquivos de mídia da pasta.
     media: assistantMediaEnabled,
-    // Contrato 153 (R7): o atendimento no WhatsApp no `AUTOMACOES.md` (os nomes das conversas da lista do WhatsApp, sem as
-    // regras dos agentes); bloqueado, nada.
+    // Contrato 153 (R7): o atendimento no WhatsApp no `AUTOMACOES.md` (os nomes das conversas da lista do WhatsApp);
+    // bloqueado, nada. Contrato 237 (D4): com as regras, o tom e o "nunca" dos agentes, o ritmo padrão das Configurações e
+    // os atendimentos recentes de cada conversa, lidos do registro do contrato 228.
     atendimento: async () => {
       if (lockService?.isLocked()) return null
       const chats = await whatsapp.knownChats().catch(() => [])
-      return atendimentoOverview(await atendimento.state(), async (chatId) => chats.find((item) => item.id === chatId)?.name ?? null, Date.now())
+      const ritmo = (await settings.get().catch(() => null))?.whatsappRitmo
+      return atendimentoOverview(await atendimento.state(), async (chatId) => chats.find((item) => item.id === chatId)?.name ?? null, Date.now(), {
+        ritmo,
+        registro: atendimentosRegistro,
+      })
     },
     // Contrato 127 (R13): os lembretes do `ESTADO.md`, das tarefas abertas com aviso; bloqueado, nenhum.
     lembretes: async () =>

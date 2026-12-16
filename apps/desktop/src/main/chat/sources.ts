@@ -21,10 +21,13 @@
 // Contrato 163: o `AUTOMACOES.md` ganha a seção "Triagem do WhatsApp" (o agente, o estado, o gatilho, as triagens do dia e
 // as urgentes de agora), para o modelo responder e propor `triagem-agente`.
 // Contrato 153 (R7): o `AUTOMACOES.md` ganha a seção "Atendimento no WhatsApp": os agentes de atendimento (nome e modelo) e
-// as conversas atendidas (o nome da conversa, o agente, o modo, ligado ou não e a pausa). Nunca as regras, o tom ou o
-// "nunca" dos agentes; sem agente e sem atendimento, a seção não sai; com o app bloqueado, nada.
+// as conversas atendidas (o nome da conversa, o agente, o modo, ligado ou não e a pausa). Sem agente e sem atendimento, a
+// seção não sai; com o app bloqueado, nada.
 // Contrato 192 (D10): cada conversa com o id, o "apresenta-se como assistente" e a linha do "Pausar todos", e a frase que
 // manda propor o cartão `atendimento-conversa`.
+// Contrato 237 (D4 de `assistente-edita-atendimento`): cada agente passa a levar as regras, o tom e o "nunca" (uma linha
+// cada, com teto por campo), e cada conversa o ritmo, o horário, a pausa quando você responde e os últimos 5 atendimentos
+// dos últimos 7 dias (sem tema e sem texto de mensagem).
 import { randomUUID } from 'node:crypto'
 import { chmod, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -38,13 +41,18 @@ import {
   RUN_STATUS_LABELS,
   RUN_TRIGGER_LABELS,
   SCOPE_LABELS,
+  wallTime,
+  WEEKDAY_OPTIONS,
   type Agent,
   type AutomationRun,
   type ScheduledTask,
 } from '../../shared/automations'
 import type { ChatCalendarAccess } from '../../shared/assistant'
 import type { TriagemStatus } from '../../shared/triagem'
-import type { AtendimentoMode, AtendimentoModel, AtendimentoState } from '../../shared/atendimento'
+import type { AtendimentoHours, AtendimentoListado, AtendimentoMode, AtendimentoModel, AtendimentoState } from '../../shared/atendimento'
+import { rotuloDesfecho, textoDetalhe, textoEspera } from '../../shared/atendimento-texto'
+import { ritmoEfetivo, ritmoFaixaCurta, WHATSAPP_RITMO_DEFAULTS, type WhatsAppRitmoSettings } from '../../shared/whatsapp-ritmo'
+import type { AtendimentosRegistro } from '../whatsapp/atendimento/registro'
 import { TAREFA_ID_CURTO } from '../../shared/tarefas'
 import { chatSourcesOf, chatWhatsAppModeOf, type ChatScope } from '../../shared/chat'
 import { EMAIL_EXPORT_PREFIX, EMAIL_OVERVIEW_FILE } from '../../shared/email'
@@ -219,36 +227,138 @@ function triagemLines(triagem: NonNullable<AutomationsSnapshot['triagem']>): str
 }
 
 /**
- * Contrato 153: o atendimento no WhatsApp como o `AUTOMACOES.md` mostra (nada das regras, do tom e do "nunca"). Contrato
- * 192 (D10): o id de cada conversa, o "Apresenta-se como assistente" e o "Pausar todos", para o Assistente propor o cartão
- * da conversa e responder "está ligado?".
+ * Contrato 153: o atendimento no WhatsApp como o `AUTOMACOES.md` mostra. Contrato 192 (D10): o id de cada conversa, o
+ * "Apresenta-se como assistente" e o "Pausar todos", para o Assistente propor o cartão da conversa e responder "está
+ * ligado?". Contrato 237 (D4): as regras, o tom e o "nunca" de cada agente; o ritmo que vale (em segundos), o horário, a
+ * pausa quando você responde e os atendimentos recentes de cada conversa (`null`: o registro não foi lido).
  */
 export interface AtendimentoOverview {
-  agents: readonly { name: string; model: AtendimentoModel }[]
-  bindings: readonly { chatId: string; chatName: string; agentName: string; mode: AtendimentoMode; enabled: boolean; identify: boolean; pausedUntil: string | null }[]
+  agents: readonly { name: string; model: AtendimentoModel; instructions: string; tone: string; never: string }[]
+  bindings: readonly {
+    chatId: string
+    chatName: string
+    agentName: string
+    mode: AtendimentoMode
+    enabled: boolean
+    identify: boolean
+    pausedUntil: string | null
+    ritmo: { minSeconds: number; maxSeconds: number }
+    hours: AtendimentoHours | null
+    pauseOnMyReplyMinutes: number
+    recentes: readonly AtendimentoListado[] | null
+  }[]
   pausedAll: boolean
+  /** A hora em que a fonte foi montada: a espera de um atendimento ainda aberto conta até ela. */
+  now: number
 }
 
 const ATENDIMENTO_MODEL_LABELS: Readonly<Record<AtendimentoModel, string>> = { haiku: 'Haiku', sonnet: 'Sonnet' }
 const ATENDIMENTO_MODE_LABELS: Readonly<Record<AtendimentoMode, string>> = { draft: 'Rascunho', auto: 'Responder sozinho' }
 
+/** Contrato 237 (CA2): o teto de cada campo do agente na fonte, em caracteres. */
+export const ATENDIMENTO_FONTE_TETOS = { regras: 2000, nunca: 1000, tom: 300 } as const
+/** Contrato 237 (CA4): os atendimentos recentes de cada conversa na fonte, do período "7d" do registro. */
+export const ATENDIMENTO_FONTE_RECENTES = 5
+
+/** O que a fonte do atendimento lê além do estado (contrato 237). Sem `registro`, nenhuma conversa traz os recentes. */
+export interface AtendimentoOverviewFontes {
+  /** O ritmo padrão das Configurações (`AppSettings.whatsappRitmo`); sem ele, o padrão do app. */
+  ritmo?: WhatsAppRitmoSettings | null | undefined
+  registro?: Pick<AtendimentosRegistro, 'listar'> | undefined
+}
+
 /**
  * Contrato 153: do estado do atendimento, só o que a fonte mostra. A conversa pelo nome do WhatsApp (sem ele, o número do
- * id); a pausa só quando ainda vale (`now`). As regras, o tom e o "nunca" dos agentes nunca saem daqui.
+ * id); a pausa só quando ainda vale (`now`). Contrato 237: o ritmo da conversa (o padrão com os pisos de `ritmoEfetivo`, ou
+ * o próprio) e os últimos atendimentos dela; o registro que falha deixa a conversa sem os recentes, sem erro.
  */
-export async function atendimentoOverview(state: AtendimentoState, chatName: (chatId: string) => Promise<string | null>, now: number): Promise<AtendimentoOverview> {
+export async function atendimentoOverview(
+  state: AtendimentoState,
+  chatName: (chatId: string) => Promise<string | null>,
+  now: number,
+  fontes: AtendimentoOverviewFontes = {},
+): Promise<AtendimentoOverview> {
   const agentName = (id: string): string => state.agents.find((agent) => agent.id === id)?.name ?? 'agente excluído'
+  const padrao = ritmoEfetivo(fontes.ritmo ?? WHATSAPP_RITMO_DEFAULTS)
+  const recentes = async (chatId: string): Promise<readonly AtendimentoListado[] | null> => {
+    if (!fontes.registro) return null
+    try {
+      return (await fontes.registro.listar({ chatId, periodo: '7d', limit: ATENDIMENTO_FONTE_RECENTES })).atendimentos.slice(0, ATENDIMENTO_FONTE_RECENTES)
+    } catch {
+      return null
+    }
+  }
   const bindings = await Promise.all(
     state.bindings.map(async (binding) => {
       const paused = binding.pausedUntil !== null && Date.parse(binding.pausedUntil) > now ? binding.pausedUntil : null
       const name = (await chatName(binding.chatId).catch(() => null)) ?? binding.chatId.split('@')[0] ?? binding.chatId
-      return { chatId: binding.chatId, chatName: name, agentName: agentName(binding.agentId), mode: binding.mode, enabled: binding.enabled, identify: binding.identify, pausedUntil: paused }
+      const ritmo = binding.ritmo === 'proprio' ? { minSeconds: binding.delayMinSeconds, maxSeconds: binding.delayMaxSeconds } : { minSeconds: padrao.minSeconds, maxSeconds: padrao.maxSeconds }
+      return {
+        chatId: binding.chatId,
+        chatName: name,
+        agentName: agentName(binding.agentId),
+        mode: binding.mode,
+        enabled: binding.enabled,
+        identify: binding.identify,
+        pausedUntil: paused,
+        ritmo,
+        hours: binding.hours,
+        pauseOnMyReplyMinutes: binding.pauseOnMyReplyMinutes,
+        recentes: await recentes(binding.chatId),
+      }
     }),
   )
-  return { agents: state.agents.map((agent) => ({ name: agent.name, model: agent.model })), bindings, pausedAll: state.pausedAll }
+  return {
+    agents: state.agents.map((agent) => ({ name: agent.name, model: agent.model, instructions: agent.instructions, tone: agent.tone, never: agent.never })),
+    bindings,
+    pausedAll: state.pausedAll,
+    now,
+  }
 }
 
-/** Contrato 153: a seção "Atendimento no WhatsApp" (vazia quando não há agente nem atendimento). */
+/**
+ * Contrato 237 (CA1, CA2): "<rótulo>: <campo>" numa linha (as quebras viram " / ", os espaços repetidos viram um, sem
+ * caractere de controle e sem cerca de código), cortado em `max` caracteres com "… (cortado)"; campo vazio, `null`.
+ */
+function campoDoAgente(rotulo: string, text: string, max: number): string | null {
+  const line = text
+    .split(/\r\n|\r|\n/)
+    .map((part) => redesOneLine(part, Number.MAX_SAFE_INTEGER))
+    .filter(Boolean)
+    .join(' / ')
+  if (!line) return null
+  return `${rotulo}: ${line.length <= max ? line : `${line.slice(0, max).trimEnd()}… (cortado)`}`
+}
+
+/** "23/11 09:05" no fuso. */
+const diaHora = (iso: string, timeZone: string): string => {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return iso
+  const wall = wallTime(ms, timeZone)
+  const two = (value: number): string => String(value).padStart(2, '0')
+  return `${two(wall.day)}/${two(wall.month)} ${two(wall.hour)}:${two(wall.minute)}`
+}
+
+/** Contrato 237 (CA3): "atende das 08:00 às 18:00", com os dias quando não são todos ("(seg, ter, qua, qui, sex)"). */
+function horarioDeAtendimento(hours: AtendimentoHours): string {
+  const days = [...new Set(hours.days)].sort((a, b) => a - b)
+  const quais = days.length >= 7 ? '' : ` (${days.map((day) => WEEKDAY_OPTIONS[day]?.short ?? String(day)).join(', ')})`
+  return `atende das ${hours.start} às ${hours.end}${quais}`
+}
+
+/** Contrato 237 (CA4): um atendimento recente numa linha, com as frases de `atendimento-texto` (sem tema, sem mensagem). */
+function atendimentoRecente(atendimento: AtendimentoListado, now: number, timeZone: string): string {
+  const hora = (iso: string): string => diaHora(iso, timeZone)
+  const detalhe = redesOneLine(textoDetalhe(atendimento, hora), 300)
+  const espera = textoEspera(atendimento, now)
+  return [`  - ${diaHora(atendimento.chegouEm, timeZone)}`, rotuloDesfecho(atendimento.desfecho), detalhe || null, espera].filter(Boolean).join(' · ')
+}
+
+/**
+ * Contrato 153: a seção "Atendimento no WhatsApp" (vazia quando não há agente nem atendimento). Contrato 237: as regras,
+ * o tom e o "nunca" na linha do agente; o ritmo, o horário e a pausa quando você responde no fim da linha da conversa, e
+ * embaixo dela os atendimentos recentes.
+ */
 function atendimentoLines(overview: AtendimentoOverview | null | undefined, timeZone: string): string[] {
   if (!overview || (!overview.agents.length && !overview.bindings.length)) return []
   return [
@@ -257,9 +367,22 @@ function atendimentoLines(overview: AtendimentoOverview | null | undefined, time
     '',
     'Os agentes que respondem conversas individuais do WhatsApp (Automações › Atendimento) e as conversas atendidas por eles. Em "Rascunho" o agente só propõe a resposta; em "Responder sozinho" ele envia. Para ligar, trocar o agente ou o modo, pausar ou desligar o atendimento de uma conversa, proponha o cartão atendimento-conversa com o id da conversa desta lista.',
     '',
+    ...(overview.bindings.some((binding) => binding.recentes !== null) ? [`Embaixo de cada conversa atendida, os últimos ${ATENDIMENTO_FONTE_RECENTES} atendimentos dela nos últimos 7 dias, do mais novo para o mais velho.`, ''] : []),
     ...(overview.pausedAll ? ['Todos os atendimentos estão pausados (Pausar todos).'] : []),
-    ...(overview.agents.length ? overview.agents.map((agent) => `- Agente de atendimento: ${redesOneLine(agent.name, 100)} · modelo ${ATENDIMENTO_MODEL_LABELS[agent.model]}`) : ['Nenhum agente de atendimento.']),
-    ...overview.bindings.map((binding) =>
+    ...(overview.agents.length
+      ? overview.agents.map((agent) =>
+          [
+            `- Agente de atendimento: ${redesOneLine(agent.name, 100)}`,
+            `modelo ${ATENDIMENTO_MODEL_LABELS[agent.model]}`,
+            campoDoAgente('regras', agent.instructions, ATENDIMENTO_FONTE_TETOS.regras),
+            campoDoAgente('tom', agent.tone, ATENDIMENTO_FONTE_TETOS.tom),
+            campoDoAgente('nunca', agent.never, ATENDIMENTO_FONTE_TETOS.nunca),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )
+      : ['Nenhum agente de atendimento.']),
+    ...overview.bindings.flatMap((binding) => [
       [
         `- Conversa atendida: ${redesOneLine(binding.chatName, 200)}`,
         `id da conversa: ${binding.chatId}`,
@@ -268,10 +391,18 @@ function atendimentoLines(overview: AtendimentoOverview | null | undefined, time
         binding.enabled ? 'ligado' : 'desligado',
         `apresenta-se como assistente: ${binding.identify ? 'sim' : 'não'}`,
         binding.pausedUntil ? `pausado até ${at(binding.pausedUntil, timeZone)}` : null,
+        `responde em ${ritmoFaixaCurta(binding.ritmo.minSeconds, binding.ritmo.maxSeconds)}`,
+        binding.hours ? horarioDeAtendimento(binding.hours) : null,
+        binding.pauseOnMyReplyMinutes > 0 ? `pausa ${binding.pauseOnMyReplyMinutes} min quando você responde` : 'não pausa quando você responde',
       ]
         .filter(Boolean)
         .join(' · '),
-    ),
+      ...(binding.recentes === null
+        ? []
+        : binding.recentes.length
+          ? binding.recentes.map((atendimento) => atendimentoRecente(atendimento, overview.now, timeZone))
+          : ['  - nenhum atendimento nos últimos 7 dias']),
+    ]),
   ]
 }
 
