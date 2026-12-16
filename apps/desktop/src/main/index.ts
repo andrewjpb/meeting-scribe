@@ -3363,6 +3363,9 @@ function registerIpc(services: AppServices): void {
   )
   handle('scribe:whatsapp-search', appOrigin, (_event, request) => whatsapp.search(request).catch(() => []))
   handle('scribe:whatsapp-send', appOrigin, (event, request) => whatsapp.send(event.sender.id, request))
+  // Contrato 240: o cartão do Assistente. O mesmo envio com clique (o serviço do atendimento repassa o pedido e a janela ao
+  // `whatsapp.send`), marcado como do app para o eco não pausar o agente da conversa.
+  handle('scribe:whatsapp-send-assistente', appOrigin, (event, request) => atendimentoService.assistantSend(event.sender.id, request))
   // Contrato 39: o anexo, pelo mesmo guarda do clique; o clipe só devolve o arquivo conferido para a prévia.
   handle('scribe:whatsapp-send-media', appOrigin, (event, request) => whatsapp.sendMedia(event.sender.id, request))
   // Contrato 34: a reação é envio (o token de clique desta janela, no mesmo guarda); o "digitando…" só com o interruptor.

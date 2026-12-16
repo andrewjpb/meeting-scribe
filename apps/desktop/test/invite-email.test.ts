@@ -938,6 +938,8 @@ describe('N1 estático (CA15)', () => {
       'scribe:redes-message-send',
       // fim 74
       'scribe:whatsapp-send',
+      // Contrato 240: o "Enviar" do cartão do Assistente, pelo mesmo token de clique do `whatsapp-send`.
+      'scribe:whatsapp-send-assistente',
       'scribe:whatsapp-send-media',
     ])
   })

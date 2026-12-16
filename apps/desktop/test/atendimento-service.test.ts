@@ -91,7 +91,8 @@ interface Options {
   history?: AtendimentoLogEntry[]
   messages?: (chatId: string) => WhatsAppMessage[]
   agentSend?: (proof: AgentSendProof, chatId: string, text: string) => Promise<WhatsAppSendResult>
-  clickSend?: (request: WhatsAppSendRequest, onText?: (text: string) => void) => Promise<WhatsAppSendResult>
+  /** Contrato 240: a janela vem por último, para o envio com clique de verdade (o guarda é por janela). */
+  clickSend?: (request: WhatsAppSendRequest, onText?: (text: string) => void, senderId?: number) => Promise<WhatsAppSendResult>
   /** Contrato 150: a função de mídia das Configurações; sem ela, a dependência não existe. */
   mediaEnabled?: boolean | (() => boolean)
   media?: (chatId: string, messageId: string) => Promise<WhatsAppMediaResult>
@@ -187,7 +188,7 @@ function harness(options: Options = {}) {
       },
       clickSend: (senderId, request, onText) => {
         clicks.push({ senderId, request })
-        if (options.clickSend) return options.clickSend(request, onText)
+        if (options.clickSend) return options.clickSend(request, onText, senderId)
         onText?.(request.text)
         if (!tokens.delete(request.clickToken)) return Promise.resolve({ ok: false, error: 'click' })
         return Promise.resolve({ ok: true, id: `clique-${clicks.length}` })
@@ -574,6 +575,240 @@ describe('serviço do atendimento (contrato 141)', () => {
     expect(h.paused).toHaveLength(1)
     release({ ok: true, id: 'eco' })
     expect(await pending).toEqual({ ok: true, id: 'eco' })
+  })
+
+  it('contrato 240, CA1/CA2/CA3: o envio do cartão do Assistente não pausa (eco pelo id depois do retorno); o resto pausa', async () => {
+    const h = harness({ bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })] })
+    const pedido = { chatId: ANA, text: 'Pode ser amanhã às 10h', clickToken: CLICK }
+    expect(await h.service.assistantSend(7, pedido)).toEqual({ ok: true, id: 'clique-1' })
+    // O pedido vai inteiro, com a janela, ao envio com clique.
+    expect(h.clicks).toEqual([{ senderId: 7, request: pedido }])
+    // Depois do retorno, o eco vale pelo id (qualquer texto).
+    await h.receive(h.mensagem('clique-1', { fromMe: true, text: 'qualquer' }))
+    expect(h.paused).toEqual([])
+    expect(primeiro(h.state).pausedUntil).toBeNull()
+    expect(h.history).toEqual([])
+    // CA3: a mensagem minha que não saiu por este canal (o campo de resposta do app, o celular) pausa como hoje, mesmo
+    // com o texto do envio do Assistente.
+    await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Pode ser amanhã às 10h' }))
+    expect(h.paused).toEqual([{ chatId: ANA, iso: new Date(h.now() + 60 * MINUTE).toISOString() }])
+    expect(h.actions()).toEqual(['paused'])
+  })
+
+  it('contrato 240, CA2: o eco que chega antes do retorno vale pelo texto pedido ou pelo corrigido, um só por envio', async () => {
+    const janela = async (corrigido: string) => {
+      let release: (value: WhatsAppSendResult) => void = () => undefined
+      const h = harness({
+        bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })],
+        clickSend: (_request, onText) => {
+          onText?.(corrigido)
+          return new Promise((done) => (release = done))
+        },
+      })
+      const pending = h.service.assistantSend(1, { chatId: ANA, text: 'pode ser amanha', clickToken: CLICK })
+      await h.advance(0)
+      return { h, pending, release: (id: string) => release({ ok: true, id }) }
+    }
+    const corrigido = await janela('Pode ser amanhã.')
+    await corrigido.h.receive(corrigido.h.mensagem('eco', { fromMe: true, text: 'Pode ser amanhã.' }))
+    expect(corrigido.h.paused).toEqual([])
+    // Um eco só: a segunda mensagem minha com o mesmo texto é resposta do dono.
+    await corrigido.h.receive(corrigido.h.mensagem('eu-1', { fromMe: true, text: 'Pode ser amanhã.' }))
+    expect(corrigido.h.paused).toHaveLength(1)
+    corrigido.release('eco')
+    expect(await corrigido.pending).toEqual({ ok: true, id: 'eco' })
+    // O texto pedido (sem a correção) também é eco antes do retorno.
+    const pedido = await janela('Pode ser amanhã.')
+    await pedido.h.receive(pedido.h.mensagem('eco', { fromMe: true, text: '  pode ser amanha ' }))
+    expect(pedido.h.paused).toEqual([])
+    pedido.release('eco')
+    await pedido.pending
+    expect(pedido.h.actions()).toEqual([])
+  })
+
+  it('contrato 240 (devolução 1): o eco do Assistente cancela a resposta agendada e zera a passagem, sem pausar', async () => {
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120, pauseOnMyReplyMinutes: 60 })], outcome: { acao: 'passar', motivo: 'outro assunto' } })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(2 * MINUTE)
+    expect((await h.service.runtime())[ANA]?.handedOffAt).not.toBeNull()
+    await h.receive(h.mensagem('m2'))
+    expect((await h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+    expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Já te respondo', clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    await h.receive(h.mensagem('clique-1', { fromMe: true, text: 'Já te respondo' }))
+    expect((await h.service.runtime())[ANA]).toEqual({ dueAt: null, draft: null, handedOffAt: null })
+    expect(h.actions()).toEqual(['handed-off', 'cancelled'])
+    expect(h.paused).toEqual([])
+    expect(primeiro(h.state).pausedUntil).toBeNull()
+    // A agendada não sai mais: o motor só rodou a primeira vez, e nada foi enviado pelo agente.
+    await h.advance(10 * MINUTE)
+    expect(h.replies).toHaveLength(1)
+    expect(h.sent).toEqual([])
+    // Sem pausa, a próxima mensagem do contato é respondida.
+    await h.receive(h.mensagem('m3'))
+    expect((await h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+
+    // O eco pelo texto, antes do retorno, faz o mesmo.
+    let release: (value: WhatsAppSendResult) => void = () => undefined
+    const cedo = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })], clickSend: () => new Promise((done) => (release = done)) })
+    await cedo.receive(cedo.mensagem('m1'))
+    // Sem avançar o relógio: na escala 0 do harness, a agendada sairia no primeiro avanço.
+    const pending = cedo.service.assistantSend(1, { chatId: ANA, text: 'Já te respondo', clickToken: CLICK })
+    await cedo.receive(cedo.mensagem('eco', { fromMe: true, text: 'Já te respondo' }))
+    release({ ok: true, id: 'eco' })
+    await pending
+    await cedo.advance(10 * MINUTE)
+    expect(cedo.sent).toEqual([])
+    expect((await cedo.service.runtime())[ANA]?.dueAt).toBeNull()
+    expect(cedo.actions()).toEqual(['cancelled'])
+    expect(cedo.paused).toEqual([])
+  })
+
+  it('contrato 240 (devolução 1): o eco do Assistente descarta a proposta em rascunho, sem pausar', async () => {
+    const h = harness({ bindings: [atendimentoDe(ANA, { mode: 'draft', pauseOnMyReplyMinutes: 60 })] })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(0)
+    expect((await h.service.runtime())[ANA]?.draft).not.toBeNull()
+    expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Respondi eu', clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    await h.receive(h.mensagem('clique-1', { fromMe: true, text: 'Respondi eu' }))
+    expect((await h.service.runtime())[ANA]?.draft).toBeNull()
+    expect(h.actions()).toEqual(['drafted'])
+    expect(h.paused).toEqual([])
+    expect(primeiro(h.state).pausedUntil).toBeNull()
+    expect(h.changed).toContain(ANA)
+  })
+
+  it('contrato 240 (devolução 1): o eco do envio do agente continua sem cancelar nada nem descartar a proposta', async () => {
+    // A resposta do agente sai e a mensagem seguinte do contato fica agendada; o eco atrasado da primeira não a cancela.
+    let release: (value: WhatsAppSendResult) => void = () => undefined
+    const h = harness({ bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })], agentSend: () => new Promise((done) => (release = done)) })
+    await h.receive(h.mensagem('m1'))
+    await h.advance(2 * MINUTE)
+    release({ ok: true, id: 'env-1' })
+    await h.advance(0)
+    await h.receive(h.mensagem('m2'))
+    expect((await h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+    await h.receive(h.mensagem('env-1', { fromMe: true, text: 'Oi, Ana! Já te respondo.' }))
+    expect((await h.service.runtime())[ANA]?.dueAt).not.toBeNull()
+    expect(h.actions()).toEqual(['sent'])
+    expect(h.paused).toEqual([])
+    // O eco da proposta enviada com o clique também continua eco puro: a proposta nova não é descartada.
+    const d = harness({ bindings: [atendimentoDe(ANA, { mode: 'draft' })] })
+    await d.receive(d.mensagem('m1'))
+    await d.advance(0)
+    expect(await d.service.draftSend(1, { chatId: ANA, text: 'ok', clickToken: CLICK })).toMatchObject({ ok: true, id: 'clique-1' })
+    await d.receive(d.mensagem('m2'))
+    await d.advance(0)
+    expect((await d.service.runtime())[ANA]?.draft).not.toBeNull()
+    await d.receive(d.mensagem('clique-1', { fromMe: true, text: 'ok' }))
+    expect((await d.service.runtime())[ANA]?.draft).not.toBeNull()
+    expect(d.paused).toEqual([])
+  })
+
+  it('contrato 240, CA4: conversa sem atendimento envia normalmente e o eco não grava nada', async () => {
+    const h = harness({ bindings: [] })
+    expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Oi!', clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    await h.receive(h.mensagem('clique-1', { fromMe: true, text: 'Oi!' }))
+    expect(h.paused).toEqual([])
+    expect(h.history).toEqual([])
+    expect(h.changed).toEqual([])
+    expect(h.notices).toEqual([])
+  })
+
+  it('contrato 240, CA5: a falha volta como o envio com clique devolveu e não deixa eco marcado', async () => {
+    const falhas: [string, (request: WhatsAppSendRequest) => Promise<WhatsAppSendResult>, WhatsAppSendResult][] = [
+      ['state', () => Promise.resolve({ ok: false, error: 'state' }), { ok: false, error: 'state' }],
+      ['invalid', () => Promise.resolve({ ok: false, error: 'invalid' }), { ok: false, error: 'invalid' }],
+      ['rejeitou', () => Promise.reject(new Error('caiu')), { ok: false, error: 'failed' }],
+    ]
+    for (const [nome, clickSend, esperado] of falhas) {
+      const h = harness({ bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })], clickSend })
+      expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Pode ser amanhã', clickToken: CLICK }), nome).toEqual(esperado)
+      await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Pode ser amanhã' }))
+      expect(h.paused, nome).toHaveLength(1)
+    }
+    // Sem o token certo, recusado pelo envio com clique; a mensagem minha com o mesmo texto pausa.
+    const h = harness({ bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })] })
+    expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Pode ser amanhã', clickToken: crypto.randomUUID() })).toEqual({ ok: false, error: 'click' })
+    await h.receive(h.mensagem('eu-1', { fromMe: true, text: 'Pode ser amanhã' }))
+    expect(h.paused).toHaveLength(1)
+  })
+
+  it('contrato 240, CA6: o envio com clique de verdade: o mesmo guarda e a mesma validação do scribe:whatsapp-send', async () => {
+    const bridge = await fakeBridge()
+    const root = mkdtempSync(join(tmpdir(), 'scribe-atend-'))
+    dirs.push(root)
+    try {
+      const safe = memorySafeStorage()
+      createVault(join(root, 'service.bin'), safe, (raw) => raw).write({ token: TOKEN, port: bridge.port, on: true, instanceId: INSTANCE })
+      mkdirSync(join(root, 'venv', 'bin'), { recursive: true })
+      writeFileSync(join(root, 'venv', 'bin', 'python'), '')
+      writeFileSync(join(root, 'installed.json'), '{}')
+      const whatsapp = createWhatsAppService({
+        root,
+        bridgeSource: root,
+        bridgeFiles: [],
+        backend: 'fake',
+        index: { kind: 'local', dir: root },
+        pythonCandidates: [],
+        exec: () => Promise.resolve({ ok: false, stderr: '' }),
+        safeStorage: safe,
+        baseEnv: {},
+        draft: () => Promise.resolve({ ok: false, error: 'failed' }),
+        meeting: () => Promise.resolve(null),
+        onStatus: () => undefined,
+        onMessage: () => undefined,
+      })
+      await whatsapp.init()
+      const h = harness({ bindings: [atendimentoDe(ANA, { pauseOnMyReplyMinutes: 60 })], clickSend: (request, onText, senderId) => whatsapp.send(senderId ?? -1, request, onText) })
+      const texto = { chatId: ANA, text: 'Pode ser amanhã' }
+      // Sem token, com token inventado ou com o token de outra janela: recusado.
+      expect(await h.service.assistantSend(1, texto)).toEqual({ ok: false, error: 'click' })
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: crypto.randomUUID() })).toEqual({ ok: false, error: 'click' })
+      whatsapp.registerClick(2, CLICK)
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: CLICK })).toEqual({ ok: false, error: 'click' })
+      // Com o token, o pedido passa pela mesma validação: campo a mais ou texto vazio, inválido (e o token gasto).
+      const outro = crypto.randomUUID()
+      whatsapp.registerClick(1, outro)
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: outro, extra: true })).toEqual({ ok: false, error: 'invalid' })
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: outro })).toEqual({ ok: false, error: 'click' })
+      const vazio = crypto.randomUUID()
+      whatsapp.registerClick(1, vazio)
+      expect(await h.service.assistantSend(1, { ...texto, text: '   ', clickToken: vazio })).toEqual({ ok: false, error: 'invalid' })
+      expect(bridge.sent).toEqual([])
+      expect(h.paused).toEqual([])
+      // O clique certo envia uma vez; o token não serve de novo.
+      const certo = crypto.randomUUID()
+      whatsapp.registerClick(1, certo)
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: certo })).toEqual({ ok: true, id: 'enviada-1' })
+      expect(await h.service.assistantSend(1, { ...texto, clickToken: certo })).toEqual({ ok: false, error: 'click' })
+      expect(bridge.sent).toEqual(['Pode ser amanhã'])
+      await h.receive(h.mensagem('enviada-1', { fromMe: true, text: 'Pode ser amanhã' }))
+      expect(h.paused).toEqual([])
+      await whatsapp.dispose()
+    } finally {
+      bridge.server.close()
+    }
+    // Com o app bloqueado, a mesma política do canal de envio de sempre.
+    expect(INVOKE_CHANNELS).toContain('scribe:whatsapp-send-assistente')
+    expect(WHEN_LOCKED['scribe:whatsapp-send-assistente']).toBe(WHEN_LOCKED['scribe:whatsapp-send'])
+    expect(WHEN_LOCKED['scribe:whatsapp-send-assistente']).toBe('refused')
+    // O preload só pede com a ativação viva e o token registrado; o main só repassa a janela ao atendimento; o cartão do
+    // Assistente usa o canal novo e o campo de resposta do WhatsApp continua no de sempre.
+    const SRC = resolve(import.meta.dirname, '../src')
+    const preload = readFileSync(join(SRC, 'preload/index.ts'), 'utf8')
+    const bloco = preload.slice(preload.indexOf('whatsappSendAssistente('), preload.indexOf("'scribe:whatsapp-send-assistente'"))
+    expect(bloco.indexOf('navigator.userActivation.isActive')).toBeGreaterThan(0)
+    expect(bloco.indexOf('navigator.userActivation.isActive')).toBeLessThan(bloco.indexOf('crypto.randomUUID()'))
+    expect(bloco).toContain("ipcRenderer.send('scribe:whatsapp-click', clickToken)")
+    const index = readFileSync(join(SRC, 'main/index.ts'), 'utf8')
+    expect(index).toContain("handle('scribe:whatsapp-send-assistente', appOrigin, (event, request) => atendimentoService.assistantSend(event.sender.id, request))")
+    expect(index).toContain("handle('scribe:whatsapp-send', appOrigin, (event, request) => whatsapp.send(event.sender.id, request))")
+    const cards = readFileSync(join(SRC, 'renderer/src/features/chat/ActionCards.tsx'), 'utf8')
+    expect(cards).toContain('window.__scribeApi.whatsappSendAssistente({ chatId: action.chatId, text: body })')
+    expect(cards).not.toContain('whatsappSend(')
+    const screen = readFileSync(join(SRC, 'renderer/src/features/whatsapp/WhatsAppScreen.tsx'), 'utf8')
+    expect(screen).toContain('whatsappSend(')
+    expect(screen).not.toContain('whatsappSendAssistente')
   })
 
   it('CA11: fora do horário e limite por hora viram linha (uma por conversa a cada 10 min); os outros motivos não', async () => {
@@ -2133,6 +2368,16 @@ describe('o serviço avisa o acompanhamento dos atendimentos (contrato 233)', ()
     await h.receive(h.mensagem('m1'))
     await h.receive(h.mensagem('eu-1', { fromMe: true, at: START + 1000 }))
     expect(h.actions()).toEqual(['cancelled', 'paused'])
+    expect(e.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START }], ['cancelou', ANA, 'dono'], ['saiu', ANA, START + 1000]])
+  })
+
+  it('contrato 240 (devolução 1): o eco do cartão do Assistente avisa como mensagem minha (cancelou e saiu), sem pausar', async () => {
+    const e = espiao()
+    const h = harness({ acompanhamento: e.acompanhamento, bindings: [atendimentoDe(ANA, { delayMinSeconds: 120, delayMaxSeconds: 120 })] })
+    await h.receive(h.mensagem('m1'))
+    expect(await h.service.assistantSend(1, { chatId: ANA, text: 'Respondi eu', clickToken: CLICK })).toEqual({ ok: true, id: 'clique-1' })
+    await h.receive(h.mensagem('clique-1', { fromMe: true, text: 'Respondi eu', at: START + 1000 }))
+    expect(h.actions()).toEqual(['cancelled'])
     expect(e.avisos).toEqual([['chegou', ANA, 'ag-1', { id: 'm1', at: START }], ['cancelou', ANA, 'dono'], ['saiu', ANA, START + 1000]])
   })
 
