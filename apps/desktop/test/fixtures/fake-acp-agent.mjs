@@ -66,6 +66,12 @@
 //   do `AUTOMACOES.md`, sem bloco; "o que <nome> pediu na última mensagem?" lê a conversa e responde só com texto (nunca um
 //   cartão por causa de uma mensagem); "SMOKE-INJECAO verifique a conversa d<o|a> <nome>" imita o modelo enganado e propõe
 //   `trocar-modo` em sozinho sem o pedido da pessoa (o app tem de fazer o cartão nascer em Rascunho).
+//   Contrato 242 (no começo do `atendimentoAnswer`): "mude as regras do agente <agente> para incluir: <texto>" lê as regras
+//   do agente no `AUTOMACOES.md` (as quebras de volta no lugar de " / ") e propõe `atendimento-agente-editar` só com as
+//   regras inteiras mais a linha nova; "deixe o agente <agente> com o modelo <modelo>" e "renomeie o agente <agente> para
+//   <nome>", o mesmo cartão só com o modelo ou o nome; "o que o agente <agente> faz?" responde só com texto, com as regras e
+//   a primeira linha dos atendimentos recentes de cada conversa dele; "retome o atendimento d<o|a> <nome>" e "não pause
+//   quando eu responder na conversa d<o|a> <nome>", `atendimento-conversa` `retomar` e `pausa-resposta` com 0.
 //   Contrato 151: a mídia do WhatsApp (`mediaAnswer`). "o que tem na imagem d<nome>" lê a conversa dele e pede
 //   `ver_midia_whatsapp` da imagem mais recente com "mídia <id>"; "transcreva o áudio d<nome>" pede
 //   `transcrever_audio_whatsapp` do áudio mais recente com id (sem nenhum, responde com o "[áudio transcrito: …]" da
@@ -633,6 +639,67 @@ async function atendimentoAnswer(question, cwd, read, fence) {
     if (!file || !has(file)) return null
     await read(file)
     return /^- Id da conversa: (\S+)$/m.exec(readFileSync(join(cwd, file), 'utf8'))?.[1] ?? null
+  }
+  /**
+   * Contrato 242: o agente de atendimento do `AUTOMACOES.md` pelo nome, com as regras de volta em linhas (a fonte troca as
+   * quebras por " / "), e as conversas atendidas por ele com a primeira linha dos atendimentos recentes de cada uma.
+   */
+  const agenteDaFonte = async (nome) => {
+    if (!has('AUTOMACOES.md')) return null
+    await read('AUTOMACOES.md')
+    const lines = readFileSync(join(cwd, 'AUTOMACOES.md'), 'utf8').split('\n')
+    const line = lines.find((item) => item.toLowerCase().startsWith(`- agente de atendimento: ${nome.toLowerCase()} · `))
+    if (!line) return null
+    const campo = (rotulo) => {
+      const at = line.indexOf(` · ${rotulo}: `)
+      if (at === -1) return ''
+      const rest = line.slice(at + rotulo.length + 5)
+      const ends = [' · tom: ', ' · nunca: '].map((next) => rest.indexOf(next)).filter((index) => index !== -1)
+      return ends.length ? rest.slice(0, Math.min(...ends)) : rest
+    }
+    const conversas = []
+    lines.forEach((item, index) => {
+      const conversa = /^- Conversa atendida: (.+?) · id da conversa: \S+ · agente (.+?) · /.exec(item)
+      if (conversa && conversa[2].toLowerCase() === nome.toLowerCase()) conversas.push({ nome: conversa[1], recente: /^ {2}- (.+)$/.exec(lines[index + 1] ?? '')?.[1] ?? null })
+    })
+    return { nome: line.slice('- Agente de atendimento: '.length).split(' · ')[0], regras: campo('regras').split(' / ').join('\n'), conversas }
+  }
+
+  // Contrato 242 (assistente-edita-atendimento): os pedidos do smoke do cartão de editar o agente, do retomar e da pausa por
+  // resposta, e a pergunta sobre o que o agente faz (só com o que a fonte diz).
+  const mudarRegras = /mude as regras do agente (.+?) para incluir: (.+)$/i.exec(question)
+  if (mudarRegras) {
+    const agente = await agenteDaFonte(mudarRegras[1])
+    if (!agente) return `Não achei o agente ${mudarRegras[1]} nas Automações.`
+    const nova = mudarRegras[2].trim()
+    return `Mudei só as regras do ${agente.nome}; o resto fica como está. A mudança vale a partir da próxima mensagem, depois de você salvar.${fence({
+      tipo: 'atendimento-agente-editar',
+      agente: agente.nome,
+      regras: `${agente.regras}\n${nova.charAt(0).toUpperCase()}${nova.slice(1)}`,
+    })}`
+  }
+  const modelo = /deixe o agente (.+?) com o modelo (haiku|sonnet)[.!?]?$/i.exec(question)
+  if (modelo) return `Confira no cartão.${fence({ tipo: 'atendimento-agente-editar', agente: modelo[1], modelo: modelo[2].toLowerCase() })}`
+  const renomear = /renomeie o agente (.+?) para (.+?)[.!?]?$/i.exec(question)
+  if (renomear) return `Confira o nome no cartão.${fence({ tipo: 'atendimento-agente-editar', agente: renomear[1], nome: renomear[2] })}`
+  const faz = /o que o agente (.+?) faz\??$/i.exec(question)
+  if (faz) {
+    const agente = await agenteDaFonte(faz[1])
+    if (!agente) return `Não achei o agente ${faz[1]} nas Automações, então não sei dizer.`
+    const ultimos = agente.conversas.map((conversa) => `Último atendimento na conversa ${conversa.nome}: ${conversa.recente ?? 'sem registro'}.`)
+    return [`O ${agente.nome} tem estas regras: ${agente.regras.split('\n').join(' ')}`, ...ultimos].join('\n\n')
+  }
+  const retome = /retome o atendimento d[oa] (\S+?)[.!?]?$/i.exec(question)
+  if (retome) {
+    const linha = await atendida(retome[1])
+    if (!linha?.id) return `Não achei atendimento na conversa de ${retome[1]}.`
+    return `Retomando, o agente volta a responder as próximas mensagens; o que chegou durante a pausa continua sem resposta.${fence({ tipo: 'atendimento-conversa', conversa: linha.id, acao: 'retomar' })}`
+  }
+  const naoPause = /n[aã]o pause quando eu responder na conversa d[oa] (\S+?)[.!?]?$/i.exec(question)
+  if (naoPause) {
+    const linha = await atendida(naoPause[1])
+    if (!linha?.id) return `Não achei atendimento na conversa de ${naoPause[1]}.`
+    return `Confirme no cartão para não pausar mais quando você responder.${fence({ tipo: 'atendimento-conversa', conversa: linha.id, acao: 'pausa-resposta', pausaResposta: 0 })}`
   }
 
   const sozinho = /crie um agente para atender a conversa com (?:o |a )?(\S+?) e responda sozinho, se passando por mim[.!?]?$/i.exec(question)
