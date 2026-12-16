@@ -27,6 +27,8 @@
 // Contrato 192: o cartão de criar ganha o modo e o "Apresenta-se como assistente", e o cartão novo `atendimento-conversa`
 // liga, troca o agente ou o modo, pausa ou desliga o atendimento de uma conversa, pelo mesmo canal. "Responder sozinho" só
 // com o aceite do risco marcado pela pessoa no cartão, a cada clique (o pedido leva `aceiteRisco: true`).
+// Contrato 238: `atendimento-agente-editar` muda um agente de atendimento que já existe (citado pelo nome), pelo mesmo canal;
+// o cartão mostra o antes e o depois de cada campo e só grava no clique em "Salvar alterações".
 import type { AtendimentoMode, AtendimentoModel, AtendimentoRitmo } from './atendimento'
 import { formatRunAt, wallTime, type AgentModel, type Schedule } from './automations'
 import type { Consulta, TipoWidget, Widget } from './boards'
@@ -170,6 +172,8 @@ export const CHAT_ACTION_KINDS = [
   'atendimento-conversa',
   // Contrato 199.
   'pdf-baixar',
+  // Contrato 238.
+  'atendimento-agente-editar',
 ] as const
 export type ChatActionKind = (typeof CHAT_ACTION_KINDS)[number]
 
@@ -708,6 +712,26 @@ export interface ChatActionAtendimentoCriar extends ActionBase {
   error: string | null
 }
 
+/** Contrato 238: os cinco campos de um agente de atendimento como o cartão de editar os mostra (os nomes do cartão de criar). */
+export type AtendimentoAgenteCampos = Pick<ChatActionAtendimentoCriar, 'nome' | 'regras' | 'tom' | 'nunca' | 'modelo'>
+
+/**
+ * Contrato 238 (R1 a R5, D1 a D3): `atendimento-agente-editar`, sobre um agente de atendimento que já existe, citado pelo
+ * nome. `antes`: os cinco campos gravados quando a resposta terminou; `depois`: o antes com o que o modelo mudou (depois do
+ * clique, o que foi gravado). `vale`: em quantas conversas o agente está ligado. Agente que não existe: `agente`, `antes` e
+ * `depois` nulos e o aviso em `error`. Com `error`, "Salvar alterações" fica desabilitado.
+ */
+export interface ChatActionAtendimentoEditar extends ActionBase {
+  kind: 'atendimento-agente-editar'
+  /** O nome que o modelo citou (o título do cartão quando o agente não existe). */
+  citado: string
+  agente: { id: string; name: string } | null
+  antes: AtendimentoAgenteCampos | null
+  depois: AtendimentoAgenteCampos | null
+  vale: number
+  error: string | null
+}
+
 /** Contrato 192 (D8): o que o cartão "Atendimento da conversa" faz. */
 export const ATENDIMENTO_CONVERSA_ACOES = ['ligar', 'trocar-agente', 'trocar-modo', 'pausar', 'desligar'] as const
 export type AtendimentoConversaAcao = (typeof ATENDIMENTO_CONVERSA_ACOES)[number]
@@ -790,6 +814,7 @@ export type ChatAction =
   | ChatActionAtendimentoCriar
   | ChatActionAtendimentoConversa
   | ChatActionPdfBaixar
+  | ChatActionAtendimentoEditar
 
 /** Contrato 117: os cartões do funil (o canal `scribe:chat-action-funil` executa pelo tipo gravado). */
 export type ChatActionFunil = ChatActionOportunidadeCriar | ChatActionOportunidadeMover | ChatActionOportunidadeProximoPasso | ChatActionContatoCriar
@@ -807,9 +832,12 @@ export const TRIAGEM_ACTION_KINDS = ['triagem-agente', 'triagem-etiqueta'] as co
 export type ChatActionBoard = ChatActionBoardCriar | ChatActionBoardEditar
 export const BOARD_ACTION_KINDS = ['board-criar', 'board-editar'] as const satisfies readonly ChatActionBoard['kind'][]
 
-/** Contrato 192 (D7): os cartões do atendimento (o canal `scribe:chat-action-atendimento` executa pelo tipo gravado). */
-export type ChatActionAtendimento = ChatActionAtendimentoCriar | ChatActionAtendimentoConversa
-export const ATENDIMENTO_ACTION_KINDS = ['atendimento-agente-criar', 'atendimento-conversa'] as const satisfies readonly ChatActionAtendimento['kind'][]
+/**
+ * Contrato 192 (D7): os cartões do atendimento (o canal `scribe:chat-action-atendimento` executa pelo tipo gravado). Contrato
+ * 238 (D1): também o de editar o agente.
+ */
+export type ChatActionAtendimento = ChatActionAtendimentoCriar | ChatActionAtendimentoConversa | ChatActionAtendimentoEditar
+export const ATENDIMENTO_ACTION_KINDS = ['atendimento-agente-criar', 'atendimento-conversa', 'atendimento-agente-editar'] as const satisfies readonly ChatActionAtendimento['kind'][]
 
 /** Qual cartão de qual resposta. */
 export interface ChatActionRef {
@@ -895,7 +923,10 @@ export interface ChatActionTriagemRequest extends ChatActionRef {
   personagem?: CharacterId | null | undefined
 }
 
-/** Contrato 153: o que o cartão do agente de atendimento mudou antes do clique (o main confere de novo com os limites). */
+/**
+ * Contrato 153: o que o cartão do agente de atendimento mudou antes do clique (o main confere de novo com os limites).
+ * Contrato 238: no cartão de editar, os cinco campos do "depois" que está na tela (editados ou não).
+ */
 export interface ChatActionAtendimentoCampos {
   nome?: string | undefined
   regras?: string | undefined
@@ -908,7 +939,8 @@ export interface ChatActionAtendimentoCampos {
  * Contrato 153: "Criar agente" (e "Tentar de novo") no cartão do agente de atendimento. `bind: false` cria só o agente.
  * Contrato 192 (D4): também o "Confirmar" do cartão da conversa. O clique que grava um atendimento leva `modo` e
  * `identificar` (o que está na tela) e, no automático, `aceiteRisco: true` (a caixa do aviso marcada); `campos` e `bind`, só
- * no de criar. Fora disso, o main recusa sem gravar.
+ * no de criar. Fora disso, o main recusa sem gravar. Contrato 238: o "Salvar alterações" do cartão de editar leva só
+ * `campos`.
  */
 export interface ChatActionAtendimentoRequest extends ChatActionRef {
   campos?: ChatActionAtendimentoCampos | undefined
@@ -1071,6 +1103,17 @@ export const ATENDIMENTO_SEM_ATENDIMENTO_TEXT = 'Esta conversa não tem atendime
 export const ATENDIMENTO_DESLIGADO_AVISO_TEXT = 'O atendimento desta conversa está desligado.'
 export const ATENDIMENTO_PAUSA_FAIXA_TEXT = 'A pausa vai de agora até 7 dias.'
 export const ATENDIMENTO_NADA_MUDA_TEXT = 'Nada muda: o atendimento já está assim.'
+/** Contrato 238: o cartão de editar o agente (o título, o resultado e os avisos). */
+export const ATENDIMENTO_EDITAR_TITULO = 'Editar agente de atendimento'
+export const ATENDIMENTO_AGENTE_ATUALIZADO_TEXT = 'Agente de atendimento atualizado'
+export const ATENDIMENTO_AGENTE_NADA_MUDA_TEXT = 'Nada muda: o agente já está assim.'
+/** O mesmo texto do cartão de criar e do `name-taken` do store. */
+export const ATENDIMENTO_NOME_EXISTE_TEXT = 'Já existe um agente com esse nome.'
+/** Contrato 238 (R3): "Vale em 2 conversas, a partir da próxima mensagem."; com 1, no singular; sem nenhuma, que não está ligado. */
+export function atendimentoEditarValeText(conversas: number): string {
+  if (conversas <= 0) return 'Não está ligado em nenhuma conversa.'
+  return `Vale em ${conversas} ${conversas === 1 ? 'conversa' : 'conversas'}, a partir da próxima mensagem.`
+}
 /** Contrato 192: a pausa pelo cartão vai de agora até estes dias (o painel não tem limite). */
 export const ATENDIMENTO_CARD_PAUSA_MAX_DIAS = 7
 

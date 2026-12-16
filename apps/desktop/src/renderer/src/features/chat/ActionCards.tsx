@@ -168,7 +168,7 @@ import {
   type AtendimentoCardForm,
   type AtendimentoEscolha,
 } from './atendimentoCard'
-import { AtendimentoConversaCard, AtendimentoModoCampos } from './AtendimentoCards'
+import { AtendimentoConversaCard, AtendimentoEditarCard, AtendimentoModoCampos } from './AtendimentoCards'
 import { useChat } from './chatStore'
 import { EmailBatchCard } from './EmailBatchCard'
 import { composeDraftOf, composePathOf, emailReplyTotalText } from './emailReplyDraft'
@@ -2827,6 +2827,8 @@ function ActionCard({ action, actionRef, choice }: { action: ChatAction; actionR
   if (action.kind === 'atendimento-agente-criar') return <AtendimentoCriarCard action={action} actionRef={actionRef} />
   // Contrato 193.
   if (action.kind === 'atendimento-conversa') return <AtendimentoConversaCard action={action} actionRef={actionRef} />
+  // Contrato 238.
+  if (action.kind === 'atendimento-agente-editar') return <AtendimentoEditarCard action={action} actionRef={actionRef} />
   // Contrato 199.
   if (action.kind === 'pdf-baixar') return <PdfBaixarCard action={action} actionRef={actionRef} />
   return <OpenCard action={action} />

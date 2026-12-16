@@ -45,6 +45,9 @@
 // no próprio pedido, registrado pelo mesmo `acceptRisk` do painel antes de gravar o atendimento.
 // Contrato 199: o PDF atrás de um endereço que veio de material (`pdf-baixar`). O cartão mostra o endereço normalizado; só
 // o clique baixa (pela função injetada, `downloadPdf`) e grava o anexo na conversa (`addDownloaded`).
+// Contrato 238: editar um agente de atendimento que já existe (`atendimento-agente-editar`). O agente é achado pelo nome
+// no estado do atendimento; o "antes" é o gravado e o "depois", o antes com o que o bloco muda. O clique relê o agente pelo
+// id e grava pelo `saveAgent` com o id, mantendo o personagem; nenhum atendimento de conversa muda.
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -58,7 +61,9 @@ import {
   BOARD_SUMIU_TEXT,
   boardWidgetInexistenteText,
   ATENDIMENTO_ACTION_KINDS,
+  ATENDIMENTO_AGENTE_ATUALIZADO_TEXT,
   ATENDIMENTO_AGENTE_CITADO_TEXT,
+  ATENDIMENTO_AGENTE_NADA_MUDA_TEXT,
   ATENDIMENTO_AGENTE_CRIADO_TEXT,
   ATENDIMENTO_AGENTE_MARCADO_AUTO_TEXT,
   ATENDIMENTO_AGENTE_MARCADO_TEXT,
@@ -71,6 +76,7 @@ import {
   ATENDIMENTO_MARCAR_FALHOU_TEXT,
   ATENDIMENTO_MODO_LABELS,
   ATENDIMENTO_NADA_MUDA_TEXT,
+  ATENDIMENTO_NOME_EXISTE_TEXT,
   ATENDIMENTO_PAUSA_FAIXA_TEXT,
   ATENDIMENTO_PAUSADO_TEXT,
   ATENDIMENTO_SEM_ATENDIMENTO_TEXT,
@@ -140,13 +146,16 @@ import {
   WHATSAPP_CHOICES_MAX,
   WHATSAPP_FILE_FOLDER_LABEL_MAX,
   WHATSAPP_FILE_NOTE_MAX,
+  type AtendimentoAgenteCampos,
   type AtendimentoCardAviso,
   type ChatAction,
   type ChatActionBoard,
   type ChatActionBoardEditar,
   type AtendimentoConversaHoje,
   type ChatActionAtendimento,
+  type ChatActionAtendimentoCampos,
   type ChatActionAtendimentoConversa,
+  type ChatActionAtendimentoEditar,
   type ChatActionPdfBaixar,
   type ChatActionAtendimentoCriar,
   type ChatActionCalendar,
@@ -198,6 +207,7 @@ import {
   ATENDIMENTO_TONE_MAX,
   atendimentoBindingInputDe,
   isGroupChat,
+  type AtendimentoAgent,
   type AtendimentoAgentInput,
   type AtendimentoAgentSaveResult,
   type AtendimentoBindingInput,
@@ -207,6 +217,7 @@ import {
   type AtendimentoResult,
   type AtendimentoState,
 } from '../../shared/atendimento'
+import { atendimentoAgentInputSchema } from '../../shared/atendimento-schema'
 import type { Chat, ChatMessage } from '../../shared/chat'
 import { FUNIL_ETAPA_NOME_MAX, FUNIL_NOME_MAX, type Etapa, type FunilActionResult, type FunilState, type FunilView, type Oportunidade } from '../../shared/funil'
 import { mesmoTelefone, normalizarEmail, normalizarTelefone, semAcento } from '../../shared/funil-logic'
@@ -491,6 +502,20 @@ const proposedSchema = z.discriminatedUnion('tipo', [
     .refine((value) => (value.acao === 'trocar-modo' ? value.modo !== undefined : true), 'modo')
     .refine((value) => (value.acao === 'pausar' ? value.pausarAte !== undefined : value.pausarAte === undefined), 'pausarAte')
     .refine((value) => (value.acao === 'pausar' || value.acao === 'desligar' ? value.modo === undefined && value.identificar === undefined : true), 'modo em pausar ou desligar'),
+  // Contrato 238 (D2): editar um agente de atendimento que já existe, citado pelo nome de hoje (`agente`), só com os campos
+  // que mudam, nas chaves do bloco de criar. Estrito: uma chave desconhecida reprova o bloco inteiro. `tom` e `nunca`
+  // nulos ficam como estão (vazio apaga).
+  z
+    .object({
+      tipo: z.literal('atendimento-agente-editar'),
+      agente: z.string().trim().min(1).max(100),
+      nome: line(ATENDIMENTO_NAME_MAX).optional(),
+      regras: z.string().max(ATENDIMENTO_INSTRUCTIONS_MAX).optional(),
+      tom: z.string().max(ATENDIMENTO_TONE_MAX).nullable().optional(),
+      nunca: z.string().max(ATENDIMENTO_NEVER_MAX).nullable().optional(),
+      modelo: z.enum(ATENDIMENTO_MODELS).optional(),
+    })
+    .strict(),
   // Contrato 199 (D12): o PDF atrás de um endereço que veio de material; o endereço passa por `fetchableUrl` na resolução.
   z.object({ tipo: z.literal('pdf-baixar'), url: z.string().min(1).max(4_000), nota: z.string().min(1).max(PDF_CARD_NOTE_MAX).optional() }),
 ])
@@ -1411,6 +1436,47 @@ async function resolveAtendimento(proposed: AtendimentoProposed, base: { id: str
   return { ...base, kind: 'atendimento-agente-criar', ...draft, chat, bind: chat !== null, avisos, atendidaPor, agentId: null, bound: false, modo, identificar, aceiteRiscoEm: null, ...personagem, error: null }
 }
 
+// --- Contrato 238: editar um agente de atendimento -------------------------------------------------------------------
+
+type AtendimentoEditarProposed = Extract<Proposed, { tipo: 'atendimento-agente-editar' }>
+
+/** Os cinco campos de um agente gravado, nos nomes do cartão. */
+const camposDoAgente = (agent: AtendimentoAgent): AtendimentoAgenteCampos => ({ nome: agent.name, regras: agent.instructions, tom: agent.tone, nunca: agent.never, modelo: agent.model })
+
+const mesmosCampos = (a: AtendimentoAgenteCampos, b: AtendimentoAgenteCampos): boolean => a.nome === b.nome && a.regras === b.regras && a.tom === b.tom && a.nunca === b.nunca && a.modelo === b.modelo
+
+/** R3: as conversas em que o agente está ligado. */
+const conversasLigadas = (state: AtendimentoState, agentId: string): number => state.bindings.filter((binding) => binding.agentId === agentId && binding.enabled).length
+
+/** Outro agente (não o editado) já tem o nome, sem diferenciar maiúsculas, como o store. */
+const nomeDeOutro = (state: AtendimentoState, agentId: string, nome: string): boolean => state.agents.some((agent) => agent.id !== agentId && atendimentoNameKey(agent.name) === atendimentoNameKey(nome))
+
+/**
+ * Contrato 238 (R1, R3 a R5, CA1 a CA4): o cartão "Editar agente de atendimento", com o que o app tem agora. O agente pelo
+ * nome (a chave de `atendimentoNameKey`); o que não existe vira o cartão com o aviso, sem antes nem depois. O depois é o
+ * gravado com os campos que o bloco traz, nos limites do agente (fora deles, o bloco fica como texto); só os campos que o
+ * bloco traz passam pela limpeza, para o que não muda continuar igual ao gravado. Nada é gravado.
+ */
+function resolveAtendimentoEditar(proposed: AtendimentoEditarProposed, base: { id: string; status: 'proposed'; result: null }, state: AtendimentoState): ChatActionAtendimentoEditar | null {
+  const citado = cardText(proposed.agente, 100)
+  const agent = state.agents.find((item) => atendimentoNameKey(item.name) === atendimentoNameKey(proposed.agente))
+  if (!agent) return { ...base, kind: 'atendimento-agente-editar', citado, agente: null, antes: null, depois: null, vale: 0, error: ATENDIMENTO_AGENTE_CITADO_TEXT }
+  const antes = camposDoAgente(agent)
+  const tom = proposed.tom ?? undefined
+  const nunca = proposed.nunca ?? undefined
+  const pedido = atendimentoDraft({ nome: proposed.nome ?? antes.nome, regras: proposed.regras ?? antes.regras, tom: tom ?? antes.tom, nunca: nunca ?? antes.nunca, modelo: proposed.modelo ?? antes.modelo })
+  if (!pedido) return null
+  const depois: AtendimentoAgenteCampos = {
+    nome: proposed.nome !== undefined ? pedido.nome : antes.nome,
+    regras: proposed.regras !== undefined ? pedido.regras : antes.regras,
+    tom: tom !== undefined ? pedido.tom : antes.tom,
+    nunca: nunca !== undefined ? pedido.nunca : antes.nunca,
+    modelo: pedido.modelo,
+  }
+  const error = nomeDeOutro(state, agent.id, depois.nome) ? ATENDIMENTO_NOME_EXISTE_TEXT : mesmosCampos(antes, depois) ? ATENDIMENTO_AGENTE_NADA_MUDA_TEXT : null
+  return { ...base, kind: 'atendimento-agente-editar', citado, agente: { id: agent.id, name: agent.name }, antes, depois, vale: conversasLigadas(state, agent.id), error }
+}
+
 /** A ação validada, com o que o app leu; `null` se ela não vale (o bloco fica como texto). */
 // --- Contrato 187: os boards --------------------------------------------------------------------------------------
 
@@ -1721,6 +1787,11 @@ async function resolve(proposed: Proposed, id: string, resolver: ActionResolver)
       const state = await resolver.atendimento?.().catch(() => null)
       return state ? resolveAtendimentoConversa(proposed, base, state, resolver) : null
     }
+    // Contrato 238: bloqueado, sem cartão.
+    case 'atendimento-agente-editar': {
+      const state = await resolver.atendimento?.().catch(() => null)
+      return state ? resolveAtendimentoEditar(proposed, base, state) : null
+    }
     // Contrato 199 (D12): só o endereço que pode ser baixado (`http(s)`, sem credencial, fora da rede local), normalizado.
     case 'pdf-baixar': {
       const url = pdfCardUrl(proposed.url)
@@ -1769,7 +1840,8 @@ export async function extractActions(text: string, resolver: ActionResolver): Pr
       const boardBlock = parsed.success && (parsed.data.tipo === 'board-criar' || parsed.data.tipo === 'board-editar')
       const boardTaken = boardBlock && actions.some(isBoardAction)
       // Contrato 192 (D8): no máximo um cartão de atendimento (criar ou da conversa) por resposta; o segundo fica no texto.
-      const atendimentoBlock = parsed.success && (parsed.data.tipo === 'atendimento-agente-criar' || parsed.data.tipo === 'atendimento-conversa')
+      // Contrato 238: o de editar o agente conta também.
+      const atendimentoBlock = parsed.success && (parsed.data.tipo === 'atendimento-agente-criar' || parsed.data.tipo === 'atendimento-conversa' || parsed.data.tipo === 'atendimento-agente-editar')
       const atendimentoTaken = atendimentoBlock && actions.some(isAtendimentoAction)
       // Contrato 199 (D12): no máximo um cartão do PDF por endereço numa resposta; o repetido fica no texto.
       const pdfHref = parsed.success && parsed.data.tipo === 'pdf-baixar' ? pdfCardUrl(parsed.data.url)?.href : undefined
@@ -1813,6 +1885,19 @@ function atendimentoConversaHistorico(action: ChatActionAtendimentoConversa): st
     case 'desligar':
       return 'desligar'
   }
+}
+
+/** Contrato 238: ': muda o nome para "Novo", as regras e o modelo para Sonnet', sem o texto das regras, do tom e do "nunca". */
+function atendimentoEditarHistorico(action: ChatActionAtendimentoEditar): string {
+  const { antes, depois } = action
+  if (!antes || !depois) return ''
+  const muda: string[] = []
+  if (antes.nome !== depois.nome) muda.push(`o nome para "${depois.nome}"`)
+  if (antes.regras !== depois.regras) muda.push('as regras')
+  if (antes.tom !== depois.tom) muda.push('o tom')
+  if (antes.nunca !== depois.nunca) muda.push('o "nunca diga ou prometa"')
+  if (antes.modelo !== depois.modelo) muda.push(`o modelo para ${depois.modelo === 'sonnet' ? 'Sonnet' : 'Haiku'}`)
+  return muda.length ? `: muda ${muda.join(', ')}` : ''
 }
 
 /** Contrato 199 (D12): "anexado como «x.pdf»", "proposto", "falhou: <motivo>" ou "descartado". */
@@ -1897,6 +1982,9 @@ export function actionsHistory(actions: readonly ChatAction[] | undefined): stri
       // Contrato 199 (D12): só o site e o nome do anexo, nunca o endereço inteiro.
       case 'pdf-baixar':
         return `- baixar o PDF de ${action.site}: ${pdfCardHistory(action)}`
+      // Contrato 238: o que muda, sem as regras, o tom ou o "nunca" do agente.
+      case 'atendimento-agente-editar':
+        return `- editar o agente de atendimento "${action.agente?.name ?? action.citado}"${atendimentoEditarHistorico(action)} (${state})`
     }
   })
   return ['[Cartões propostos nesta resposta:', ...lines, ']'].join('\n')
@@ -2226,6 +2314,11 @@ export function checarPedidoAtendimento(
   card: ChatActionAtendimento,
   pedido: AtendimentoPedido,
 ): { ok: true; grava: { modo: AtendimentoMode; identificar: boolean } | null } | { ok: false } {
+  // Contrato 238: o "Salvar alterações" do cartão de editar só leva os campos; nenhum atendimento é gravado.
+  if (card.kind === 'atendimento-agente-editar') {
+    const soCampos = pedido.bind === undefined && pedido.modo === undefined && pedido.identificar === undefined && pedido.aceiteRisco === undefined && pedido.personagem === undefined
+    return soCampos ? { ok: true, grava: null } : { ok: false }
+  }
   let grava: boolean
   if (card.kind === 'atendimento-agente-criar') grava = (pedido.bind ?? card.bind) && card.chat !== null
   else {
@@ -2385,6 +2478,51 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
     }
     atendimento.saved(saved.state)
     return await done(result, aceiteRiscoEm)
+  }
+
+  /**
+   * Contrato 238 (D3, CA5, CA6): o "Salvar alterações" do cartão de editar. O agente é relido pelo id: apagado depois da
+   * proposta, o nome tomado por outro ou o pedido igual ao gravado viram falha sem gravar. O pedido (os cinco campos do
+   * "depois", com o que o cartão mudou) passa pelos limites da proposta e pelo esquema do agente; o `saveAgent` com o id
+   * troca o agente inteiro, então o personagem e o modelo pronto gravados vão junto. Nenhum atendimento de conversa muda.
+   */
+  async function atendimentoEditar(
+    ref: Ref,
+    current: ChatActionAtendimentoEditar,
+    campos: ChatActionAtendimentoCampos | undefined,
+    atendimento: NonNullable<ChatActionsDeps['atendimento']>,
+  ): Promise<ChatActionResult> {
+    // Sem o agente, nada a gravar. O aviso do nome repetido ou do "nada muda" da proposta não trava aqui: o "Editar" do cartão
+    // pode ter mudado os campos, e as duas coisas são conferidas de novo abaixo, contra o agente gravado agora.
+    const { agente, depois } = current
+    if (!agente || !depois) return { ok: false, error: 'invalid' }
+    const draft = atendimentoDraft({ nome: campos?.nome ?? depois.nome, regras: campos?.regras ?? depois.regras, tom: campos?.tom ?? depois.tom, nunca: campos?.nunca ?? depois.nunca, modelo: campos?.modelo ?? depois.modelo })
+    if (!draft) return { ok: false, error: 'invalid' }
+    const failed = (error: string): Promise<ChatActionResult> =>
+      write(ref, (action) => (action.kind === 'atendimento-agente-editar' ? { ...action, status: 'failed', result: null, error: error.slice(0, CHAT_ACTION_ERROR_MAX) } : null))
+    const state = await atendimento.state()
+    const agent = state.agents.find((item) => item.id === agente.id)
+    if (!agent) return await failed(atendimentoErrorText('not-found'))
+    if (nomeDeOutro(state, agent.id, draft.nome)) return await failed(atendimentoErrorText('name-taken'))
+    if (mesmosCampos(camposDoAgente(agent), draft)) return await failed(ATENDIMENTO_AGENTE_NADA_MUDA_TEXT)
+    const input: AtendimentoAgentInput = {
+      id: agent.id,
+      name: draft.nome,
+      instructions: draft.regras,
+      tone: draft.tom,
+      never: draft.nunca,
+      model: draft.modelo,
+      ...(agent.character !== undefined ? { character: agent.character } : {}),
+      ...(agent.fromTemplate !== undefined ? { fromTemplate: agent.fromTemplate } : {}),
+    }
+    if (!atendimentoAgentInputSchema.safeParse(input).success) return { ok: false, error: 'invalid' }
+    const saved = await atendimento.saveAgent(input)
+    if (!saved.ok) {
+      deps.log?.(`[assistente] atendimento: o agente não foi atualizado (${saved.error})`)
+      return await failed(atendimentoErrorText(saved.error))
+    }
+    atendimento.saved(saved.state)
+    return await write(ref, (action) => (action.kind === 'atendimento-agente-editar' ? { ...action, depois: draft, status: 'done', result: ATENDIMENTO_AGENTE_ATUALIZADO_TEXT, error: null } : null))
   }
 
   /**
@@ -3067,6 +3205,7 @@ export function createChatActions(deps: ChatActionsDeps): ChatActions {
         const checado = checarPedidoAtendimento(current, parsed.data)
         if (!checado.ok) return { ok: false, error: 'invalid' }
         if (current.kind === 'atendimento-conversa') return await atendimentoConversa(ref, current, checado.grava, deps.atendimento)
+        if (current.kind === 'atendimento-agente-editar') return await atendimentoEditar(ref, current, parsed.data.campos, deps.atendimento)
         const atendimento = deps.atendimento
         // O que o cartão mudou passa pelos mesmos limites da proposta.
         const campos = parsed.data.campos ?? {}
