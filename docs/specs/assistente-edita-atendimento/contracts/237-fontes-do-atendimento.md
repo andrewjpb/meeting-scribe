@@ -47,3 +47,12 @@ Requisitos da spec: R6 e a base do R13. Caminhos relativos a `apps/desktop/`.
 
 ## Gates
 `pnpm --filter @meeting-scribe/desktop typecheck`, `lint`, `test`, `build`, todos verdes. Não rodar smoke. Não commitar.
+
+## Adendo 1 (16/12/2026, durante a implementação)
+
+- A superfície inclui também o CA22 de `test/assistant-atendimento.test.ts` (~656, do contrato 192), que afirmava que
+  regras, tom e "nunca" não iam para o `AUTOMACOES.md`. Ele contradiz o CA1 deste contrato (R6 da spec aprovada) e passa
+  a afirmar a presença. Nada mais nesse arquivo além do CA13 e do CA22.
+- Decisões do implementador aceitas: histórico recuado dentro da conversa (`  - …`), com uma frase acima da lista só
+  quando algum histórico foi lido; dias da semana entre parênteses no horário quando não são todos; "últimos 7 dias" =
+  o período `'7d'` do próprio `listar` (igual ao filtro da tela); o 4º parâmetro de `atendimentoOverview` é opcional.
