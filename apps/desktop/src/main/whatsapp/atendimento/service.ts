@@ -165,6 +165,13 @@ export interface AtendimentoService {
   testAgent(request: unknown): Promise<AtendimentoAgentTestResult>
   /** Enviar a proposta pelo caminho de clique; sem clique válido, recusado e a proposta fica. */
   draftSend(senderId: number, request: unknown): Promise<AtendimentoDraftSendResult>
+  /**
+   * Contrato 240 (D7): o "Enviar" do cartão `whatsapp-resposta` do Assistente. O pedido vai inteiro ao envio com clique
+   * (a mesma validação, o mesmo token e o mesmo resultado do `scribe:whatsapp-send`); o envio fica marcado como do
+   * Assistente: o eco dele é resposta minha (cancela a resposta agendada, descarta a proposta, limpa a passagem), mas não
+   * pausa o agente da conversa. Sem atendimento na conversa, é só o envio.
+   */
+  assistantSend(senderId: number, request: unknown): Promise<WhatsAppSendResult>
   draftDiscard(request: unknown): Promise<AtendimentoDraftDiscardResult>
   /**
    * Contrato 219: "Retomar agora" desfaz a pausa por resposta minha na conversa. Só limpa `pausedUntil`: não envia nada e
@@ -175,10 +182,17 @@ export interface AtendimentoService {
   dispose(): void
 }
 
-/** Um envio do atendimento em andamento: os textos que podem voltar como eco e se o eco já chegou. */
+/**
+ * Contrato 240: de onde veio o envio. O do agente (e a proposta enviada com clique) volta como eco puro; o do cartão do
+ * Assistente é resposta do dono que só não pausa.
+ */
+type SendOrigin = 'agente' | 'assistente'
+
+/** Um envio do atendimento em andamento: os textos que podem voltar como eco, se o eco já chegou e de onde veio. */
 interface Sending {
   texts: Set<string>
   echoed: boolean
+  origin: SendOrigin
 }
 
 /** Uma resposta em preparo: do vencimento do atraso até o envio da última parte. */
@@ -256,7 +270,8 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
    * mensagem minha com um desses textos, e cada envio aceita um eco só; qualquer outra é resposta do dono.
    */
   const sending = new Map<string, Sending[]>()
-  const sentIds = new Set<string>()
+  /** Os ids dos envios já devolvidos, com a origem de cada um (contrato 240). */
+  const sentIds = new Map<string, SendOrigin>()
   /** A última linha de "fora do horário" ou de limite, por conversa (e motivo, quando há). */
   const lastSkipLog = new Map<string, number>()
   /** Contrato 204: a última notificação de limite ou silêncio, por conversa e motivo. */
@@ -366,8 +381,12 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     }
   }
 
-  /** Contrato 233: a mensagem minha é eco de um envio do atendimento? Sem consumir nada (a mensagem barrada pela idade). */
-  const pareceEco = (message: WhatsAppMessage): boolean => sentIds.has(message.id) || (sending.get(message.chatId)?.some((known) => !known.echoed && known.texts.has(message.text.trim())) ?? false)
+  /**
+   * Contrato 233: a mensagem minha é eco de um envio do agente? Sem consumir nada (a mensagem barrada pela idade). O eco do
+   * cartão do Assistente conta como mensagem minha (contrato 240).
+   */
+  const pareceEco = (message: WhatsAppMessage): boolean =>
+    sentIds.get(message.id) === 'agente' || (sending.get(message.chatId)?.some((known) => known.origin === 'agente' && !known.echoed && known.texts.has(message.text.trim())) ?? false)
 
   const emit = (chatId: string): void => {
     if (disposed || deps.locked()) return
@@ -392,16 +411,16 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
         () => log(`[atendimento] não deu para gravar a linha ${action}`),
       )
 
-  const remember = (id: string): void => {
-    sentIds.add(id)
+  const remember = (id: string, origin: SendOrigin = 'agente'): void => {
+    sentIds.set(id, origin)
     if (sentIds.size > SENT_IDS_MAX) {
-      const oldest = sentIds.values().next().value
+      const oldest = sentIds.keys().next().value
       if (oldest !== undefined) sentIds.delete(oldest)
     }
   }
 
-  const beginSend = (chatId: string, text: string): Sending => {
-    const entry: Sending = { texts: new Set([text.trim()]), echoed: false }
+  const beginSend = (chatId: string, text: string, origin: SendOrigin = 'agente'): Sending => {
+    const entry: Sending = { texts: new Set([text.trim()]), echoed: false, origin }
     sending.set(chatId, [...(sending.get(chatId) ?? []), entry])
     return entry
   }
@@ -410,14 +429,21 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     if (left.length > 0) sending.set(chatId, left)
     else sending.delete(chatId)
   }
-  /** A mensagem minha é eco de um envio do atendimento: id já conhecido, ou texto de um envio em andamento (uma vez). */
-  const isEcho = (message: WhatsAppMessage): boolean => {
-    if (sentIds.delete(message.id)) return true
+  /**
+   * A mensagem minha é eco de um envio do atendimento: id já conhecido, ou texto de um envio em andamento (uma vez). Devolve
+   * a origem do envio (contrato 240), ou `null` quando é resposta do dono.
+   */
+  const echoOf = (message: WhatsAppMessage): SendOrigin | null => {
+    const known = sentIds.get(message.id)
+    if (known) {
+      sentIds.delete(message.id)
+      return known
+    }
     const text = message.text.trim()
-    const entry = sending.get(message.chatId)?.find((known) => !known.echoed && known.texts.has(text))
-    if (!entry) return false
+    const entry = sending.get(message.chatId)?.find((item) => !item.echoed && item.texts.has(text))
+    if (!entry) return null
     entry.echoed = true
-    return true
+    return entry.origin
   }
 
   const scheduler = (deps.createScheduler ?? createAtendimentoScheduler)({
@@ -859,7 +885,9 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
   /** Resposta minha na conversa: cancela o pendente, descarta a proposta e pausa o atendimento dela. */
   async function onMine(message: WhatsAppMessage, binding: AtendimentoBinding): Promise<void> {
     const chatId = message.chatId
-    if (isEcho(message)) return
+    // Contrato 240: o eco do agente não é resposta minha; o do cartão do Assistente é, só sem abrir a pausa.
+    const echo = echoOf(message)
+    if (echo === 'agente') return
     // Uma parte saindo não se cancela, mas as seguintes não saem, com ou sem a pausa de "Pausar quando eu responder".
     const run = runs.get(chatId)
     if (run?.phase === 'sending') run.cut ??= 'dono'
@@ -872,7 +900,7 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
     avisar((acompanhamento) => acompanhamento.saiu(chatId, message.at))
     drafts.delete(chatId)
     handedOff.delete(chatId)
-    const minutes = binding.pauseOnMyReplyMinutes
+    const minutes = echo === 'assistente' ? 0 : binding.pauseOnMyReplyMinutes
     if (minutes > 0) {
       const until = iso(now() + minutes * 60_000)
       if (await deps.store.setPausedUntil(chatId, until).catch(() => false)) {
@@ -1028,6 +1056,21 @@ export function createAtendimentoService(deps: AtendimentoServiceDeps): Atendime
       avisar((acompanhamento) => acompanhamento.propostaEnviada(chatId))
       emit(chatId)
       return result
+    },
+
+    async assistantSend(senderId, request) {
+      // Só para marcar o eco: a validação de verdade é a do envio com clique, que recebe o pedido como veio.
+      const raw = (request ?? {}) as { chatId?: unknown; text?: unknown }
+      const chatId = typeof raw.chatId === 'string' ? raw.chatId : ''
+      const pending = chatId && typeof raw.text === 'string' && raw.text.trim() !== '' ? beginSend(chatId, raw.text, 'assistente') : null
+      try {
+        // Como na proposta: o texto corrigido também vale como eco, e o id entra depois do retorno.
+        const result = await deps.whatsapp.clickSend(senderId, request as WhatsAppSendRequest, (sent) => void pending?.texts.add(sent.trim())).catch((): WhatsAppSendResult => ({ ok: false, error: 'failed' }))
+        if (result.ok) remember(result.id, 'assistente')
+        return result
+      } finally {
+        if (pending) endSend(chatId, pending)
+      }
     },
 
     async draftDiscard(request) {

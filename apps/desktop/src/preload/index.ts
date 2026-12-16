@@ -49,6 +49,14 @@ const api: ScribeApi = {
     // Contrato 34: a resposta leva o id da mensagem citada.
     return ipcRenderer.invoke('scribe:whatsapp-send', { chatId: request.chatId, text: request.text, ...(request.replyToId ? { replyToId: request.replyToId } : {}), clickToken })
   },
+  // Contrato 240: o cartão do Assistente envia pelo mesmo caminho (a mesma ativação viva, o mesmo token e o mesmo guarda
+  // no main), num canal próprio para o eco não pausar o agente de atendimento.
+  whatsappSendAssistente(request) {
+    if (!navigator.userActivation.isActive) return Promise.resolve({ ok: false, error: 'click' })
+    const clickToken = crypto.randomUUID()
+    ipcRenderer.send('scribe:whatsapp-click', clickToken)
+    return ipcRenderer.invoke('scribe:whatsapp-send-assistente', { chatId: request.chatId, text: request.text, ...(request.replyToId ? { replyToId: request.replyToId } : {}), clickToken })
+  },
   // Contrato 39: o anexo sai pelo mesmo caminho: a mesma ativação viva, o mesmo token e o mesmo guarda no main.
   whatsappSendMedia(request) {
     if (!navigator.userActivation.isActive) return Promise.resolve({ ok: false, error: 'click' })

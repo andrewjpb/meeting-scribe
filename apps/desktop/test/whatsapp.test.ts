@@ -468,9 +468,15 @@ describe('nenhum caminho fora do clique alcança o envio (CA4)', () => {
     // O smoke só chama para conferir que o envio sem clique é recusado.
     expect(users.sort()).toEqual(['main/index.ts', 'main/smoke.ts', 'preload/index.ts', 'shared/ipc.ts'].sort())
     // A tela só envia pelo `whatsappSend` do preload, e só na conversa aberta; o cartão do Assistente (contrato 25)
-    // usa o mesmo caminho, com o mesmo token de clique.
+    // usa o mesmo token de clique, desde o contrato 240 pelo `whatsappSendAssistente` (o canal que não pausa o agente).
     const screens = all.filter(({ file, text }) => file.startsWith('renderer/') && text.includes('whatsappSend(')).map(({ file }) => file)
-    expect(screens.sort()).toEqual(['renderer/src/features/chat/ActionCards.tsx', 'renderer/src/features/whatsapp/WhatsAppScreen.tsx'])
+    expect(screens.sort()).toEqual(['renderer/src/features/whatsapp/WhatsAppScreen.tsx'])
+    const cards = all.filter(({ file, text }) => file.startsWith('renderer/') && text.includes('whatsappSendAssistente(')).map(({ file }) => file)
+    expect(cards).toEqual(['renderer/src/features/chat/ActionCards.tsx'])
+    // O canal novo: chamado só pelo preload (com o clique), registrado só no main, e o main repassa ao atendimento, que
+    // chama o mesmo `whatsapp.send` (o `clickSend` acima).
+    expect(all.filter(({ text }) => text.includes("'scribe:whatsapp-send-assistente'")).map(({ file }) => file).sort()).toEqual(['main/index.ts', 'preload/index.ts', 'shared/ipc.ts'])
+    expect(all.find(({ file }) => file === 'main/index.ts')?.text).toContain("handle('scribe:whatsapp-send-assistente', appOrigin, (event, request) => atendimentoService.assistantSend(event.sender.id, request))")
   })
 
   it('contrato 39: o anexo usa o mesmo clique e o mesmo guarda; arrastar, o clipe e a IA não alcançam o envio', () => {
@@ -570,8 +576,9 @@ describe('nenhum caminho fora do clique alcança o envio (CA4)', () => {
   it('o envio também passa pelo bloqueio: todo canal do WhatsApp é recusado com o app bloqueado', () => {
     const channels = INVOKE_CHANNELS.filter((channel) => channel.startsWith('scribe:whatsapp-'))
     // Contrato 37: a mídia e a transcrição; contrato 39: o envio do anexo e o clipe; contrato 34: a reação e o
-    // "digitando…"; contrato 174: os arquivos das mensagens; contrato 202: gravar o ritmo (29 no total).
-    expect(channels).toHaveLength(29)
+    // "digitando…"; contrato 174: os arquivos das mensagens; contrato 202: gravar o ritmo; contrato 240: o envio do cartão
+    // do Assistente (30 no total).
+    expect(channels).toHaveLength(30)
     for (const channel of channels) expect(WHEN_LOCKED[channel]).toBe('refused')
     expect(RENDERER_EVENTS_WHEN_LOCKED['scribe:whatsapp-click']).toBe('ignored')
     expect(PRELOAD_ONLY_EVENTS).toEqual(['scribe:whatsapp-click'])
