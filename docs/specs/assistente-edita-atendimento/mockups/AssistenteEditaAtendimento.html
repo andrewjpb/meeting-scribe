@@ -1,0 +1,343 @@
+<!doctype html>
+<!-- Mockup estático da feature assistente-edita-atendimento (spec docs/specs/assistente-edita-atendimento/spec.md, R1 a R5 e
+     R7 a R10, "Telas de impacto no usuário"), 16/12/2026, semana 2026-W51, versão alvo 0.35.0. Oito quadros na largura da
+     janela padrão (1120): AssistenteEditaAtendimento.html?only=01 (ou 01e, o escuro) mostra um quadro só, sem moldura (usado
+     por gerar-png.sh com o Chrome headless). Desenhado em cima dos cartões da 0.34.0: "Criar agente de atendimento"
+     (AtendimentoCriarCard em ActionCards.tsx), "Atendimento da conversa" (AtendimentoConversaCard e AtendimentoModoCampos em
+     AtendimentoCards.tsx) e o antes → depois de "Alterar lembrete" e "Adiar tarefa" (ReminderEditCard, TarefaAdiarCard).
+     Base e estilos vindos de docs/specs/_archive/assistente-atendimento-auto/mockups/CartoesAtendimento.html,
+     docs/specs/_archive/whatsapp-ritmo/mockups/RitmoWhatsApp.html e docs/specs/_archive/atendimento-historico-detalhado/
+     mockups/AtendimentosHistorico.html. Ícones lucide (traço 1,5) em icones.js. Dados fictícios: a dona Ana Souza, os
+     contatos Bruno Lima e Recepção Aurora (um robô de cadastro inventado), os agentes Recados e Cadastro Aurora; "agora" é
+     16/12 às 11:20. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>O Assistente edita agente de atendimento, retoma e ajusta a pausa</title>
+<script>(function(){var m=location.search.match(/only=(\d\d[a-z]?)/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<script src="icones.js"></script>
+<style>
+body{margin:0;background:#D9DFE8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#061A3D;-webkit-font-smoothing:antialiased}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:56px;width:max-content}
+.doc{max-width:1120px;box-sizing:border-box;background:#FFFFFF;border:1px solid #C9D4E5;border-radius:6px;padding:32px 40px}
+.doc h1{margin:0;font-size:26px;line-height:32px;font-weight:700;letter-spacing:-.3px;color:#0A2A5E}
+.doc .sub{margin:6px 0 20px;color:#5B6B85;font-size:13px;line-height:1.5}
+.doc h2{margin:24px 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.doc .bar{display:block;width:24px;height:2px;background:#0A2A5E;margin:8px 0 12px}
+.doc code{font-family:Menlo,ui-monospace,monospace;font-size:11px}
+.doc .idx{font-size:13px;line-height:1.7;color:#061A3D}
+.doc ul.dec{margin:0;padding-left:18px;font-size:13px;line-height:1.6;color:#061A3D}
+.bd>h2{margin:0 0 4px;font-size:17px;line-height:24px;color:#0A2A5E}
+.bd .cap{margin:0 0 16px;font-size:13px;line-height:1.5;color:#5B6B85;max-width:1120px}
+.tag{display:block;font-size:10px;font-weight:500;letter-spacing:.14em;color:#5B6B85;margin-bottom:8px}
+.fr0{border:1px solid #C9D4E5;border-radius:6px;overflow:hidden;width:max-content}
+html.only body{background:transparent}
+html.only .doc,html.only .bd>h2,html.only .bd .cap,html.only .tag{display:none}
+html.only .canvas{padding:0;gap:0}
+html.only .fr0{border:0;border-radius:0}
+html.only .bd{display:none}
+html.only .bd.sel{display:block}
+
+/* tokens (apps/desktop/src/renderer/src/design/tokens.css) */
+.t-light{--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--hl:rgba(30,91,184,0.14);--rec:#c62f34;--live:#1f7a45;--focus:#1e5bb8;--side-edge:transparent}
+.t-dark{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,0.14);--line-strong:rgba(201,212,229,0.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--hl:rgba(59,130,246,0.22);--rec:#f0656b;--live:#4cc27a;--focus:#3b82f6;--side-edge:rgba(201,212,229,0.28)}
+.app{--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,0.12);--side-divider:rgba(255,255,255,0.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;
+position:relative;display:flex;overflow:hidden;background:var(--bg);color:var(--text);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;-webkit-font-smoothing:antialiased;text-align:left}
+.app *{box-sizing:border-box}
+.app p,.app h1,.app h2,.app h3,.app ul,.app ol{margin:0;padding:0}
+.app ul,.app ol{list-style:none}
+.ic{flex:none;display:block}
+.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tn{font-variant-numeric:tabular-nums}
+.sp{flex:1 1 0}
+.mut{color:var(--text-muted)}
+.lnk{font-size:12px;line-height:16px;color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;white-space:nowrap}
+.hint{font-size:12px;line-height:16px;color:var(--text-muted)}
+
+/* barra lateral, nível raiz (SidebarStack, densa: linhas de 32) */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);border-right:1px solid var(--side-edge)}
+.side .lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.side .lights i{width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.22)}
+.side .brand{flex:none;display:flex;align-items:center;gap:10px;height:36px;padding:0 8px}
+.side .brand p{display:flex;flex-direction:column;gap:2px}.side .brand b{font-size:15px;line-height:20px;letter-spacing:-0.2px}.side .brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}
+.srow.on{background:var(--side-active);color:var(--side-text)}
+.srow .n{font-size:12px;line-height:16px;font-weight:500;color:var(--side-text)}
+.sfoot{flex:none;display:flex;flex-direction:column;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}
+.slock kbd{font-family:inherit;font-size:12px;opacity:.8}
+.sperm{display:flex;flex-direction:column;padding:4px;border-top:1px solid rgba(255,255,255,0.12)}
+.sperm .t{padding-top:4px;font-size:11px;line-height:16px;font-weight:500;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px;line-height:16px}
+.sperm .r i{width:6px;height:6px;background:var(--side-ok);flex:none}
+.sperm .r span:last-child{color:var(--side-muted)}
+
+/* Assistente (ChatConversation: coluna de 720, ChatMessages: pergunta à direita, resposta em cartão) */
+.conv{flex:1 1 0;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--bg)}
+.chh{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-bottom:1px solid var(--line)}
+.chh h1{font-size:14px;line-height:20px;font-weight:700;color:var(--title)}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border:1px solid var(--line-strong);border-radius:4px;font-size:12px;font-weight:500;color:var(--title);white-space:nowrap}
+.cscroll{flex:1 1 0;min-height:0;overflow:hidden;padding:16px 24px 20px;display:flex;flex-direction:column;justify-content:flex-end}
+.app .msgs{width:100%;max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.um{display:flex;justify-content:flex-end}
+.um p{max-width:72ch;padding:8px 12px;border-radius:6px;background:var(--bg-sunken);font-size:14px;line-height:20px;color:var(--text)}
+.am{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ah{display:flex;align-items:baseline;gap:8px}
+.ah b{font-size:13px;font-weight:700;color:var(--title)}
+.ah time{font-size:12px;color:var(--text-faint)}
+.ans{max-width:72ch;font-size:14px;line-height:22px;color:var(--text)}
+.foot{font-size:12px;line-height:16px;color:var(--text-faint)}
+.acts{display:flex;align-items:center;gap:4px;margin-top:4px;padding-top:8px;border-top:1px solid var(--line)}
+.qb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:4px;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.comp{flex:none;padding:0 24px 16px}
+.cbox{max-width:720px;margin:0 auto;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ph2{padding:10px 12px 14px;font-size:14px;color:var(--text-faint);border-bottom:1px solid var(--line)}
+.crow{display:flex;align-items:center;gap:8px;padding:8px 12px}
+.dd{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:28px;padding:0 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);font-size:12px;color:var(--text);white-space:nowrap}
+.dd .ic{color:var(--text-muted)}
+.sepn{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px dashed var(--line-strong)}
+.sepn p{font-size:12px;line-height:16px;font-weight:500;color:var(--text-faint)}
+
+/* controles do design (Button 32, Segmented 28, Switch 36×20, campo de 32) */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.btn.pri{background:var(--accent);color:var(--on-accent)}
+.btn.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.sm2{height:28px;padding:0 10px;font-size:12px;gap:6px}
+.btn.dis{opacity:.5}
+.sw{flex:none;display:flex;align-items:center;justify-content:flex-start;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}
+.sw i{display:block;width:14px;height:14px;border-radius:2px;background:var(--text-muted)}
+.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}
+.sw.on i{background:var(--on-accent)}
+.seg{display:inline-flex;align-self:flex-start;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden;flex:none}
+.seg span{height:26px;padding:0 12px;display:flex;align-items:center;font-size:13px;background:var(--bg-raised);color:var(--text);white-space:nowrap}
+.seg span+span{border-left:1px solid var(--line-strong)}
+.seg span.on{background:var(--title);color:var(--bg);font-weight:500}
+.cb{flex:none;width:16px;height:16px;display:flex;align-items:center;justify-content:center;border:1px solid var(--text-faint);border-radius:3px;background:var(--bg-raised);color:transparent}
+.cb.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.inp{display:flex;align-items:center;height:32px;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg);font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden}
+.ta{display:block;padding:6px 8px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg);font-size:13px;line-height:20px;color:var(--text);white-space:pre-wrap}
+.ta.r{min-height:96px}.ta.n{min-height:56px}
+.ta.fo{border-color:var(--focus);outline:1px solid var(--focus)}
+.caret{display:inline-block;width:1px;height:16px;margin-left:1px;vertical-align:-3px;background:var(--text)}
+.num{width:64px;justify-content:flex-end;font-variant-numeric:tabular-nums}
+
+/* Note (design/Note.tsx) */
+.note{display:flex;align-items:flex-start;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken);font-size:13px;line-height:20px;color:var(--text)}
+.note>.ic{margin-top:2px;color:var(--text-muted)}
+.note.rk>.ic{color:var(--rec)}
+.rl{display:flex;flex-direction:column;gap:6px;min-width:0}
+.rl ul{display:flex;flex-direction:column;gap:4px}
+.rl li{display:flex;gap:8px}
+.rl li i{flex:none;width:4px;height:4px;margin-top:9px;background:var(--text-faint)}
+
+/* cartões (ActionCards: CARD = max-w 72ch, p-3, gap-2; corpo com pl-[22px]) */
+.card{display:flex;flex-direction:column;gap:8px;width:100%;max-width:530px;padding:12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.cardt{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;font-weight:500;color:var(--title)}
+.cardt .ic{color:var(--text-muted)}
+.cardt .ct{margin-left:auto;font-size:12px;line-height:16px;font-weight:400;color:var(--text-muted)}
+.body{display:flex;flex-direction:column;gap:8px;padding-left:22px}
+.frow{display:grid;grid-template-columns:minmax(0,1fr) 120px;column-gap:16px}
+.fld{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fll{font-size:12px;line-height:16px;color:var(--text-muted)}
+.fll.ed{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.flv{font-size:13px;line-height:20px;color:var(--text)}
+.flv.off,.off{color:var(--text-muted)}
+/* "Hoje:"/"Depois:" (HojeDepoisLinha: rótulo de 52 px, 12 peso 500, cinza) e o mesmo par "Antes:"/"Depois:" no cartão de editar */
+.hd{display:grid;grid-template-columns:52px minmax(0,1fr);row-gap:2px;align-items:baseline}
+.hd .k{font-size:12px;line-height:20px;font-weight:500;color:var(--text-muted)}
+.hd .v{font-size:13px;line-height:20px;color:var(--text)}
+.hd .v.off{color:var(--text-muted)}
+/* antes → depois de um valor curto (ReminderEditCard, TarefaAdiarCard) */
+.chg{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;line-height:20px}
+.chg .a{color:var(--text-muted)}
+.chg .ic{color:var(--text-faint)}
+.chg .d{font-weight:500;color:var(--title)}
+.crl{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:20px;color:var(--text)}
+.crl .cb{margin-top:2px}
+.crl.box{align-items:center;padding:8px 12px;border:1px solid var(--line-strong);border-radius:4px;font-weight:500;color:var(--title)}
+.cmodo{display:flex;align-items:center;gap:12px}
+.cmodo .lb{width:44px;flex:none;font-size:12px;font-weight:500;color:var(--text-muted)}
+.cswt{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;line-height:20px;color:var(--text)}
+.avs{display:flex;align-items:flex-start;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted)}
+.avs .ic{margin-top:1px}
+.avs.rec{color:var(--rec)}
+.sepc{border-top:1px solid var(--line);padding-top:10px}
+.brow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:22px;padding-top:4px}
+.app .out{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--text-muted);padding-left:22px}
+.out .dot{color:var(--text-faint)}
+</style></head><body><div class="canvas">
+<div class="doc"><h1>O Assistente edita agente de atendimento, retoma e ajusta a pausa</h1>
+<p class="sub">Mockup das “Telas de impacto no usuário” da spec <code>docs/specs/assistente-edita-atendimento/spec.md</code> (R1 a R5 e R7 a R10), 16/12/2026, semana 2026-W51, versão alvo 0.35.0. Dois cartões na conversa do Assistente, na largura real da coluna (720) e do cartão (72ch, cerca de 530): o novo “Editar agente de atendimento”, que parte do “Criar agente de atendimento”, e o “Atendimento da conversa” com a ação nova Retomar, a pausa no “Ligar” e a pausa por resposta. Só tokens de <code>tokens.css</code>, sem sombra, raio de 4 e 6, Helvetica Neue, ícones lucide. Dados fictícios; “agora” é 16/12 às 11:20 e a Ana respondeu ao Bruno às 11:13.</p>
+<h2>Quadros</h2><span class="bar"></span>
+<div class="idx" id="idx"></div>
+<h2>Decisões de desenho</h2><span class="bar"></span>
+<ul class="dec">
+<li>Antes e depois de texto longo (Regras, Nunca diga ou prometa): um sobre o outro, com os rótulos “Antes:” e “Depois:” na coluna de 52 px do “Hoje:”/“Depois:” do cartão da conversa; o antes em <code>--text-muted</code>, sem riscar (riscar um parágrafo atrapalha a leitura).</li>
+<li>Antes e depois de valor curto (Nome, Modelo, “Pausar quando eu responder”): numa linha, “antes → depois”, como “Alterar lembrete” e “Adiar tarefa”.</li>
+<li>Campo que não muda aparece como hoje no cartão de criar (rótulo e valor), sem “Antes”/“Depois”.</li>
+<li>Retomar no “Ligar”: a nota da pausa do painel (Note com o ícone de pausa e “Pausado até HH:MM porque você respondeu.”) e logo abaixo a caixa “Retomar agora”, a mesma caixa de 16 px de “Atender a conversa com …”, marcada por padrão.</li>
+<li>“Pausar quando eu responder”: o Segmented “Pausar | Não pausar” e, em “Pausar”, o campo numérico de 64 px com “minutos” do painel Atendimento.</li>
+</ul></div>
+<div id="frames"></div>
+</div>
+<script>
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(s<=12?2:1.5)+'" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+var LOGO='<svg width="28" height="28" viewBox="0 0 100 100" class="ic"><rect x="0" y="0" width="100" height="100" rx="6" style="fill:var(--logo-tile)"></rect><path d="M 20 25 L 20 75 L 55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"></path><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"></rect></svg>';
+var NAV=[['house','Início'],['layout-dashboard','Boards'],['bell','Notificações','3'],['notebook-text','Reuniões'],['square-check','Tarefas','2'],['sparkles','Assistente'],['mail','Email','12'],['funnel','Funil'],['at-sign','Redes','1'],['bot','Automações'],['smartphone','WhatsApp','4'],['settings','Configurações']];
+function side(){
+  var r='<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+LOGO+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav>';
+  NAV.forEach(function(n){r+='<div class="srow'+(n[1]==='Assistente'?' on':'')+'">'+ic(n[0])+'<span class="fl">'+n[1]+'</span>'+(n[2]?'<span class="n tn">'+n[2]+'</span>':'')+'</div>';});
+  return r+'</nav><div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="t">Permissões</p><p class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></p><p class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></p></div></div></aside>';
+}
+function screen(theme,h,title,msgs){
+  return '<div class="app '+theme+'" style="width:1120px;height:'+h+'px">'+side()+'<main class="conv"><header class="chh"><h1 class="fl">'+title+'</h1><span class="chip">Todas as reuniões (12)</span><span class="chip">Sonnet</span><span class="chip">'+ic('panel-right',14)+'Contexto</span></header>'+
+  '<div class="cscroll"><ol class="msgs">'+msgs+'</ol></div>'+
+  '<div class="comp"><div class="cbox"><div class="ph2">Pergunte ou peça algo…</div><div class="crow"><span class="dd">Sonnet'+ic('chevron-down',14)+'</span><span class="dd">Todas as reuniões (12)'+ic('chevron-down',14)+'</span><span class="btn sec sm2">'+ic('brain',14)+'Pensar mais</span><span class="sp"></span><span class="btn pri dis sm2">'+ic('arrow-up',14)+'Enviar</span></div></div></div></main></div>';
+}
+function um(t){return '<li class="um"><p>'+t+'</p></li>';}
+/* a resposta do Assistente em cartão (AssistantMessage com card): "Claude" e a hora, o texto, o cartão, o rodapé e as ações */
+function am(hora,intro,card,last){
+  return '<li class="am"><p class="ah"><b>Claude</b><time class="tn">'+hora+'</time></p>'+(intro?'<div class="ans"><p>'+intro+'</p></div>':'')+card+
+  '<p class="foot tn">Sonnet · 6 s · 12,4 mil entrada · 610 saída · US$ 0,05</p><div class="acts"><span class="qb">'+ic('copy',14)+'Copiar</span>'+(last?'<span class="qb">'+ic('rotate-ccw',14)+'Refazer</span>':'')+'</div></li>';
+}
+function sepn(t){return '<li class="sepn"><p>'+t+'</p></li>';}
+function chg(a,d){return '<p class="chg"><span class="a">'+a+'</span>'+ic('arrow-right',14)+'<span class="d">'+d+'</span></p>';}
+function antesDepois(a,d,off){return '<div class="hd"><span class="k">Antes:</span><span class="v off">'+a+'</span><span class="k">Depois:</span><span class="v'+(off?' off':'')+'">'+d+'</span></div>';}
+function fld(l,v,off){return '<div class="fld"><p class="fll">'+l+'</p><p class="flv'+(off?' off':'')+'">'+v+'</p></div>';}
+function avs(t,rec,icn){return '<p class="avs'+(rec?' rec':'')+'">'+ic(icn||(rec?'circle-alert':'info'),14)+'<span>'+t+'</span></p>';}
+function out(t,links){return '<p class="out">'+ic('check',14)+'<span>'+t+'</span>'+(links||[]).map(function(l){return '<span class="dot">·</span><span class="lnk">'+l+'</span>';}).join('')+'</p>';}
+
+/* ---------- o agente Recados (fictício) ---------- */
+var R_ANTES='Anotar o recado, o nome e o melhor horário para retorno. Dizer que a Ana Souza responde no mesmo dia útil. Passar para mim se for urgente.';
+var R_DEPOIS=R_ANTES+' Se pedirem e-mail, informar ana@exemplo.com.br.';
+var N_ANTES='Prometer prazo, valor ou desconto.';
+var N_DEPOIS='Prometer prazo, valor ou desconto, nem marcar horário de reunião.';
+var TOM='Cordial e curto, sem formalidades.';
+var VALE='Vale em 2 conversas, a partir da próxima mensagem.';
+
+/* Cartão novo "Editar agente de atendimento" (R1 a R5). o.st: proposto | editando | nada | nome | sumiu | salvo */
+function cardEditar(o){
+  var st=o.st,done=st==='salvo';
+  var r='<div class="card"><p class="cardt">'+ic('bot',14)+'<span class="fl">Editar agente de atendimento · '+(st==='sumiu'?'Recepção':'Recados')+'</span></p>';
+  if(st==='sumiu'){
+    return r+'<div class="body">'+avs('O agente citado não existe. Confira o nome em Automações › Atendimento.',true)+'</div>'+
+      '<div class="brow"><span class="btn pri dis">'+ic('check')+'Salvar alterações</span><span class="qb">Descartar</span></div></div>';
+  }
+  if(st==='nada'){
+    return r+'<div class="body"><div class="frow">'+fld('Nome','Recados')+fld('Modelo','Haiku')+'</div>'+avs('Nada muda: o agente já está assim.',false)+'</div>'+
+      '<div class="brow"><span class="btn pri dis">'+ic('check')+'Salvar alterações</span><span class="btn sec">'+ic('pencil')+'Editar</span><span class="qb">Descartar</span></div></div>';
+  }
+  if(st==='nome'){
+    return r+'<div class="body"><div class="fld"><p class="fll">Nome</p>'+chg('Recados','Cadastro Aurora')+avs('Já existe um agente com esse nome.',true)+'</div>'+
+      '<div class="frow">'+fld('Modelo','Haiku')+'</div>'+fld('Regras',R_ANTES)+'</div>'+
+      '<div class="body sepc" style="margin-left:22px;padding-left:0">'+avs(VALE,false)+'</div>'+
+      '<div class="brow"><span class="btn pri dis">'+ic('check')+'Salvar alterações</span><span class="btn sec">'+ic('pencil')+'Editar</span><span class="qb">Descartar</span></div></div>';
+  }
+  if(st==='editando'){
+    r+='<div class="body" style="gap:10px">'+
+      '<label class="fld"><span class="fll ed"><span>Nome</span></span><span class="inp">Recados</span></label>'+
+      '<label class="fld" style="gap:4px"><span class="fll ed"><span>Regras</span><span class="tn">'+(R_DEPOIS.length+33)+'/8.000</span></span><span class="hd"><span class="k">Antes:</span><span class="v off">'+R_ANTES+'</span></span>'+
+        '<span class="ta r fo">'+R_DEPOIS+' Se pedirem o endereço, informar só a cidade.<i class="caret"></i></span></label>'+
+      '<label class="fld"><span class="fll ed"><span>Tom</span></span><span class="inp">'+TOM+'</span></label>'+
+      '<label class="fld" style="gap:4px"><span class="fll ed"><span>Nunca diga ou prometa</span><span class="tn">'+N_DEPOIS.length+'/2.000</span></span><span class="hd"><span class="k">Antes:</span><span class="v off">'+N_ANTES+'</span></span>'+
+        '<span class="ta n">'+N_DEPOIS+'</span></label>'+
+      '<div class="fld" style="gap:4px"><span class="fll">Modelo</span><span class="seg"><span class="on">Haiku</span><span>Sonnet</span></span></div>'+
+      '</div>'+
+      '<div class="body sepc" style="margin-left:22px;padding-left:0">'+avs(VALE,false)+'</div>'+
+      '<div class="brow"><span class="btn pri">'+ic('check')+'Salvar alterações</span><span class="btn sec">Cancelar</span><span class="qb">Descartar</span></div></div>';
+    return r;
+  }
+  /* proposto ou salvo: os campos na ordem do cartão de criar; os que mudam com "Antes:"/"Depois:" */
+  r+='<div class="body"><div class="frow">'+fld('Nome','Recados',done)+fld('Modelo','Haiku',done)+'</div>'+
+    '<div class="fld"><p class="fll">Regras</p>'+antesDepois(R_ANTES,R_DEPOIS,done)+'</div>'+
+    fld('Tom',TOM,done)+
+    '<div class="fld"><p class="fll">Nunca diga ou prometa</p>'+antesDepois(N_ANTES,N_DEPOIS,done)+'</div>'+
+    '</div>';
+  if(done) return r+out('Agente de atendimento atualizado',['Abrir em Automações › Atendimento'])+'</div>';
+  return r+'<div class="body sepc" style="margin-left:22px;padding-left:0">'+avs(VALE,false)+'</div>'+
+    '<div class="brow"><span class="btn pri">'+ic('check')+'Salvar alterações</span><span class="btn sec">'+ic('pencil')+'Editar</span><span class="qb">Descartar</span></div></div>';
+}
+var U_EDIT='Mude o agente Recados: se pedirem e-mail, ele informa ana@exemplo.com.br. E ele nunca deve marcar horário de reunião.';
+var I_EDIT='O Recados atende 2 conversas. Mudei só as regras e o que ele nunca diz ou promete; o tom e o modelo ficam como estão. A mudança vale a partir da próxima mensagem, depois de você salvar.';
+
+/* ---------- Atendimento da conversa ---------- */
+var PHONE_B='+55 11 98765-1020', PHONE_R='+55 11 93000-4400';
+var RISCO_TITULO='Antes de deixar um agente responder sozinho';
+var RISCO_CLIENTE='O WhatsApp do app funciona com um cliente não oficial. Responder mensagens de forma automática aumenta a chance de o WhatsApp suspender ou bloquear o seu número, às vezes sem aviso.';
+var RISCO_DIMINUIR='Para diminuir o risco, nesta conversa o agente:';
+var RISCO_MESMO='Mesmo assim o risco continua. Se preferir, use o modo Rascunho: o agente só propõe e quem envia é você.';
+var RETOMAR_FRASE='Retomar não envia nada e não responde o que chegou durante a pausa.';
+function hd(h,d,hOff,dOff){return '<div class="hd"><span class="k">Hoje:</span><span class="v'+(hOff?' off':'')+'">'+h+'</span><span class="k">Depois:</span><span class="v'+(dOff?' off':'')+'">'+d+'</span></div>';}
+function convTitle(t,nome,phone){return '<p class="cardt">'+ic('bot',14)+'<span class="fl">'+t+' · '+nome+'</span><span class="ct tn">'+phone+'</span></p>';}
+function modoCampos(aceite){
+  return '<div class="cmodo"><span class="lb">Modo</span><span class="seg"><span>Rascunho para eu aprovar</span><span class="on">Responder sozinho</span></span></div>'+
+  '<div class="fld"><div class="cswt"><span>Apresenta-se como assistente</span><span class="sw"><i></i></span></div><p class="hint">A primeira resposta do dia começa com “Aqui é o assistente”.</p></div>'+
+  '<p class="hint">Ritmo padrão: responde em 2 a 5 min · <span class="lnk">Mudar o ritmo</span></p>'+
+  '<p class="hint">Até 6 respostas por hora · pausa 60 min quando você responde · <span class="lnk">Ajustar no painel da conversa</span></p>'+
+  '<div class="note rk">'+ic('triangle-alert')+'<div class="rl"><p style="font-weight:500;color:var(--title)">'+RISCO_TITULO+'</p><p>'+RISCO_CLIENTE+'</p><p>'+RISCO_DIMINUIR+'</p><ul><li><i></i><span>espera de 2 a 5 minutos antes de responder;</span></li><li><i></i><span>mostra “digitando…” antes de enviar;</span></li><li><i></i><span>responde no máximo 6 vezes por hora.</span></li></ul><p class="mut">'+RISCO_MESMO+'</p></div></div>'+
+  '<label class="crl box"><span class="cb'+(aceite?' on':'')+'">'+ic('check',12)+'</span><span>Entendo o risco e quero que ele envie sozinho</span></label>';
+}
+/* 04: "Ligar" numa conversa já ligada e pausada (R8) */
+function cardLigar(done){
+  var r='<div class="card">'+convTitle('Ligar atendimento','Bruno Lima',PHONE_B);
+  if(done) return r+out('Ligado em Responder sozinho, sem pausa.',['Abrir a conversa'])+'</div>';
+  return r+'<div class="body">'+hd('Recados · Responder sozinho · ligado · pausado até 12:13','Recados · Responder sozinho · ligado · sem pausa')+
+    '<div class="note">'+ic('pause')+'<div class="rl" style="gap:6px"><p>Pausado até 12:13 porque você respondeu.</p>'+
+      '<label class="crl"><span class="cb on">'+ic('check',12)+'</span><span>Retomar agora</span></label>'+
+      '<p class="hint">'+RETOMAR_FRASE+'</p></div></div>'+
+    modoCampos(true)+'</div>'+
+    '<div class="brow"><span class="btn pri">'+ic('check')+'Confirmar</span><span class="qb">Descartar</span></div></div>';
+}
+var U_LIGAR='Liga o Recados na conversa do Bruno Lima, respondendo sozinho.';
+var I_LIGAR='O Recados já está ligado na conversa do Bruno, mas pausado até 12:13 porque você respondeu às 11:13. Ligar de novo não tira a pausa; para ele voltar a responder agora, deixe “Retomar agora” marcado. O que o Bruno mandou durante a pausa continua sem resposta.';
+
+/* 05: "Retomar" (R7) */
+function cardRetomar(done){
+  var r='<div class="card">'+convTitle('Retomar atendimento','Bruno Lima',PHONE_B);
+  if(done) return r+out('Atendimento retomado.',['Abrir a conversa'])+'</div>';
+  return r+'<div class="body">'+hd('Recados · Responder sozinho · ligado · pausado até 12:13','Recados · Responder sozinho · ligado · sem pausa')+
+    '<div class="note">'+ic('info')+'<div class="rl"><p>'+RETOMAR_FRASE+'</p></div></div></div>'+
+    '<div class="brow"><span class="btn pri">'+ic('check')+'Confirmar</span><span class="qb">Descartar</span></div></div>';
+}
+var U_RET='Retoma o atendimento da conversa do Bruno Lima.';
+var I_RET='A conversa com o Bruno está pausada até 12:13 porque você respondeu. Retomando, o Recados volta a responder as próximas mensagens; as duas que o Bruno mandou durante a pausa continuam sem resposta.';
+
+/* 06: "Pausar quando eu responder" (R9, R10) */
+function cardPausa(done){
+  var r='<div class="card">'+convTitle('Ajustar a pausa','Recepção Aurora',PHONE_R);
+  if(done) return r+'<div class="body"><div class="fld"><p class="fll">Pausar quando eu responder</p><p class="chg"><span class="a">60 min</span>'+ic('arrow-right',14)+'<span class="a">Não pausar</span></p></div></div>'+out('Não pausa mais quando você responde.',['Abrir a conversa'])+'</div>';
+  return r+'<div class="body"><p class="hint">Cadastro Aurora · Responder sozinho · ligado</p>'+
+    '<div class="fld" style="gap:6px"><p class="fll">Pausar quando eu responder</p>'+chg('60 min','Não pausar')+
+    '<span class="seg"><span>Pausar</span><span class="on">Não pausar</span></span></div></div>'+
+    '<div class="brow"><span class="btn pri">'+ic('check')+'Confirmar</span><span class="qb">Descartar</span></div></div>';
+}
+var U_PAUSA='O Cadastro Aurora não respondeu nada para a Recepção Aurora hoje. Ela é um robô de cadastro.';
+var I_PAUSA='Pelo histórico, as três perguntas da Recepção Aurora chegaram durante a pausa de 60 minutos que as suas respostas abriram. Sugiro “Não pausar” nesta conversa: o robô responde em segundos, antes de dar tempo de retomar.';
+
+/* ---------- quadros: [id, png, altura, título, legenda, tema, título da conversa, conteúdo] ---------- */
+var F=[
+ ['01','01-editar-agente-claro',880,'01 · “Editar agente de atendimento” proposto (claro)','O agente citado pelo nome no título. Os campos na ordem do cartão de criar: Regras e “Nunca diga ou prometa” mudam e mostram “Antes:” (em --text-muted) e “Depois:”, no par de rótulos de 52 px do “Hoje:”/“Depois:”; Nome, Modelo e Tom não mudam e aparecem só com o valor (R1). Acima dos botões, em quantas conversas o agente vale (R3). “Salvar alterações” grava; “Editar” abre os campos; sem clique, nada muda (R2).','t-light','Mudar o agente Recados',
+   function(){return um(U_EDIT)+am('11:20',I_EDIT,cardEditar({st:'proposto'}),true);}],
+ ['01e','01-editar-agente-escuro',880,'01 · O mesmo cartão no tema escuro','Mesmos tokens no escuro: o “Antes:” em --text-muted claro, o “Depois:” em --text.','t-dark','Mudar o agente Recados',
+   function(){return um(U_EDIT)+am('11:20',I_EDIT,cardEditar({st:'proposto'}),true);}],
+ ['02','02-editar-agente-editando-claro',1050,'02 · O cartão com o “depois” sendo editado antes do clique (claro)','Depois de “Editar”, como no cartão de criar: Nome e Tom em campo de 32, Regras e “Nunca diga ou prometa” em área de texto com o contador (8.000 e 2.000), Modelo no segmentado. Nos campos que mudam, o “Antes:” fica acima da área, só para leitura; a área traz o “depois” e a Ana está acrescentando uma frase às Regras. “Cancelar” volta ao proposto; “Salvar alterações” grava o que está nos campos.','t-light','Mudar o agente Recados',
+   function(){return um(U_EDIT)+am('11:20',I_EDIT,cardEditar({st:'editando'}),true);}],
+ ['03','03-editar-agente-estados-claro',2100,'03 · Estados do cartão de editar (claro)','De cima para baixo, quatro pedidos na mesma conversa. Nada muda: o aviso “Nada muda: o agente já está assim.” e “Salvar alterações” desabilitado (R5). Nome já usado: Nome em “antes → depois”, o aviso em --rec, que é o do cartão de criar, e o botão desabilitado (R4). Agente não encontrado: só o aviso do cartão da conversa, em --rec, e o botão desabilitado (R4). Salvo: os valores em --text-muted, o resultado “Agente de atendimento atualizado” e o atalho para Automações › Atendimento.','t-light','Mudar o agente Recados',
+   function(){return um('Deixe o agente Recados com o modelo Haiku.')+am('11:24','O Recados já usa o Haiku; não há o que mudar.',cardEditar({st:'nada'}),false)+
+     sepn('Mockup · outro pedido')+um('Renomeie o Recados para Cadastro Aurora.')+am('11:25','Já existe um agente chamado Cadastro Aurora. Escolha outro nome no cartão, em “Editar”.',cardEditar({st:'nome'}),false)+
+     sepn('Mockup · outro pedido')+um('Mude o agente Recepção para responder em inglês.')+am('11:26','Não encontrei um agente de atendimento chamado Recepção. Os que existem são Recados e Cadastro Aurora.',cardEditar({st:'sumiu'}),false)+
+     sepn('Mockup · o cartão do quadro 01 depois de “Salvar alterações”')+am('11:20','',cardEditar({st:'salvo'}),true);}],
+ ['04','04-ligar-pausado-claro',1400,'04 · “Atendimento da conversa”, ação Ligar numa conversa já ligada e pausada (claro)','Logo abaixo de “Hoje:”/“Depois:”, a nota da pausa do painel (“Pausado até 12:13 porque você respondeu.”) com a caixa “Retomar agora”, marcada por padrão, e a frase do que retomar não faz (R8, R14). Com a caixa marcada, o “Depois:” diz “sem pausa”; desmarcada, diria “pausado até 12:13”. O bloco do Modo continua o de hoje, com “Apresenta-se” como está (R15) e o aceite do risco, que nasce desmarcado (aqui a Ana já marcou). Embaixo, o resultado depois do clique, que nunca diz “ligado” sem dizer da pausa.','t-light','Ligar o Recados para o Bruno',
+   function(){return um(U_LIGAR)+am('11:20',I_LIGAR,cardLigar(false),false)+sepn('Mockup · o mesmo cartão depois de “Confirmar”')+am('11:20','',cardLigar(true),true);}],
+ ['04e','04-ligar-pausado-escuro',1400,'04 · O mesmo quadro no tema escuro','Note em --bg-sunken com a barra --title, caixa marcada em --accent.','t-dark','Ligar o Recados para o Bruno',
+   function(){return um(U_LIGAR)+am('11:20',I_LIGAR,cardLigar(false),false)+sepn('Mockup · o mesmo cartão depois de “Confirmar”')+am('11:20','',cardLigar(true),true);}],
+ ['05','05-retomar-claro',880,'05 · “Atendimento da conversa”, ação Retomar (claro)','Título “Retomar atendimento”, “Hoje:” pausado e “Depois:” sem pausa, e a frase fixa numa Note com o ícone de informação: retomar não envia nada e não responde o que chegou durante a pausa (R7, N4). Sem Modo nem aviso de risco, como Pausar e Desligar. Embaixo, o resultado depois de “Confirmar”.','t-light','Retomar o atendimento do Bruno',
+   function(){return um(U_RET)+am('11:20',I_RET,cardRetomar(false),false)+sepn('Mockup · o mesmo cartão depois de “Confirmar”')+am('11:20','',cardRetomar(true),true);}],
+ ['06','06-pausa-nao-pausar-claro',960,'06 · “Atendimento da conversa” mudando “Pausar quando eu responder” (claro)','A conversa é com um robô de cadastro: o Assistente sugere “Não pausar” e explica em uma frase por quê (R10). No cartão, o agente e o modo só para leitura, “60 min → Não pausar” e o segmentado “Pausar | Não pausar”; em “Pausar” aparece ao lado o campo de minutos do painel (R9). Embaixo, o resultado depois de “Confirmar”.','t-light','Recepção Aurora sem resposta',
+   function(){return um(U_PAUSA)+am('11:20',I_PAUSA,cardPausa(false),false)+sepn('Mockup · o mesmo cartão depois de “Confirmar”')+am('11:20','',cardPausa(true),true);}]
+];
+var out_='';
+F.forEach(function(f){out_+='<section class="bd" id="q'+f[0]+'" data-png="'+f[1]+'"><h2>'+f[3]+'</h2><p class="cap">'+f[4]+'</p><span class="tag">'+f[1].toUpperCase()+' · 1120×'+f[2]+'</span><div class="fr0">'+screen(f[5],f[2],f[6],f[7]())+'</div></section>';});
+document.getElementById('frames').outerHTML='<div style="display:flex;flex-direction:column;gap:56px">'+out_+'</div>';
+if(window.__only){var s=document.getElementById('q'+window.__only);if(s)s.classList.add('sel');}
+document.getElementById('idx').innerHTML=F.map(function(f){return '<p>'+f[3]+'</p>';}).join('');
+/* conferência: a conversa não pode passar da área (nada cortado em cima) */
+[].forEach.call(document.querySelectorAll('.bd'),function(bd){var cs=bd.querySelector('.cscroll'),ms=bd.querySelector('.msgs');var sobra=cs.clientHeight-36-ms.offsetHeight;bd.setAttribute('data-sobra',sobra);});
+</script></body></html>
