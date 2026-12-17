@@ -1,7 +1,7 @@
 // Cartões de ação do Assistente (contrato 25, CA3 e CA4): o que o Claude propôs no fim da resposta, já validado
 // pelo main. Nenhum cartão faz nada sozinho: "Criar lembrete" pede ao main a tarefa "uma vez" das Automações;
-// "Enviar" usa só `window.__scribeApi.whatsappSend` (o token de clique do preload do contrato 24; sem diálogo
-// nativo desde o contrato 33); "Criar agendamento" abre o formulário das Automações preenchido para revisar; "Abrir" leva à
+// "Enviar" usa só `window.__scribeApi.whatsappSendAssistente` (o token de clique do preload do contrato 24, num canal
+// próprio desde o contrato 240; sem diálogo nativo desde o contrato 33); "Criar agendamento" abre o formulário das Automações preenchido para revisar; "Abrir" leva à
 // tela. Depois do clique, o cartão mostra o estado, que fica gravado na conversa. Contrato 26: numa resposta que usou a
 // internet, cada cartão vem com o aviso de conferir antes. Contrato 45: os cartões de email. A lista mostra o que o main
 // leu do cache quando a resposta terminou (nada é buscado de novo ao desenhar) e o clique abre a tela Email na
@@ -308,13 +308,14 @@ function WhatsAppCard({ action, actionRef, choice }: { action: WhatsAppReplyActi
       })
   }
 
-  // O envio de verdade: só daqui, no clique da pessoa, pelo mesmo caminho da tela "WhatsApp" (contrato 24).
+  // O envio de verdade: só daqui, no clique da pessoa, pelo mesmo caminho da tela "WhatsApp" (contrato 24). Contrato 240:
+  // num canal próprio, para a mensagem não pausar o agente de atendimento da conversa.
   const send = (): void => {
     const body = text
     if (!body.trim() || sending) return
     setSending(true)
     setFailure(null)
-    void window.__scribeApi.whatsappSend({ chatId: action.chatId, text: body }).then(
+    void window.__scribeApi.whatsappSendAssistente({ chatId: action.chatId, text: body }).then(
       (result) => {
         setSending(false)
         if (result.ok) {

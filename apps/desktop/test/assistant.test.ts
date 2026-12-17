@@ -271,6 +271,8 @@ describe('cartões: só com o clique, uma vez só (CA3, CA5)', () => {
     expect(INVOKE_CHANNELS.filter((channel) => /send/.test(channel))).toEqual([
       'scribe:chat-send',
       'scribe:whatsapp-send',
+      // Contrato 240: o "Enviar" do cartão do Assistente, pelo mesmo token de clique do `whatsapp-send` (não pausa o agente).
+      'scribe:whatsapp-send-assistente',
       'scribe:whatsapp-send-media',
       'scribe:email-send',
       // 74: mensagens

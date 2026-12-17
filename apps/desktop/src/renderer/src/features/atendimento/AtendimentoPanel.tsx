@@ -377,7 +377,7 @@ function BindingForm({ chat }: { chat: WhatsAppChat }) {
 
   return (
     <div data-atendimento-form className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-3">
         <SwitchRow
           label="Atender esta conversa"
           checked={draft.enabled}

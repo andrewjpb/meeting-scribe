@@ -135,7 +135,10 @@
     "AtendimentoRecuperacao.dc.html": { "x": 1360, "y": 29200, "w": 1280, "h": 800, "title": "Automações › Atendimento · faixa da recuperação na volta de versão (o Histórico abaixo é a tabela antiga, de antes da 0.34.0; a atual está em AutomacoesAtendimentosHistorico)" },
 
     "WhatsAppAtendimentosConversa.dc.html": { "x": 0, "y": 31680, "w": 1280, "h": 1800, "title": "WhatsApp › painel Atendimento · Atendendo desde e Atendimentos desta conversa, no claro e no escuro (um abaixo do outro)" },
-    "AutomacoesAtendimentosHistorico.dc.html": { "x": 1360, "y": 31680, "w": 1280, "h": 3060, "title": "Automações › Atendimento · Histórico com uma linha por atendimento: 7 dias, filtrado e no escuro (um abaixo do outro)" }
+    "AutomacoesAtendimentosHistorico.dc.html": { "x": 1360, "y": 31680, "w": 1280, "h": 3060, "title": "Automações › Atendimento · Histórico com uma linha por atendimento: 7 dias, filtrado e no escuro (um abaixo do outro)" },
+
+    "AssistenteEditarAgenteAtendimento.dc.html": { "x": 0, "y": 35620, "w": 1120, "h": 3860, "title": "Assistente · Editar agente de atendimento: o antes e o depois das regras no claro e no escuro, e os estados (nada muda, nome já usado, agente que não existe, salvo), um abaixo do outro" },
+    "AssistenteAtendimentoConversaPausa.dc.html": { "x": 1200, "y": 35620, "w": 1120, "h": 3240, "title": "Assistente · Atendimento da conversa: Ligar numa conversa pausada com Retomar agora, Retomar e Ajustar a pausa em Não pausar, cada um com o cartão depois do clique (um abaixo do outro)" }
   },
   "order": [
     "Main.dc.html",
@@ -213,6 +216,8 @@
     "AtendimentoRecuperacao.dc.html",
     "WhatsAppAtendimentosConversa.dc.html",
     "AutomacoesAtendimentosHistorico.dc.html",
+    "AssistenteEditarAgenteAtendimento.dc.html",
+    "AssistenteAtendimentoConversaPausa.dc.html",
     "Email.dc.html",
     "EmailLeitura.dc.html",
     "EmailLeituraContato.dc.html",

@@ -165,6 +165,13 @@
 // a mensagem sem resposta pela pausa da minha resposta, os atendimentos no painel e no Histórico das Automações (com os
 // filtros e os totais), o clique e o Enter que abrem a conversa na mensagem e o arquivo dos atendimentos sem texto de
 // mensagem. Termina sem o agente e o vínculo que criou. Depois do bloqueio, o canal da lista recusado (`atendimentosBloqueioCheck`).
+//
+// Contrato 242: logo depois do atendimento pelo Assistente, o Assistente editando o agente de atendimento
+// (`assistenteEditaAtendimentoChecks`) com o WhatsApp falso e o agente ACP falso: o cartão "Editar agente de atendimento" com
+// o antes e o depois das regras e o salvar, as regras novas nas fontes, o "Nada muda" e o nome de outro agente, o `ligar`
+// com "Retomar agora" numa conversa pausada pela minha resposta, o `retomar`, o "Pausar quando eu responder" em "Não pausar"
+// e a resposta pelo cartão do Assistente que não pausa (a do campo de resposta pausa). Termina sem agente nem atendimento. No
+// histórico detalhado, o `abrir` e o `abrirPeloTeclado` conferem também que a janela não se desloca (contrato 243).
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -528,8 +535,13 @@ async function clickNav(contents: WebContents, id: string): Promise<void> {
   const selector = `${SIDEBAR_ROOT} [data-nav="${id}"]`
   const clicked = await evaluate<boolean>(contents, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true })()`)
   if (clicked) return
-  await showRoot(contents)
-  await clickSelector(contents, selector)
+  // Duas tentativas: se uma navegação pendente devolver o nível de seção entre o voltar e o clique, o voltar de novo cai
+  // no location.key definitivo.
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    await showRoot(contents)
+    if (await evaluate<boolean>(contents, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true })()`)) return
+  }
+  throw new Error(`elemento não encontrado: ${selector}`)
 }
 
 /** O nível Email à mostra: senão, o item "Email" da raiz. */
@@ -19373,6 +19385,379 @@ async function assistenteAtendimentoChecks(ctx: SmokeContext, watch: (win: Brows
   }
 }
 
+/** Contrato 242 (assistente-edita-atendimento): os checks do grupo, na ordem do roteiro da verificação da spec. */
+const ASSISTENTE_EDITA_ATENDIMENTO_CHECKS = ['editar', 'fontes', 'editarSemMudanca', 'ligarPausado', 'retomar', 'pausaResposta', 'envioAssistente', 'limpo'] as const
+/** Contrato 242: os agentes do roteiro (os nomes do mockup aprovado) e os pedidos ao agente ACP falso. */
+const EDITA_AGENTE = 'Recados'
+const EDITA_OUTRO = 'Cadastro Aurora'
+const EDITA_REGRAS = 'Anotar o recado, o nome e o melhor horário para retorno.\nDizer que a Ana Souza responde no mesmo dia útil.\nPassar para mim se for urgente.'
+const EDITA_REGRA_NOVA = 'Se perguntarem o horário, informar que a recepção abre às 8h.'
+const EDITA_REGRAS_DEPOIS = `${EDITA_REGRAS}\n${EDITA_REGRA_NOVA}`
+const EDITA_TOM = 'Cordial e curto, sem formalidades.'
+const EDITA_NUNCA = 'Prometer prazo, valor ou desconto.'
+const EDITA_PEDIDOS = {
+  editar: `Mude as regras do agente ${EDITA_AGENTE} para incluir: se perguntarem o horário, informar que a recepção abre às 8h.`,
+  faz: `O que o agente ${EDITA_AGENTE} faz?`,
+  modelo: `Deixe o agente ${EDITA_AGENTE} com o modelo Haiku.`,
+  renomear: `Renomeie o agente ${EDITA_AGENTE} para ${EDITA_OUTRO}.`,
+  ligar: `Ligue o agente ${EDITA_AGENTE} na conversa do Bruno em rascunho`,
+  retomar: 'Retome o atendimento do Bruno.',
+  pausa: 'Não pause quando eu responder na conversa do Bruno.',
+  responder: 'Responda ao Bruno dizendo recebi, obrigado',
+} as const
+/** Contrato 242: as mensagens minhas do roteiro (do "celular" falso e do campo de resposta do app), nunca no detalhe. */
+const EDITA_MINHAS = { pausa: 'Já vi, te respondo daqui a pouco.', retomar: 'Vou ver isso e já falo com você.', semPausa: 'Anotado por aqui.', campo: 'Vi agora, já te respondo.' } as const
+/** Contrato 242: "HH:MM" (ou "DD/MM HH:MM" em outro dia), como o cartão escreve a pausa. */
+const EDITA_ATE = String.raw`(\d{2}\/\d{2} )?\d{2}:\d{2}`
+
+/**
+ * Contrato 242 (assistente-edita-atendimento, verificação da spec), depois do `assistenteAtendimentoChecks` (que termina sem
+ * agente nem atendimento) e antes do ritmo, numa janela clara que troca de tema no lugar, com o WhatsApp falso e o agente
+ * ACP falso. O grupo cria pelos canais do painel o agente "Recados" (com personagem) ligado em Rascunho nas conversas da
+ * Ana e do Bruno, e o "Cadastro Aurora" sem conversa:
+ * - `editar` (CA1): "mude as regras" vira o cartão "Editar agente de atendimento · Recados" com o antes e o depois só das
+ *   regras e "Vale em 2 conversas…" (prints claro e escuro); "Salvar alterações" grava as regras novas com o tom, o
+ *   "nunca", o modelo e o personagem de antes, sem mexer nas conversas (print do cartão salvo);
+ * - `fontes` (CA7): "o que o agente faz?" responde com as regras novas e a linha dos atendimentos recentes do Bruno, tiradas
+ *   do `AUTOMACOES.md` que o app escreveu;
+ * - `editarSemMudanca` (CA2 e o passo 3 da spec): o modelo de hoje dá "Nada muda" e o nome de outro agente dá o aviso, os dois
+ *   com "Salvar alterações" desabilitado e nada gravado;
+ * - `ligarPausado` (CA3): com a conversa do Bruno pausada pela minha resposta, o `ligar` mostra a nota da pausa e "Retomar
+ *   agora" marcado (print); o clique tira a pausa, grava `resumed` e diz "Ligado em Rascunho, sem pausa.";
+ * - `retomar` (CA4): o cartão `retomar` com a frase fixa (print); o clique tira a pausa e grava `resumed`;
+ * - `pausaResposta` (CA5): "60 min → Não pausar" (print); o clique grava 0 e uma mensagem minha depois não pausa;
+ * - `envioAssistente` (CA6): com a pausa de volta a 60 min, a resposta pelo cartão "Responder no WhatsApp" não pausa, e a
+ *   minha pelo campo de resposta da conversa pausa;
+ * - `limpo`: sem agente, sem atendimento, sem "Pausar todos", a conversa do Assistente apagada e a conexão do Claude como
+ *   estava. A última mensagem do Bruno fica minha.
+ * Os `detail` só com números e booleanos.
+ */
+async function assistenteEditaAtendimentoChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const startedAt = Date.now()
+  const transportBefore = readSettings(ctx.userDataDir).claudeTransport
+  const themeBefore = readSettings(ctx.userDataDir).theme ?? 'system'
+  nativeTheme.themeSource = 'light'
+  const win = ctx.openWindow({})
+  watch(win)
+  await loadAndWait(win)
+  const contents = win.webContents
+  const invoke = <T>(script: string): Promise<T> => evaluate<T>(contents, script)
+  const api = <T>(channel: string, request?: unknown): Promise<T> => invoke<T>(`window.__scribeApi.invoke(${JSON.stringify(channel)}${request === undefined ? '' : `, ${JSON.stringify(request)}`})`)
+  if (themeBefore !== 'system') await api('scribe:settings-update', { theme: 'system' })
+  await api('scribe:settings-update', { claudeTransport: 'acp' })
+  const acpStatus = await api<{ state?: string }>('scribe:acp-status')
+  if (acpStatus.state !== 'installed') await api('scribe:acp-install')
+  const step = async (name: (typeof ASSISTENTE_EDITA_ATENDIMENTO_CHECKS)[number], run: () => Promise<Check>): Promise<void> => {
+    try {
+      checks[name] = await run()
+    } catch (error) {
+      checks[name] = { ok: false, detail: `parou com erro: ${String((error as Error)?.message ?? error).slice(0, 200)}` }
+    }
+  }
+  const EDITAR = `[...document.querySelectorAll('[data-chat-action="atendimento-agente-editar"]')].at(-1)`
+  const CONV = `[...document.querySelectorAll('[data-chat-action="atendimento-conversa"]')].at(-1)`
+  const conversaDoChat = (): Promise<string> => invoke<string>(`document.querySelector('[data-chat-conversation]')?.getAttribute('data-chat-conversation') ?? ''`)
+  let conversa = ''
+  const lastActions = (): SmokeActionFile[] => (conversa ? (chatFile(ctx.userDataDir, conversa)?.messages.at(-1)?.actions ?? []) : [])
+  /** O pedido ao Assistente e o último cartão `card` (o de `selector`) proposto, a mais do que havia antes. */
+  const pedir = async (pergunta: string, selector: string, kind: string): Promise<{ done: boolean; shown: boolean }> => {
+    const antes = await invoke<number>(`document.querySelectorAll('[data-chat-action="${kind}"]').length`)
+    await showAssistantLevel(contents)
+    await waitFor(contents, `document.querySelector('[data-chat-input]')`, 8000)
+    const asked = await askChat(contents, pergunta)
+    const shown = await waitFor(contents, `document.querySelectorAll('[data-chat-action="${kind}"]').length === ${antes + 1} && ${selector}?.dataset.chatActionStatus === 'proposed'`, 8000)
+    return { done: asked.done, shown }
+  }
+  const shotCard = async (selector: string, name: string): Promise<void> => {
+    await invoke(`(${selector})?.scrollIntoView({ block: 'end' }), document.activeElement instanceof HTMLElement && document.activeElement.blur(), true`)
+    await settle(contents)
+    shots.push(await capture(win, ctx.outDir, name))
+  }
+  const brunoBinding = async (): Promise<AtendimentoBinding | undefined> => (await ctx.atendimento.state()).bindings.find((item) => item.chatId === WA_BRUNO)
+  /** O vínculo sem as horas e sem a pausa (o que o editar e o retomar não podem mudar). */
+  const semHoraNemPausa = (item: AtendimentoBinding | undefined): string => {
+    if (!item) return ''
+    const { updatedAt: _u, ligadoEm: _l, pausedUntil: _p, ...rest } = item
+    return JSON.stringify(rest)
+  }
+  const logDoBruno = (): Promise<AtendimentoLogEntry[]> =>
+    invoke<AtendimentoLogEntry[]>(`window.__scribeApi.invoke('scribe:atendimento-log-list', { chatId: '${WA_BRUNO}' }).then((r) => (r.ok ? r.entries : []))`)
+  const contar = async (action: string): Promise<number> => (await logDoBruno()).filter((entry) => entry.action === action).length
+  /** Espera `pausedUntil` do Bruno ficar (ou não) preenchido, até o prazo. */
+  const pausaDoBruno = async (pausado: boolean, ms = 5000): Promise<boolean> => {
+    const prazo = Date.now() + ms
+    for (;;) {
+      const atual = Boolean((await brunoBinding())?.pausedUntil)
+      if (atual === pausado || Date.now() >= prazo) return atual === pausado
+      await wait(100)
+    }
+  }
+  /** A mensagem minha com `texto` já chegou ao app (o eco do envio ou a do "celular"). */
+  const chegouMinha = async (texto: string): Promise<boolean> =>
+    waitFor(contents, `window.__scribeApi.invoke('scribe:whatsapp-messages', { chatId: '${WA_BRUNO}' }).then((list) => list.some((m) => m.fromMe && m.text === ${JSON.stringify(texto)}))`, 8000)
+  const minhaDoCelular = async (texto: string): Promise<boolean> => {
+    await ctx.whatsapp.fake('incoming', { chatId: WA_BRUNO, fromMe: true, text: texto })
+    return chegouMinha(texto)
+  }
+  const convView = (): Promise<{ title: string; hoje: string; depois: string; confirmarOff: boolean | null; erro: string }> =>
+    invoke(
+      `(() => { const c = ${CONV}; const ok = c?.querySelector('[data-action="chat-action-atendimento-conversa"]'); return { title: c?.querySelector('[data-chat-action-title]')?.textContent ?? '', hoje: c?.querySelector('[data-atendimento-hoje]')?.textContent ?? '', depois: c?.querySelector('[data-atendimento-depois]')?.textContent ?? '', confirmarOff: ok ? ok.disabled : null, erro: c?.querySelector('[data-chat-action-error]')?.textContent ?? '' } })()`,
+    )
+  const confirmar = async (): Promise<{ feito: boolean; resultado: string }> => {
+    await invoke(`${CONV}?.querySelector('[data-action="chat-action-atendimento-conversa"]')?.click(), true`)
+    const feito = await waitFor(contents, `${CONV}?.dataset.chatActionStatus === 'done'`, 10_000)
+    return { feito, resultado: await invoke<string>(`${CONV}?.querySelector('[data-chat-action-result]')?.textContent ?? ''`) }
+  }
+  let recados = ''
+  let outro = ''
+
+  try {
+    await step('editar', async () => {
+      const criado = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: EDITA_AGENTE, instructions: EDITA_REGRAS, tone: EDITA_TOM, never: EDITA_NUNCA, model: 'haiku', character: 'atendente' })
+      recados = criado.agent?.id ?? ''
+      const segundo = await api<{ ok: boolean; agent?: { id: string } }>('scribe:atendimento-agent-save', { id: null, name: EDITA_OUTRO, instructions: 'Responder só às perguntas do cadastro.', model: 'haiku' })
+      outro = segundo.agent?.id ?? ''
+      const ligados = await Promise.all(
+        [WA_ANA, WA_BRUNO].map((chatId) => api<{ ok: boolean }>('scribe:atendimento-binding-save', { chatId, agentId: recados, enabled: true, mode: 'draft', pauseOnMyReplyMinutes: 60 })),
+      )
+      const antes = await ctx.atendimento.state()
+      await showAssistantLevel(contents)
+      await clickSelector(contents, '[data-action="chat-new"]')
+      await waitFor(contents, `document.querySelector('[data-chat-input]') && !document.querySelector('[data-chat-message]')`)
+      const pedido = await pedir(EDITA_PEDIDOS.editar, EDITAR, 'atendimento-agente-editar')
+      conversa = await conversaDoChat()
+      const view = await invoke<{ title: string; mudam: string[]; antes: string; depois: string; tom: string; nunca: string; modelo: string; nome: string; vale: string; valeN: string; salvarOff: boolean | null; editar: boolean; descartar: boolean; avisos: number }>(
+        `(() => { const c = ${EDITAR}; const campo = (nome) => c?.querySelector('[data-atendimento-editar-campo="' + nome + '"]'); const salvar = c?.querySelector('[data-action="chat-action-atendimento-editar-salvar"]'); return { title: c?.querySelector('[data-chat-action-title]')?.textContent ?? '', mudam: [...(c?.querySelectorAll('[data-atendimento-editar-campo][data-atendimento-editar-muda]') ?? [])].map((el) => el.getAttribute('data-atendimento-editar-campo')), antes: campo('regras')?.querySelector('[data-atendimento-editar-antes]')?.textContent ?? '', depois: campo('regras')?.querySelector('[data-atendimento-editar-depois]')?.textContent ?? '', tom: campo('tom')?.querySelector('[data-atendimento-editar-valor]')?.textContent ?? '', nunca: campo('nunca')?.querySelector('[data-atendimento-editar-valor]')?.textContent ?? '', modelo: campo('modelo')?.querySelector('[data-atendimento-editar-valor]')?.textContent ?? '', nome: campo('nome')?.querySelector('[data-atendimento-editar-valor]')?.textContent ?? '', vale: c?.querySelector('[data-atendimento-editar-vale]')?.textContent ?? '', valeN: c?.querySelector('[data-atendimento-editar-vale]')?.getAttribute('data-atendimento-editar-vale') ?? '', salvarOff: salvar ? salvar.disabled : null, editar: Boolean(c?.querySelector('[data-action="chat-action-edit"]')), descartar: Boolean(c?.querySelector('[data-action="chat-action-dismiss"]')), avisos: c?.querySelectorAll('[data-atendimento-editar-aviso]').length ?? -1 } })()`,
+      )
+      await shotCard(EDITAR, 'assistente-atendimento-editar-light')
+      nativeTheme.themeSource = 'dark'
+      const escuro = await waitFor(contents, "document.documentElement.dataset.theme === 'dark'")
+      await settle(contents)
+      shots.push(await capture(win, ctx.outDir, 'assistente-atendimento-editar-dark'))
+      nativeTheme.themeSource = 'light'
+      const claro = await waitFor(contents, "document.documentElement.dataset.theme === 'light'")
+      const nadaAntesDoClique = JSON.stringify(await ctx.atendimento.state()) === JSON.stringify(antes)
+      await invoke(`${EDITAR}?.querySelector('[data-action="chat-action-atendimento-editar-salvar"]')?.click(), true`)
+      const feito = await waitFor(contents, `${EDITAR}?.dataset.chatActionStatus === 'done'`, 10_000)
+      const resultado = await invoke<string>(`${EDITAR}?.querySelector('[data-chat-action-result]')?.textContent ?? ''`)
+      const atalho = await invoke<boolean>(`Boolean(${EDITAR}?.querySelector('[data-action="chat-action-atendimento-open-automacoes"]'))`)
+      await shotCard(EDITAR, 'assistente-atendimento-editar-salvo-light')
+      const depois = await ctx.atendimento.state()
+      const agente = depois.agents.find((item) => item.id === recados)
+      const result = {
+        preparado: criado.ok && segundo.ok && Boolean(recados) && Boolean(outro) && ligados.every((item) => item.ok),
+        resposta: pedido.done,
+        cartao: pedido.shown && lastActions().some((action) => action.kind === 'atendimento-agente-editar'),
+        titulo: view.title === `Editar agente de atendimento · ${EDITA_AGENTE}`,
+        soAsRegrasMudam: JSON.stringify(view.mudam) === JSON.stringify(['regras']),
+        antesEDepois: view.antes === EDITA_REGRAS && view.depois === EDITA_REGRAS_DEPOIS,
+        resto: view.tom === EDITA_TOM && view.nunca === EDITA_NUNCA && view.modelo === 'Haiku' && view.nome === EDITA_AGENTE,
+        valeEm2: view.valeN === '2' && view.vale === 'Vale em 2 conversas, a partir da próxima mensagem.',
+        botoes: view.salvarOff === false && view.editar && view.descartar && view.avisos === 0,
+        temaNoLugar: escuro && claro,
+        nadaAntesDoClique,
+        feito,
+        frase: resultado === 'Agente de atendimento atualizado',
+        atalho,
+        regrasGravadas: agente?.instructions === EDITA_REGRAS_DEPOIS,
+        restoPreservado: agente?.tone === EDITA_TOM && agente.never === EDITA_NUNCA && agente.model === 'haiku' && agente.name === EDITA_AGENTE && agente.character === 'atendente',
+        conversasIguais: JSON.stringify(depois.bindings) === JSON.stringify(antes.bindings),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('fontes', async () => {
+      await showAssistantLevel(contents)
+      await waitFor(contents, `document.querySelector('[data-chat-input]')`, 8000)
+      const asked = await askChat(contents, EDITA_PEDIDOS.faz)
+      const recente = new RegExp(String.raw`Último atendimento na conversa Bruno Lima: (\d{2}\/\d{2} \d{2}:\d{2} · .+|nenhum atendimento nos últimos 7 dias)\.`)
+      const result = {
+        resposta: asked.done,
+        regrasNovas: asked.answer.includes(EDITA_REGRA_NOVA) && asked.answer.includes('Passar para mim se for urgente.'),
+        recentesDoBruno: recente.test(asked.answer),
+        recentesDaAna: asked.answer.includes('Último atendimento na conversa Ana Souza: '),
+        semCartao: lastActions().length === 0,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('editarSemMudanca', async () => {
+      const antes = JSON.stringify(await ctx.atendimento.state())
+      const ver = (): Promise<{ nada: string; nome: string; nomeAntes: string; nomeDepois: string; salvarOff: boolean | null; vale: boolean }> =>
+        invoke(
+          `(() => { const c = ${EDITAR}; const nome = c?.querySelector('[data-atendimento-editar-campo="nome"]'); return { nada: c?.querySelector('[data-atendimento-editar-aviso="nada"]')?.textContent ?? '', nome: c?.querySelector('[data-atendimento-editar-aviso="nome"]')?.textContent ?? '', nomeAntes: nome?.querySelector('[data-atendimento-editar-antes]')?.textContent ?? '', nomeDepois: nome?.querySelector('[data-atendimento-editar-depois]')?.textContent ?? '', salvarOff: c?.querySelector('[data-action="chat-action-atendimento-editar-salvar"]')?.disabled ?? null, vale: Boolean(c?.querySelector('[data-atendimento-editar-vale]')) } })()`,
+        )
+      const modelo = await pedir(EDITA_PEDIDOS.modelo, EDITAR, 'atendimento-agente-editar')
+      const nada = await ver()
+      const renomear = await pedir(EDITA_PEDIDOS.renomear, EDITAR, 'atendimento-agente-editar')
+      const nome = await ver()
+      const result = {
+        respostas: modelo.done && renomear.done,
+        cartoes: modelo.shown && renomear.shown,
+        nadaMuda: nada.nada === 'Nada muda: o agente já está assim.' && nada.salvarOff === true && !nada.vale,
+        nomeDeOutro: nome.nome === 'Já existe um agente com esse nome.' && nome.nomeAntes === EDITA_AGENTE && nome.nomeDepois === EDITA_OUTRO && nome.salvarOff === true,
+        nadaGravado: JSON.stringify(await ctx.atendimento.state()) === antes,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('ligarPausado', async () => {
+      const chegou = await minhaDoCelular(EDITA_MINHAS.pausa)
+      const pausado = await pausaDoBruno(true)
+      const antes = await brunoBinding()
+      const retomadas = await contar('resumed')
+      const pedido = await pedir(EDITA_PEDIDOS.ligar, CONV, 'atendimento-conversa')
+      const view = await convView()
+      const gravado = lastActions().find((action) => action.kind === 'atendimento-conversa') as (SmokeActionFile & { acao?: string; retomar?: boolean }) | undefined
+      const nota = await invoke<{ texto: string; caixa: boolean | null }>(
+        `(() => { const n = ${CONV}?.querySelector('[data-atendimento-conversa-pausa]'); const caixa = n?.querySelector('[data-atendimento-conversa-retomar]'); return { texto: n?.textContent ?? '', caixa: caixa ? caixa.checked : null } })()`,
+      )
+      await shotCard(CONV, 'assistente-atendimento-conversa-ligar-pausado-light')
+      const { feito, resultado } = await confirmar()
+      const depois = await brunoBinding()
+      const result = {
+        pausadoPelaMinha: chegou && pausado,
+        resposta: pedido.done,
+        cartao: pedido.shown && gravado?.acao === 'ligar' && gravado.retomar === true,
+        titulo: view.title === 'Ligar atendimento · Bruno Lima',
+        hojePausado: new RegExp(`^Hoje: ${EDITA_AGENTE} · Rascunho · ligado · pausado até ${EDITA_ATE}$`).test(view.hoje),
+        depoisSemPausa: view.depois === `Depois: ${EDITA_AGENTE} · Rascunho · ligado · sem pausa`,
+        nota: new RegExp(`Pausado até ${EDITA_ATE} porque você respondeu\\.`).test(nota.texto) && nota.texto.includes('Retomar agora') && nota.texto.includes('Retomar não envia nada e não responde o que chegou durante a pausa.'),
+        retomarMarcado: nota.caixa === true,
+        confirmarHabilitado: view.confirmarOff === false,
+        feito,
+        frase: resultado === 'Ligado em Rascunho, sem pausa.',
+        semPausa: !depois?.pausedUntil,
+        resumedNoRegistro: (await contar('resumed')) === retomadas + 1,
+        restoIgual: semHoraNemPausa(depois) === semHoraNemPausa(antes),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('retomar', async () => {
+      const chegou = await minhaDoCelular(EDITA_MINHAS.retomar)
+      const pausado = await pausaDoBruno(true)
+      const antes = await brunoBinding()
+      const retomadas = await contar('resumed')
+      const pedido = await pedir(EDITA_PEDIDOS.retomar, CONV, 'atendimento-conversa')
+      const view = await convView()
+      const gravado = lastActions().find((action) => action.kind === 'atendimento-conversa') as (SmokeActionFile & { acao?: string }) | undefined
+      const frase = await invoke<string>(`${CONV}?.querySelector('[data-atendimento-conversa-retomar-frase]')?.textContent ?? ''`)
+      await shotCard(CONV, 'assistente-atendimento-conversa-retomar-light')
+      const { feito, resultado } = await confirmar()
+      const depois = await brunoBinding()
+      const result = {
+        pausadoPelaMinha: chegou && pausado,
+        resposta: pedido.done,
+        cartao: pedido.shown && gravado?.acao === 'retomar',
+        titulo: view.title === 'Retomar atendimento · Bruno Lima',
+        hojePausado: new RegExp(`^Hoje: ${EDITA_AGENTE} · Rascunho · ligado · pausado até ${EDITA_ATE}$`).test(view.hoje),
+        depoisSemPausa: view.depois === `Depois: ${EDITA_AGENTE} · Rascunho · ligado · sem pausa`,
+        fraseFixa: frase === 'Retomar não envia nada e não responde o que chegou durante a pausa.',
+        confirmarHabilitado: view.confirmarOff === false,
+        feito,
+        frase: resultado === 'Atendimento retomado.',
+        semPausa: !depois?.pausedUntil,
+        resumedNoRegistro: (await contar('resumed')) === retomadas + 1,
+        restoIgual: semHoraNemPausa(depois) === semHoraNemPausa(antes),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('pausaResposta', async () => {
+      const antes = await brunoBinding()
+      const pedido = await pedir(EDITA_PEDIDOS.pausa, CONV, 'atendimento-conversa')
+      const view = await convView()
+      const gravado = lastActions().find((action) => action.kind === 'atendimento-conversa') as (SmokeActionFile & { acao?: string; pausaResposta?: number | null }) | undefined
+      const controle = await invoke<{ opcao: string; antes: string; depois: string }>(
+        `(() => { const p = ${CONV}?.querySelector('[data-atendimento-conversa-pausa-resposta]'); return { opcao: p?.getAttribute('data-atendimento-conversa-pausa-resposta') ?? '', antes: p?.querySelector('[data-atendimento-conversa-pausa-antes]')?.textContent ?? '', depois: p?.querySelector('[data-atendimento-conversa-pausa-depois]')?.textContent ?? '' } })()`,
+      )
+      await shotCard(CONV, 'assistente-atendimento-conversa-pausa-resposta-light')
+      const { feito, resultado } = await confirmar()
+      const depois = await brunoBinding()
+      // Uma mensagem minha depois do clique: não pausa e não abre linha `paused`.
+      const pausas = await contar('paused')
+      const chegou = await minhaDoCelular(EDITA_MINHAS.semPausa)
+      await wait(1000)
+      const result = {
+        resposta: pedido.done,
+        cartao: pedido.shown && gravado?.acao === 'pausa-resposta' && gravado.pausaResposta === 0,
+        titulo: view.title === 'Ajustar a pausa · Bruno Lima',
+        naoPausar: controle.opcao === 'nao-pausar' && controle.antes === '60 min' && controle.depois === 'Não pausar',
+        confirmarHabilitado: view.confirmarOff === false,
+        feito,
+        frase: resultado === 'Não pausa mais quando você responde.',
+        gravouZero: antes?.pauseOnMyReplyMinutes === 60 && depois?.pauseOnMyReplyMinutes === 0,
+        soEsseCampo: JSON.stringify({ ...JSON.parse(semHoraNemPausa(depois) || '{}'), pauseOnMyReplyMinutes: 60 }) === semHoraNemPausa(antes),
+        minhaChegou: chegou,
+        naoPausou: !(await brunoBinding())?.pausedUntil && (await contar('paused')) === pausas,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+
+    await step('envioAssistente', async () => {
+      const atual = await brunoBinding()
+      const volta = atual ? await api<{ ok: boolean }>('scribe:atendimento-binding-save', { ...atendimentoBindingInputDe(atual), pauseOnMyReplyMinutes: 60 }) : { ok: false }
+      const com60 = (await brunoBinding())?.pauseOnMyReplyMinutes === 60 && !(await brunoBinding())?.pausedUntil
+      const pausas = await contar('paused')
+      const enviadas = (await waSentTo(ctx, WA_BRUNO)).length
+      const REPLY = `[...document.querySelectorAll('[data-chat-action="whatsapp-resposta"]')].at(-1)`
+      const pedido = await pedir(EDITA_PEDIDOS.responder, REPLY, 'whatsapp-resposta')
+      await invoke(`${REPLY}?.querySelector('[data-action="chat-action-send"]')?.click(), true`)
+      const saiu = (await waSentTo(ctx, WA_BRUNO, enviadas + 1, 8000)).length === enviadas + 1
+      const cartaoEnviado = await waitFor(contents, `${REPLY}?.dataset.chatActionStatus === 'done'`, 8000)
+      const eco = await chegouMinha('Recebi, obrigado')
+      // O eco passa pelo serviço do atendimento: um segundo a mais para ele decidir.
+      await wait(1000)
+      const naoPausouPeloCartao = !(await brunoBinding())?.pausedUntil && (await contar('paused')) === pausas
+      // A minha pelo campo de resposta da conversa (o `scribe:whatsapp-send`) continua pausando.
+      await clickNav(contents, 'whatsapp')
+      await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-chat="${WA_BRUNO}"]')`, 8000)
+      await clickSelector(contents, `[data-whatsapp-chat="${WA_BRUNO}"]`)
+      const aberta = await waitFor(contents, `document.querySelector('[data-whatsapp-conversation="${WA_BRUNO}"] [data-whatsapp-composer]')`, 8000)
+      await setValue(contents, '[data-whatsapp-composer]', EDITA_MINHAS.campo)
+      await clickSelector(contents, '[data-action="whatsapp-send"]')
+      const saiuDoCampo = (await waSentTo(ctx, WA_BRUNO, enviadas + 2, 8000)).length === enviadas + 2
+      const pausouPeloCampo = await pausaDoBruno(true, 8000)
+      const result = {
+        com60: volta.ok && com60,
+        resposta: pedido.done,
+        cartao: pedido.shown,
+        saiu,
+        cartaoEnviado,
+        eco,
+        naoPausouPeloCartao,
+        conversaAberta: aberta,
+        saiuDoCampo,
+        pausouPeloCampo,
+        linhaPaused: (await contar('paused')) === pausas + 1,
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+  } finally {
+    await step('limpo', async () => {
+      let state = await ctx.atendimento.state()
+      for (const binding of state.bindings) await api('scribe:atendimento-binding-delete', { chatId: binding.chatId })
+      for (const agent of state.agents) await api('scribe:atendimento-agent-delete', { id: agent.id })
+      if (conversa) await api('scribe:chat-delete', { id: conversa })
+      await api('scribe:settings-update', { claudeTransport: transportBefore === 'acp' ? 'acp' : 'cli' })
+      state = await ctx.atendimento.state()
+      const result = {
+        semAgente: state.agents.length === 0,
+        semAtendimento: state.bindings.length === 0,
+        semPausaGeral: !state.pausedAll,
+        conversaApagada: !conversa || !chatFile(ctx.userDataDir, conversa),
+        transporte: readSettings(ctx.userDataDir).claudeTransport === (transportBefore === 'acp' ? 'acp' : 'cli'),
+      }
+      return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
+    })
+    if (themeBefore !== 'system') await api('scribe:settings-update', { theme: themeBefore }).catch(() => undefined)
+    nativeTheme.themeSource = 'system'
+    win.destroy()
+    console.log(`atendimento: assistente editando o agente em ${((Date.now() - startedAt) / 1000).toFixed(1)} s`)
+  }
+}
+
 /** Contrato 208: os checks do ritmo das respostas automáticas do WhatsApp, na ordem do roteiro. */
 const RITMO_CHECKS = [
   'config',
@@ -21289,7 +21674,8 @@ const ATENDIMENTOS_DONO = /^você tinha respondido há pouco \(pausa até \d{2}:
  * - `historico`: Automações › Atendimento sem filtro (prints claro e escuro) e com a Ana e "Não respondeu" (print): só linhas
  *   dela sem resposta, "chegaram" igual ao número de linhas e "Limpar filtros" à vista;
  * - `abrir` e `abrirPeloTeclado`: o clique e o Enter na linha do `pausaDoDono` levam à conversa da Ana com a mensagem
- *   realçada (print depois do clique);
+ *   realçada (print depois do clique); contrato 243 (CA11 do 242): nos dois, a janela não rola e o topo da barra lateral
+ *   fica onde estava;
  * - `privado`: `whatsapp/atendimentos.jsonl` com 0600 e sem nenhum texto de mensagem ou resposta;
  * - `limpo`: sem o agente e o vínculo do grupo, o estado do atendimento igual ao de antes, o ritmo, a conexão do Claude e o
  *   tema como estavam, e a última mensagem da Ana minha de novo.
@@ -21376,6 +21762,13 @@ async function atendimentosChecks(ctx: SmokeContext, watch: (win: BrowserWindow)
     invoke(
       `(() => { const li = ${ITENS}[${indice}]; return { desfecho: li?.dataset.atendimentoItem ?? '', segunda: li?.querySelector('[data-atendimento-segunda]')?.textContent ?? '', terceira: li?.querySelector('[data-atendimento-terceira]')?.textContent ?? '', espera: li?.querySelector('[data-atendimento-espera]')?.getAttribute('data-atendimento-espera') ?? '', botao: Boolean(li?.querySelector('[data-action="atendimentos-abrir"]')) } })()`,
     )
+  /**
+   * Contrato 243 (CA11 do 242): onde está o topo da barra lateral e quanto a janela rolou. Depois de abrir a conversa pelo
+   * Histórico, a janela não rola (`scrollTop` 0) e o topo da barra lateral fica onde estava antes.
+   */
+  const janela = (): Promise<{ rolou: number; topo: number }> =>
+    invoke(`({ rolou: document.scrollingElement?.scrollTop ?? -1, topo: document.querySelector('[data-sidebar-level]')?.closest('aside')?.getBoundingClientRect().top ?? Number.NaN })`)
+  const noLugar = (antes: { topo: number }, depois: { rolou: number; topo: number }): boolean => depois.rolou === 0 && Number.isFinite(antes.topo) && Math.abs(depois.topo - antes.topo) < 0.5
   /** A mensagem realçada na conversa da Ana é a `id`. */
   const realce = (id: string): string => `document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message-foco]')?.getAttribute('data-whatsapp-message') === ${JSON.stringify(id)}`
   let agentId = ''
@@ -21543,12 +21936,15 @@ async function atendimentosChecks(ctx: SmokeContext, watch: (win: BrowserWindow)
     await step('abrir', async () => {
       const LINHA = `document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`
       const linha = await waitFor(contents, LINHA, 5000)
+      const antes = await janela()
       await invoke(`${LINHA}?.click(), true`)
       const rota = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message]')`, 8000)
       const realcada = await waitFor(contents, realce(depoisId), 8000)
+      // Contrato 243: medido antes do print (o `shot` volta as rolagens a zero).
+      const janelaNoLugar = noLugar(antes, await janela())
       // O realce dura 3 s: o print sai logo.
       await shot('whatsapp-atendimentos-mensagem-light')
-      const result = { linha, rota, realcada }
+      const result = { linha, rota, realcada, janelaNoLugar }
       return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
     })
 
@@ -21557,11 +21953,13 @@ async function atendimentosChecks(ctx: SmokeContext, watch: (win: BrowserWindow)
       const aba = await openAtendimentoTab()
       const LINHA = `document.querySelector('[data-atendimento-log-abrir="${depoisId}"]')`
       const linha = await waitFor(contents, LINHA, 8000)
+      const antes = await janela()
       const focada = await invoke<boolean>(`(() => { const row = ${LINHA}; row?.focus(); return Boolean(row) && document.activeElement === row })()`)
       await invoke(`document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), true`)
       const rota = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-whatsapp-conversation="${WA_ANA}"] [data-whatsapp-message]')`, 8000)
       const realcada = await waitFor(contents, realce(depoisId), 8000)
-      const result = { aba, linha, focada, rota, realcada }
+      const janelaNoLugar = noLugar(antes, await janela())
+      const result = { aba, linha, focada, rota, realcada, janelaNoLugar }
       return { ok: Object.values(result).every(Boolean), detail: JSON.stringify(result) }
     })
 
@@ -23534,6 +23932,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   const triagem: Record<string, Check> = {}
   /** Contrato 154: o agente de atendimento criado pelo cartão do Assistente. */
   const assistenteAtendimento: Record<string, Check> = {}
+  /** Contrato 242: o Assistente editando o agente de atendimento, o retomar, a pausa por resposta e o envio sem pausa. */
+  const assistenteEditaAtendimento: Record<string, Check> = {}
   /** Contrato 200: os anexos do Assistente. */
   const anexos: Record<string, Check> = {}
   /** Contrato 208: o ritmo das respostas automáticas do WhatsApp. */
@@ -23758,7 +24158,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
       // Contrato 10: seis reuniões em dias diferentes, duas com resumo, e a busca.
       seedListMeetings(ctx.userDataDir)
       await clickNav(contents, 'configuracoes')
-      await waitFor(contents, routeIs('configuracoes'))
+      // `/configuracoes` é passagem: o <Navigate replace> leva a `/configuracoes/<aba>` com outro location.key, e o
+      // "voltar" da barra lateral só vale para o key em que foi clicado. Espera a aba à mostra e o nível parado, senão o
+      // voltar do `clickNav` seguinte cai no key de passagem e a raiz some quando a aba chega.
+      await waitFor(contents, `${routeIs('configuracoes')} && document.querySelector('[data-settings-panel]:not([hidden])') && document.querySelector('${SIDEBAR_SETTINGS}') && document.querySelectorAll('[data-sidebar-level]').length === 1`, 8000)
       await clickNav(contents, 'reunioes')
       await waitFor(contents, "document.querySelectorAll('main a[data-meeting]').length === 6 && document.querySelectorAll('main [data-summary-overview]').length === 2")
       meetingsList[themeName === 'light' ? 'list' : 'listDark'] = await meetingsListCheck(contents, ctx.userDataDir)
@@ -24148,6 +24551,11 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // atendimentos, a conversa do Assistente apagada e a conexão do Claude como estava.
     await assistenteAtendimentoChecks(ctx, watch, assistenteAtendimento, screenshots)
 
+    // Contrato 242: o Assistente editando o agente de atendimento, retomando e ajustando a pausa por resposta, e o envio pelo
+    // cartão que não pausa, logo depois (0 agentes e 0 atendimentos) e antes do ritmo. Termina do mesmo jeito, com a conversa
+    // do Assistente apagada e a conexão do Claude como estava.
+    await assistenteEditaAtendimentoChecks(ctx, watch, assistenteEditaAtendimento, screenshots)
+
     // Contrato 208: o ritmo das respostas automáticas do WhatsApp, depois do atendimento pelo Assistente (0 agentes e 0
     // atendimentos) e antes dos anexos e do bloqueio (que recusa o `scribe:whatsapp-ritmo-save` junto com os outros canais).
     // Termina do mesmo jeito, com o ritmo padrão e a conexão do Claude como estava.
@@ -24252,6 +24660,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const name of [...TRIAGEM_CHECKS, 'notificacoesEmail']) if (!triagem[name]) failures.push(`triagem ${name}: não executado`)
   for (const [name, check] of Object.entries(assistenteAtendimento)) if (!check.ok) failures.push(`assistenteAtendimento ${name}: ${check.detail}`)
   for (const name of ASSISTENTE_ATENDIMENTO_CHECKS) if (!assistenteAtendimento[name]) failures.push(`assistenteAtendimento ${name}: não executado`)
+  for (const [name, check] of Object.entries(assistenteEditaAtendimento)) if (!check.ok) failures.push(`assistenteEditaAtendimento ${name}: ${check.detail}`)
+  for (const name of ASSISTENTE_EDITA_ATENDIMENTO_CHECKS) if (!assistenteEditaAtendimento[name]) failures.push(`assistenteEditaAtendimento ${name}: não executado`)
   for (const [name, check] of Object.entries(anexos)) if (!check.ok) failures.push(`anexos ${name}: ${check.detail}`)
   for (const name of ANEXOS_CHECKS) if (!anexos[name]) failures.push(`anexos ${name}: não executado`)
   for (const [name, check] of Object.entries(ritmo)) if (!check.ok) failures.push(`ritmo ${name}: ${check.detail}`)
@@ -24419,7 +24829,9 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Contrato 226: +3 (a faixa da recuperação: Agentes claro e escuro, Atendimento claro)
   // Contrato 236: +6 (o histórico detalhado: o painel da conversa claro e escuro, a mensagem aberta pelo Histórico, o
   // Histórico claro e escuro e o Histórico filtrado)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3 + 6
+  // Contrato 242: +6 (o Assistente editando o atendimento: o cartão de editar claro e escuro e o salvo, o ligar com a
+  // conversa pausada, o retomar e o ajuste da pausa por resposta, no claro)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3 + 6 + 6
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
@@ -24474,6 +24886,8 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
     // Contrato 164: só números e booleanos (nenhum texto de mensagem, nome de contato ou motivo).
     triagem,
     assistenteAtendimento,
+    // Contrato 242: só números e booleanos.
+    assistenteEditaAtendimento,
     // Contrato 200: só números e booleanos (nenhum nome de arquivo, texto de anexo, endereço ou nome de conversa).
     anexos,
     // Contrato 208: só números e booleanos (nenhum nome de contato, texto de mensagem ou telefone).

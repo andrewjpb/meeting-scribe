@@ -181,7 +181,7 @@ export function DetailsPanel({ chat, messages, onClose }: DetailsPanelProps) {
   const running = phase.kind === 'running'
 
   return (
-    <aside data-wa-details aria-label="Detalhes" className="flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg">
+    <aside data-wa-details aria-label="Detalhes" className="relative flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-line bg-bg">
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-line pr-1.5 pl-3">
         <h2 className="text-13 font-bold text-title">Detalhes</h2>
         <button

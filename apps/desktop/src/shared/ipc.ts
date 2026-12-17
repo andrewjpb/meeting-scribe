@@ -487,6 +487,13 @@ export interface InvokeChannels {
    * uso único e com validade de 10 s, e depois do "Enviar" no diálogo nativo que o main abre em todo envio.
    */
   'scribe:whatsapp-send': { request: WhatsAppSendRequest; response: WhatsAppSendResult }
+  // 240: envio do Assistente
+  /**
+   * Contrato 240: o "Enviar" do cartão `whatsapp-resposta` do Assistente (`ScribeApi.whatsappSendAssistente`). O mesmo
+   * pedido, token de clique e resultado do `scribe:whatsapp-send`; o envio passa pelo atendimento, para não pausar o agente.
+   */
+  'scribe:whatsapp-send-assistente': { request: WhatsAppSendRequest; response: WhatsAppSendResult }
+  // fim 240
   /**
    * Contrato 39: enviar a imagem ou o vídeo anexado, com a legenda como foi digitada. Só com o token de clique, como o
    * texto (`ScribeApi.whatsappSendMedia`); o main confere de novo o tipo pelos bytes e o limite antes de gastar o token.
@@ -1221,6 +1228,9 @@ const INVOKE: Record<InvokeChannel, true> = {
   'scribe:whatsapp-messages': true,
   'scribe:whatsapp-search': true,
   'scribe:whatsapp-send': true,
+  // 240: envio do Assistente
+  'scribe:whatsapp-send-assistente': true,
+  // fim 240
   'scribe:whatsapp-send-media': true,
   'scribe:whatsapp-attach-pick': true,
   'scribe:whatsapp-react': true,
@@ -1730,6 +1740,9 @@ export const WHEN_LOCKED: Readonly<Record<InvokeChannel, LockedPolicy>> = Object
   'scribe:whatsapp-messages': 'refused',
   'scribe:whatsapp-search': 'refused',
   'scribe:whatsapp-send': 'refused',
+  // 240: envio do Assistente (como o `scribe:whatsapp-send`)
+  'scribe:whatsapp-send-assistente': 'refused',
+  // fim 240
   // Contrato 39: o envio do anexo e o seletor de arquivo, como o resto do WhatsApp.
   'scribe:whatsapp-send-media': 'refused',
   'scribe:whatsapp-attach-pick': 'refused',
@@ -2007,6 +2020,11 @@ export interface ScribeApi {
    * usuário no frame, gera o token de clique, registra no main e envia com ele. Sem clique de verdade, recusado.
    */
   whatsappSend(request: Omit<WhatsAppSendRequest, 'clickToken'>): Promise<WhatsAppSendResult>
+  /**
+   * Contrato 240: o "Enviar" do cartão `whatsapp-resposta` do Assistente, com o mesmo token de clique do `whatsappSend`;
+   * o eco dessa mensagem não pausa o agente de atendimento da conversa.
+   */
+  whatsappSendAssistente(request: Omit<WhatsAppSendRequest, 'clickToken'>): Promise<WhatsAppSendResult>
   /** Contrato 39: o "Enviar" com um anexo, pelo mesmo token de clique do `whatsappSend`. */
   whatsappSendMedia(request: Omit<WhatsAppSendMediaRequest, 'clickToken'>): Promise<WhatsAppSendMediaResult>
   /** Contrato 34: reagir é envio: o mesmo token de clique do `whatsappSend`, gerado só com a ativação do usuário viva. */
