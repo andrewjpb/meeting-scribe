@@ -535,8 +535,13 @@ async function clickNav(contents: WebContents, id: string): Promise<void> {
   const selector = `${SIDEBAR_ROOT} [data-nav="${id}"]`
   const clicked = await evaluate<boolean>(contents, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true })()`)
   if (clicked) return
-  await showRoot(contents)
-  await clickSelector(contents, selector)
+  // Duas tentativas: se uma navegação pendente devolver o nível de seção entre o voltar e o clique, o voltar de novo cai
+  // no location.key definitivo.
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    await showRoot(contents)
+    if (await evaluate<boolean>(contents, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return false; el.click(); return true })()`)) return
+  }
+  throw new Error(`elemento não encontrado: ${selector}`)
 }
 
 /** O nível Email à mostra: senão, o item "Email" da raiz. */
@@ -24153,7 +24158,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
       // Contrato 10: seis reuniões em dias diferentes, duas com resumo, e a busca.
       seedListMeetings(ctx.userDataDir)
       await clickNav(contents, 'configuracoes')
-      await waitFor(contents, routeIs('configuracoes'))
+      // `/configuracoes` é passagem: o <Navigate replace> leva a `/configuracoes/<aba>` com outro location.key, e o
+      // "voltar" da barra lateral só vale para o key em que foi clicado. Espera a aba à mostra e o nível parado, senão o
+      // voltar do `clickNav` seguinte cai no key de passagem e a raiz some quando a aba chega.
+      await waitFor(contents, `${routeIs('configuracoes')} && document.querySelector('[data-settings-panel]:not([hidden])') && document.querySelector('${SIDEBAR_SETTINGS}') && document.querySelectorAll('[data-sidebar-level]').length === 1`, 8000)
       await clickNav(contents, 'reunioes')
       await waitFor(contents, "document.querySelectorAll('main a[data-meeting]').length === 6 && document.querySelectorAll('main [data-summary-overview]').length === 2")
       meetingsList[themeName === 'light' ? 'list' : 'listDark'] = await meetingsListCheck(contents, ctx.userDataDir)
