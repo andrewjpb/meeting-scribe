@@ -2,11 +2,14 @@
 import http.client
 import json
 import os
+import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -1188,3 +1191,326 @@ def test_renewal_failure_is_logged_without_secrets(clocked, monkeypatch, capsys)
     err = capsys.readouterr().err
     assert 'recriar o cliente falhou: RuntimeError' in err
     assert 'segredo' not in err and '5511999999999' not in err and 'smoke-qr' not in err
+
+
+REFUSED_PAIR = {'state': 'pairing', 'qr': None, 'code': None, 'reason': 'outdated'}
+
+
+def test_refused_version_shows_in_pair_health_and_events(clocked):
+    # Contrato 253, CA5.
+    bridge, port, _ = clocked
+    conn, read_event = events_reader(port)
+    bridge.on_refused('outdated')
+    assert read_event() == ('state', {'version': server.VERSION, 'state': 'pairing', 'me': None, 'reason': 'outdated'})
+    conn.close()
+    assert call(port, 'GET', '/pair') == (200, REFUSED_PAIR)
+    assert call(port, 'GET', '/health')[1]['reason'] == 'outdated'
+    # Motivo desconhecido não entra; conectado, a recusa vira desconectado, e o banido continua banido.
+    bridge.on_qr('2@outro')
+    bridge.on_refused('qualquer')
+    assert 'reason' not in bridge.health()
+    for state, after in (('connected', 'disconnected'), ('banned', 'banned'), ('disconnected', 'disconnected')):
+        bridge.on_state(state)
+        bridge.on_refused('outdated')
+        assert bridge.health()['state'] == after and bridge.health()['reason'] == 'outdated'
+
+
+def test_without_a_reason_the_bodies_stay_the_same(clocked):
+    # Contrato 253, CA6.
+    _, port, _ = clocked
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': FAKE_QR, 'code': None}
+    assert set(call(port, 'GET', '/health')[1]) == {'version', 'state', 'me', 'id', 'pid'}
+
+
+def test_refused_version_never_recreates_the_client(clocked):
+    # Contrato 253, CA7.
+    bridge, port, now = clocked
+    bridge.on_refused('outdated')
+    now[0] += 600
+    for _ in range(5):
+        assert call(port, 'GET', '/pair')[1] == REFUSED_PAIR
+        now[0] += 60
+    assert bridge.backend.restarts == 0
+
+
+def test_refusal_during_the_wait_ends_it(clocked, monkeypatch):
+    # Contrato 253, CA8.
+    bridge, port, now = clocked
+    now[0] += 70
+    monkeypatch.setattr(bridge.backend, 'restart', lambda: threading.Timer(0.2, bridge.on_refused, args=('outdated',)).start())
+    began = time.monotonic()
+    assert call(port, 'GET', '/pair')[1] == REFUSED_PAIR
+    assert time.monotonic() - began < 2
+
+
+def test_reason_goes_away_with_a_qr_a_connection_or_logout(clocked):
+    # Contrato 253, CA9.
+    bridge, port, _ = clocked
+
+    def has_reason():
+        return ['reason' in call(port, 'GET', path)[1] for path in ('/pair', '/health')]
+
+    bridge.on_refused('outdated')
+    for state in ('disconnected', 'pairing', 'banned'):
+        bridge.on_state(state)
+        assert has_reason() == [True, True]
+    bridge.on_qr('2@novo')
+    assert has_reason() == [False, False]
+    bridge.on_refused('outdated')
+    bridge.on_state('connected')
+    assert has_reason() == [False, False]
+    bridge.on_refused('outdated')
+    call(port, 'POST', '/logout', {})
+    assert 'reason' not in call(port, 'GET', '/health')[1]
+
+
+def test_pair_by_phone_with_a_refused_version_does_not_ask_the_code(clocked, monkeypatch):
+    # Contrato 253, CA10: com o motivo de antes, e com o que chega enquanto o cliente é recriado.
+    bridge, port, now = clocked
+    asked = []
+    monkeypatch.setattr(bridge.backend, 'pair_phone', lambda phone: asked.append(phone) or 'SMKE-1234')
+    refused = (502, {'error': 'pair', 'reason': 'outdated'})
+    bridge.on_refused('outdated')
+    assert call(port, 'GET', '/pair?phone=5511900000000') == refused
+    bridge.on_qr('2@novo')
+    now[0] += 70
+    monkeypatch.setattr(bridge.backend, 'restart', lambda: bridge.on_refused('outdated'))
+    assert call(port, 'GET', '/pair?phone=5511900000000') == refused
+    assert asked == []
+
+
+def test_pair_by_phone_failure_has_no_reason_and_no_number_in_the_log(clocked, monkeypatch, capsys):
+    # Contrato 253, CA11.
+    bridge, port, _ = clocked
+
+    def broken(phone):
+        raise RuntimeError(f'recusado {phone}')
+
+    monkeypatch.setattr(bridge.backend, 'pair_phone', broken)
+    assert call(port, 'GET', '/pair?phone=5511900000000') == (502, {'error': 'pair'})
+    err = capsys.readouterr().err
+    assert 'pareamento por número falhou: RuntimeError' in err and '5511900000000' not in err
+
+
+def test_chats_without_an_account_never_ask_the_library(tmp_path, monkeypatch):
+    # Contrato 253, CA12: é o caminho da queda de verdade (`GET /chats` pergunta o número de cada `@lid`).
+    from backend_neonize import NeonizeBackend
+
+    asked = []
+
+    class Client:
+        def __init__(self, _name):
+            pass
+
+        def qr(self, handler):
+            pass
+
+        def event(self, _kind):
+            return lambda handler: handler
+
+        def connect(self):
+            pass
+
+        def __getattr__(self, name):
+            if name not in ('disconnect', 'stop'):
+                asked.append(name)
+            raise AttributeError(name)
+
+    events = types.ModuleType('neonize.events')
+    events.__getattr__ = lambda name: name
+    client = types.ModuleType('neonize.client')
+    client.NewClient = Client
+    utils = types.ModuleType('neonize.utils')
+    utils.build_jid = lambda user, server='s.whatsapp.net': (user, server)
+    for name, module in {'neonize': types.ModuleType('neonize'), 'neonize.events': events, 'neonize.client': client, 'neonize.utils': utils}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+    bridge = server.Bridge(str(tmp_path), NeonizeBackend(str(tmp_path)))
+    httpd = server.ThreadingHTTPServer((server.HOST, 0), server.make_handler(bridge, TOKEN))
+    httpd.daemon_threads = True
+    bridge.backend.start(bridge)
+    threading.Thread(target=httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+    try:
+        for index in (1, 2):
+            bridge.on_message({'id': f'L{index}', 'chatId': f'10{index}@lid', 'author': 'Ana', 'fromMe': False, 'at': 1000 + index, 'type': 'text', 'text': 'oi', 'media': None})
+        status, body = call(httpd.server_address[1], 'GET', '/chats')
+        assert status == 200 and {chat['id'] for chat in body['chats']} == {'101@lid', '102@lid'}
+        assert not any('phone' in chat for chat in body['chats']) and asked == []
+    finally:
+        httpd.shutdown()
+        bridge.backend.stop()
+        bridge.store.close()
+
+
+# Contrato 253: um `neonize` de mentira, em disco, para o serviço num processo à parte: conecta, entrega uma mensagem, trava
+# no `disconnect` e deixa uma linha não daemon viva, como o cliente de verdade.
+STUCK_NEONIZE = {
+    '__init__.py': '',
+    'events.py': 'def __getattr__(name):\n    if name.startswith("__"):\n        raise AttributeError(name)\n    return name\n',
+    'utils.py': 'def build_jid(user, server="s.whatsapp.net"):\n    return (user, server)\n',
+    'client.py': """
+import threading
+import time
+from types import SimpleNamespace as Obj
+
+
+class NewClient:
+    def __init__(self, name):
+        self.handlers = {}
+
+    def qr(self, handler):
+        pass
+
+    def event(self, kind):
+        return lambda handler: self.handlers.__setitem__(kind, handler)
+
+    def connect(self):
+        threading.Thread(target=time.sleep, args=(60,)).start()
+        person = Obj(User='5511911110000', Server='s.whatsapp.net')
+        source = Obj(Chat=person, Sender=person, IsFromMe=False, IsGroup=False)
+        info = Obj(MessageSource=source, ID='GUARDADA', Pushname='Ana', Timestamp=1_763_300_000)
+        self.handlers['MessageEv'](self, Obj(Info=info, Message=Obj(conversation='oi')))
+        time.sleep(60)
+
+    def disconnect(self):
+        time.sleep(60)
+""",
+}
+
+
+@pytest.mark.parametrize('how', ['sigterm', 'stdin'])
+def test_process_exits_in_time_with_the_client_stuck_and_keeps_the_message(tmp_path, how):
+    # Contrato 253, CA19 e CA20.
+    package = tmp_path / 'modulos' / 'neonize'
+    package.mkdir(parents=True)
+    for name, source in STUCK_NEONIZE.items():
+        (package / name).write_text(source, encoding='utf-8')
+    token = tmp_path / 'token'
+    token.write_text(TOKEN)
+    os.chmod(token, 0o600)
+    data = tmp_path / 'session'
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # Sem o `-I` do app: é o PYTHONPATH que põe o `neonize` de mentira no lugar.
+    process = subprocess.Popen(
+        [sys.executable, os.path.join(root, 'server.py'), '--data-dir', str(data), '--token-file', str(token)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(tmp_path),
+        env={'PATH': os.environ.get('PATH', ''), 'PYTHONPATH': str(package.parent), 'PYTHONDONTWRITEBYTECODE': '1'},
+    )
+    try:
+        port = json.loads(process.stdout.readline())['port']
+        deadline = time.monotonic() + 5
+        while not call(port, 'GET', '/chats')[1]['chats'] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        began = time.monotonic()
+        if how == 'sigterm':
+            process.send_signal(signal.SIGTERM)
+        else:
+            process.stdin.close()
+        assert process.wait(10) == 0
+        took = time.monotonic() - began
+        print(f'saída por {how}: {took:.2f} s')
+        assert took <= 3
+    finally:
+        if process.poll() is None:
+            process.kill()
+    db = sqlite3.connect(data / 'messages.db')
+    assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+    assert db.execute('SELECT id FROM messages').fetchall() == [('GUARDADA',)]
+    db.close()
+
+
+def test_shut_down_closes_the_store_and_exits_even_when_stop_fails(tmp_path):
+    # Contrato 253: na ordem (o `stop`, o banco, a saída com 0) e uma vez só.
+    steps = []
+
+    def broken():
+        steps.append('stop')
+        raise RuntimeError('falhou ao parar')
+
+    bridge = types.SimpleNamespace(backend=types.SimpleNamespace(stop=broken), store=types.SimpleNamespace(close=lambda: steps.append('close')))
+    server.shut_down(bridge, exit=lambda code: steps.append(code))
+    assert steps == ['stop', 'close', 0]
+
+
+def test_shut_down_clock_ends_the_process_when_the_store_is_stuck(monkeypatch):
+    # Contrato 253: o relógio de segurança cobre o que travar depois do `stop`.
+    monkeypatch.setattr(server, 'EXIT_DEADLINE_S', 0.1)
+    exited, codes = threading.Event(), []
+
+    def leave(code):
+        codes.append(code)
+        exited.set()
+
+    bridge = types.SimpleNamespace(backend=types.SimpleNamespace(stop=lambda: None), store=types.SimpleNamespace(close=lambda: exited.wait(5)))
+    server.shut_down(bridge, exit=leave)
+    # O primeiro é o do relógio (soltou o banco preso); num processo de verdade não haveria o segundo.
+    assert codes == [0, 0]
+
+
+def test_fake_outdated_route(clocked):
+    # Contrato 253, CA22.
+    bridge, port, now = clocked
+    assert call(port, 'POST', '/_fake/outdated', {'on': True}) == (200, {'ok': True})
+    assert call(port, 'GET', '/pair')[1] == REFUSED_PAIR
+    bridge.backend.restart()
+    assert bridge.qr is None and call(port, 'GET', '/pair')[1] == REFUSED_PAIR
+    assert call(port, 'POST', '/_fake/outdated', {'on': False}) == (200, {'ok': True})
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': renewed_qr(1), 'code': None}
+    assert 'reason' not in call(port, 'GET', '/health')[1]
+    call(port, 'POST', '/_fake/scan', {})
+    assert call(port, 'GET', '/health')[1]['state'] == 'connected'
+    # Com conta: desconectado com o motivo, e de volta a conectado.
+    call(port, 'POST', '/_fake/outdated', {'on': True})
+    assert call(port, 'GET', '/pair')[1] == dict(REFUSED_PAIR, state='disconnected')
+    call(port, 'POST', '/_fake/outdated', {'on': False})
+    health = call(port, 'GET', '/health')[1]
+    assert health['state'] == 'connected' and health['me']['name'] == 'Andrea Teste' and 'reason' not in health
+
+
+def test_fake_no_qr_route(clocked, monkeypatch):
+    # Contrato 253, CA22.
+    bridge, port, _ = clocked
+    monkeypatch.setattr(server, 'RESTART_WAIT_S', 0.1)
+    gone = {'state': 'pairing', 'qr': None, 'code': None}
+    assert call(port, 'POST', '/_fake/no-qr', {'on': True}) == (200, {'ok': True})
+    # O QR sumiu: o `/pair` recria o cliente, e nem assim vem outro.
+    assert call(port, 'GET', '/pair')[1] == gone and bridge.backend.restarts == 1
+    assert call(port, 'GET', '/pair')[1] == gone and 'reason' not in call(port, 'GET', '/health')[1]
+    assert call(port, 'POST', '/_fake/no-qr', {'on': False}) == (200, {'ok': True})
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': renewed_qr(1), 'code': None}
+    call(port, 'POST', '/_fake/scan', {})
+    assert call(port, 'GET', '/pair')[1] == {'state': 'connected', 'qr': None, 'code': None}
+
+
+def test_fake_pair_fail_route(clocked):
+    # Contrato 253, CA22.
+    _, port, _ = clocked
+    assert call(port, 'POST', '/_fake/pair-fail', {'on': True}) == (200, {'ok': True})
+    assert call(port, 'GET', '/pair?phone=5511900000000') == (502, {'error': 'pair'})
+    assert call(port, 'GET', '/pair')[1] == {'state': 'pairing', 'qr': FAKE_QR, 'code': None}
+    assert call(port, 'POST', '/_fake/pair-fail', {'on': False}) == (200, {'ok': True})
+    assert call(port, 'GET', '/pair?phone=5511900000000')[1]['code'] == 'SMKE-1234'
+    call(port, 'POST', '/_fake/scan', {})
+    assert call(port, 'GET', '/health')[1]['state'] == 'connected'
+
+
+def test_media_without_a_connected_account_never_asks_the_library(running):
+    # Contrato 253, CA25.
+    bridge, port, _ = running
+    call(port, 'POST', '/_fake/scan', {})
+    asked = counting_downloads(bridge)
+    image = f'/chats/{BRUNO}/messages/m8/media'
+    assert raw(port, image)[0] == 200 and len(asked) == 1
+    for state in ('pairing', 'disconnected', 'banned'):
+        bridge.on_state(state)
+        status, _, _, body = raw(port, f'/chats/{BRUNO}/messages/m7/media')
+        # A mesma resposta das outras rotas que exigem conexão.
+        assert (status, json.loads(body)) == (409, {'error': 'state'}) == call(port, 'POST', f'/chats/{BRUNO}/send', {'text': 'oi'})
+        # O que já foi baixado continua saindo do disco.
+        assert raw(port, image)[3] == backend_fake.FAKE_MEDIA['image']
+    assert len(asked) == 1
+    bridge.on_state('connected')
+    assert raw(port, f'/chats/{BRUNO}/messages/m7/media')[0] == 200 and len(asked) == 2

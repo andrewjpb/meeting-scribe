@@ -23,6 +23,9 @@
 # guardadas na conversa. Não é mensagem e não envia texto; recusa grupo (`@g.us`) antes de qualquer conferência, e o app só
 # chama pelo atendimento do Assistente em "Responder sozinho".
 #
+# Contrato 253: `reason: "outdated"` em `/health`, em `/pair` e no evento `state` quando o WhatsApp recusou a versão deste
+# cliente; sem motivo, o campo não aparece. Com ele, o `/pair` não recria o cliente nem pede código por número (502).
+#
 # Ao subir, escreve uma linha JSON no stdout: {"event": "ready", "port": N, "version": "..."}. Logs vão para o
 # stderr e nunca levam texto de mensagem.
 import argparse
@@ -50,6 +53,12 @@ from bridge_store import REACTION_ME, MediaGone, MissingFfmpeg, Store, now_ms, p
 VERSION = '0.1.0'
 HOST = '127.0.0.1'
 STATES = ('pairing', 'connected', 'disconnected', 'banned')
+# Contrato 253: por que o WhatsApp recusou o cliente (só a versão desatualizada, por enquanto).
+REFUSED_REASONS = ('outdated',)
+# Contrato 253: ao sair, quanto se espera o `stop` do cliente e em quanto tempo o processo termina de qualquer jeito (o app
+# manda SIGKILL 3 s depois do SIGTERM, e o `disconnect` do neonize pode travar).
+STOP_WAIT_S = 2
+EXIT_DEADLINE_S = 2.5
 SEND_TEXT_MAX = 4096
 BODY_MAX = 64 * 1024
 SSE_PING_S = 15
@@ -137,6 +146,8 @@ class Bridge:
         self.state = 'disconnected'
         self.me = None
         self.qr = None
+        # Contrato 253: o motivo da recusa (`REFUSED_REASONS`) ou `None`.
+        self.reason = None
         self.lock = threading.Lock()
         self.listeners = []
         # Contrato 37: um download por mensagem de cada vez (o segundo pedido espera e lê do disco). A geração sobe no
@@ -167,17 +178,31 @@ class Bridge:
                 self.qr = None
             if state == 'connected':
                 self.scanned_at = None
+                self.reason = None
             # Contrato 179: quem espera o cliente recriado no `/pair` acorda também quando ele conecta direto.
             self.qr_ready.notify_all()
         self.publish('state', self.health())
 
     def on_qr(self, code):
         with self.lock:
+            self.reason = None
             self.qr = code
             self.qr_at = self.monotonic()
             self.qr_count += 1
             self.client_qrs += 1
             self.state = 'pairing'
+            self.qr_ready.notify_all()
+        self.publish('state', self.health())
+
+    def on_refused(self, reason):
+        """Contrato 253: o WhatsApp recusou este cliente. O motivo fica até um QR novo, a conexão ou o "Sair da conta"."""
+        if reason not in REFUSED_REASONS:
+            return
+        with self.lock:
+            self.reason = reason
+            self.qr = None
+            if self.state == 'connected':
+                self.state = 'disconnected'
             self.qr_ready.notify_all()
         self.publish('state', self.health())
 
@@ -189,8 +214,11 @@ class Bridge:
     def renew_qr(self):
         """Contrato 179: recria o cliente do WhatsApp quando a conta não está conectada, ninguém está no meio da leitura do
         QR e o QR sumiu ou venceu, no máximo uma vez a cada 30 s. Só o cliente de rede: a sessão e as mensagens ficam. Espera
-        até 8 s o QR novo (ou a conexão), para a resposta do `/pair` já trazer o código. Diz se recriou."""
+        até 8 s o QR novo (ou a conexão), para a resposta do `/pair` já trazer o código. Diz se recriou.
+        Contrato 253: com a versão recusada, recriar não adianta; e a recusa que chega na espera termina a espera."""
         with self.lock:
+            if self.reason is not None:
+                return False
             now = self.monotonic()
             if self.state == 'connected':
                 return False
@@ -217,7 +245,7 @@ class Bridge:
             log(f'recriar o cliente falhou: {type(error).__name__}')
             return True
         with self.lock:
-            self.qr_ready.wait_for(lambda: self.state == 'connected' or self.qr_count != before, timeout=RESTART_WAIT_S)
+            self.qr_ready.wait_for(lambda: self.reason is not None or self.state == 'connected' or self.qr_count != before, timeout=RESTART_WAIT_S)
         return True
 
     def on_message(self, message, count_unread=True):
@@ -264,7 +292,12 @@ class Bridge:
 
     def health(self):
         with self.lock:
-            return {'version': VERSION, 'state': self.state, 'me': self.me}
+            return self.with_reason({'version': VERSION, 'state': self.state, 'me': self.me}, self.reason)
+
+    @staticmethod
+    def with_reason(body, reason):
+        """Contrato 253: o corpo com `reason`, só quando há motivo."""
+        return dict(body, reason=reason) if reason else body
 
     def publish(self, event, data):
         with self.lock:
@@ -332,7 +365,8 @@ class Bridge:
     def media(self, chat_id, message_id):
         """
         Contrato 37: a mídia de uma mensagem, `('ok', mime, bytes)`, ou `(erro,)`: `missing` (sem as chaves do download),
-        `too-big` (acima de 64 MB), `gone` (o WhatsApp não tem mais o arquivo) ou `failed`.
+        `too-big` (acima de 64 MB), `gone` (o WhatsApp não tem mais o arquivo), `state` (sem
+        conexão, contrato 253: só responde o que já está no disco) ou `failed`.
         """
         source = self.store.media_source(chat_id, message_id)
         if source is None:
@@ -352,6 +386,9 @@ class Bridge:
             download = getattr(self.backend, 'download_media', None)
             if download is None:
                 return ('missing',)
+            # Contrato 253: sem a conta conectada, nada pergunta à biblioteca.
+            if self.health()['state'] != 'connected':
+                return ('state',)
             try:
                 data = download(kind, proto)
             except MediaGone:
@@ -388,6 +425,7 @@ class Bridge:
             with self.lock:
                 self.me = None
                 self.qr = None
+                self.reason = None
             self.on_state('disconnected')
 
 
@@ -464,14 +502,17 @@ def make_handler(bridge, token, instance_id=''):
                         return self.send_json(400, {'error': 'phone'})
                     # Contrato 179: com o socket fechado (o QR sumiu ou venceu), o cliente é recriado antes de pedir o código.
                     bridge.renew_qr()
+                    health = bridge.health()
+                    if health.get('reason'):
+                        return self.send_json(502, bridge.with_reason({'error': 'pair'}, health['reason']))
                     try:
-                        return self.send_json(200, {'state': bridge.health()['state'], 'qr': None, 'code': bridge.backend.pair_phone(phone)})
+                        return self.send_json(200, {'state': health['state'], 'qr': None, 'code': bridge.backend.pair_phone(phone)})
                     except Exception as error:  # noqa: BLE001 - erro do cliente vira resposta
                         log(f'pareamento por número falhou: {type(error).__name__}')
                         return self.send_json(502, {'error': 'pair'})
                 bridge.renew_qr()
                 health = bridge.health()
-                return self.send_json(200, {'state': health['state'], 'qr': bridge.qr, 'code': None})
+                return self.send_json(200, bridge.with_reason({'state': health['state'], 'qr': bridge.qr, 'code': None}, health.get('reason')))
             if path == '/chats':
                 chats = bridge.store.chats()
                 # Contrato 25: o número das conversas `@lid`, quando o cliente sabe (o neonize pelo `get_pn_from_lid`).
@@ -512,7 +553,7 @@ def make_handler(bridge, token, instance_id=''):
                 result = bridge.media(chat_id, message_id)
                 if result[0] == 'ok':
                     return self.send_bytes(result[1], result[2])
-                status = {'missing': 404, 'too-big': 413, 'gone': 410}.get(result[0], 502)
+                status = {'missing': 404, 'too-big': 413, 'gone': 410, 'state': 409}.get(result[0], 502)
                 return self.send_json(status, {'error': result[0]})
             # Contrato 32: a foto de perfil da conversa como data URL (JPEG/PNG/WebP até 512 KB), ou `null`.
             match = re.fullmatch(r'/chats/([^/]+)/photo', path)
@@ -760,6 +801,29 @@ def load_backend(name, data_dir):
     return NeonizeBackend(data_dir)
 
 
+def shut_down(bridge, exit=os._exit):  # noqa: A002 - os testes trocam
+    """Contrato 253: encerra o serviço sem depender do neonize: o `stop` roda numa linha à parte com prazo, o banco fecha e o
+    processo sai na hora, mesmo com uma linha do cliente ainda viva. O relógio cobre o que mais travar no caminho."""
+    watchdog = threading.Timer(EXIT_DEADLINE_S, exit, args=(0,))
+    watchdog.daemon = True
+    watchdog.start()
+
+    def quietly(job):
+        try:
+            job()
+        except Exception:  # noqa: BLE001 - nada impede a saída
+            pass
+
+    stopping = threading.Thread(target=quietly, args=(bridge.backend.stop,), daemon=True)
+    stopping.start()
+    stopping.join(STOP_WAIT_S)
+    quietly(bridge.store.close)
+    quietly(sys.stdout.flush)
+    quietly(sys.stderr.flush)
+    watchdog.cancel()
+    exit(0)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Serviço local do WhatsApp (não oficial) do LAP Reuniões')
     parser.add_argument('--data-dir', required=True)
@@ -802,11 +866,7 @@ def main(argv=None):
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
-        try:
-            backend.stop()
-        except Exception:  # noqa: BLE001
-            pass
-        bridge.store.close()
+        shut_down(bridge)
 
 
 if __name__ == '__main__':

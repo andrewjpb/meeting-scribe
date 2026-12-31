@@ -1,7 +1,7 @@
 # Cliente do WhatsApp pelo neonize (biblioteca Python sobre o whatsmeow, cliente NÃO OFICIAL do WhatsApp
 # multi-dispositivo). Traduz os eventos do neonize para o serviço: QR, conectado, desconectado, número bloqueado,
 # mensagens novas e o histórico que o celular manda depois do pareamento. Mídia vira metadado (tipo, mime,
-# tamanho, nome); nada é baixado sozinho. Escrito contra a API do neonize 0.10.0 (`requirements.txt`); os testes trocam
+# tamanho, nome); nada é baixado sozinho. Escrito contra a API do neonize 0.15.0 (`requirements.txt`); os testes trocam
 # o módulo `neonize` por um substituto, então o caminho real só roda no Mac de quem instalou e pareou.
 #
 # Contrato 32: a foto de perfil da conversa (`photo`), pelo `get_profile_picture` do neonize e o endereço que ele
@@ -33,6 +33,11 @@
 #
 # Contrato 203: o recibo de leitura sai pelo `mark_read` do neonize (`ReceiptType.READ`), só numa conversa individual (a
 # ponte recusa grupo), com a própria conversa como remetente.
+#
+# Contrato 253: conectado e sem conta, perguntar nome, número, contato, grupo ou foto derruba o processo com um pânico do Go
+# (`try/except` não segura) ou trava. A marca `ready` diz se o cliente atual está com a conta conectada; sem ela, essas
+# consultas respondem só com o que já está na memória ou no disco. A recusa da versão (`Client outdated`) chega pelo logger
+# do whatsmeow quando não há conta pareada, e pelo `ClientOutdatedEv` quando há: as duas viram `on_refused`.
 import base64
 import hashlib
 import json
@@ -48,8 +53,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from bridge_store import DOWNLOADABLE_KINDS, REACTION_ME, MediaGone, MissingFfmpeg, reply_preview_of, to_ms
 
-# Motivos de `ConnectFailure` do whatsmeow: 402 é a suspensão temporária; 401, 403 e 406 são sessão encerrada.
+# Motivos de `ConnectFailure` do whatsmeow: 402 é a suspensão temporária; 401, 403 e 406 são sessão encerrada; 405 é a
+# versão do cliente recusada (contrato 253).
 TEMP_BANNED = 402
+CLIENT_OUTDATED = 405
 LOGGED_OUT = (401, 403, 406)
 # Foto de perfil (contrato 32): até 512 KB, guardada por 7 dias; "sem foto" vale por 1 dia (a pessoa pode pôr uma).
 PHOTO_MAX = 512 * 1024
@@ -62,6 +69,9 @@ PHOTO_DIR = 'photos'
 STOP_JOIN_S = 1.5
 # Contrato 179: o neonize liga o log em INFO no stderr, e o whatsmeow imprime os números (JIDs) nesse nível.
 LOG_LOGGERS = ('', 'neonize', 'neonize.utils.log', 'whatsmeow', 'Whatsmeow')
+# Contrato 253: o logger do Python por onde o whatsmeow diz que a versão foi recusada, e o trecho que identifica a recusa.
+REFUSED_LOGGER = 'whatsmeow.Client'
+REFUSED_TEXT = 'Client outdated'
 # Contrato 39: o ffmpeg e o ffprobe do PATH ou do Homebrew (o app aberto pelo Finder tem um PATH curto).
 FFMPEG_DIRS = ('/opt/homebrew/bin', '/usr/local/bin')
 FFMPEG_TIMEOUT_S = 60
@@ -72,6 +82,22 @@ def quiet_logs():
     """Só avisos e erros do neonize e do whatsmeow (o nível de `neonize.utils.log` também vai para o lado do Go)."""
     for name in LOG_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+
+
+class RefusedHandler(logging.Handler):
+    """Contrato 253: avisa quando o whatsmeow registra que a versão foi recusada; não guarda nem imprime a mensagem."""
+
+    def __init__(self, on_refused):
+        super().__init__(logging.ERROR)
+        self.on_refused = on_refused
+
+    def emit(self, record):
+        try:
+            refused = REFUSED_TEXT in record.getMessage()
+        except Exception:  # noqa: BLE001 - registro mal formado não é recusa
+            return
+        if refused:
+            self.on_refused('outdated')
 
 
 def find_tool(name):
@@ -309,11 +335,44 @@ class NeonizeBackend:
         self.fetch = fetch_photo
         self.clock = time.time
         self.photo_lock = threading.Lock()
+        # Contrato 253: `ready` é a conta conectada no cliente atual, e `stopped`, o cliente atual já parado (um `ConnectedEv`
+        # atrasado dele não liga a marca). As três mudam e são lidas sob a `client_lock`, sempre por um instante; a
+        # `restart_lock` só põe os `restart` em fila (ela fica presa enquanto o cliente antigo para, e as consultas não esperam).
+        self.ready = False
+        self.stopped = False
+        self.client_lock = threading.Lock()
+        self.restart_lock = threading.Lock()
+        self.refused_handler = None
+
+    def unready(self, client):
+        """Desliga a marca, se `client` é o atual; diz se era (o que chega atrasado do antigo não mexe no novo)."""
+        with self.client_lock:
+            if self.client is not client:
+                return False
+            self.ready = False
+            return True
+
+    def ready_client(self):
+        """Contrato 253: o cliente atual, se a conta está conectada; senão `None` (e nada pergunta à biblioteca). A trava já está
+        solta quando a consulta sai: uma chamada presa no neonize não segura o `restart`."""
+        with self.client_lock:
+            return self.client if self.ready else None
+
+    def listen_refusal(self, bridge):
+        self.ignore_refusal()
+        self.refused_handler = RefusedHandler(bridge.on_refused)
+        logging.getLogger(REFUSED_LOGGER).addHandler(self.refused_handler)
+
+    def ignore_refusal(self):
+        handler, self.refused_handler = self.refused_handler, None
+        if handler is not None:
+            logging.getLogger(REFUSED_LOGGER).removeHandler(handler)
 
     def start(self, bridge):
         from neonize.client import NewClient
         from neonize.events import (
             ChatPresenceEv,
+            ClientOutdatedEv,
             ConnectedEv,
             ConnectFailureEv,
             DisconnectedEv,
@@ -326,8 +385,12 @@ class NeonizeBackend:
 
         self.bridge = bridge
         quiet_logs()
+        self.listen_refusal(bridge)
         client = NewClient(os.path.join(self.data_dir, 'session.sqlite3'))
-        self.client = client
+        with self.client_lock:
+            self.client = client
+            self.ready = False
+            self.stopped = False
 
         def on_qr(_client, data):
             bridge.on_qr(data.decode('utf-8', 'replace') if isinstance(data, (bytes, bytearray)) else str(data))
@@ -336,6 +399,12 @@ class NeonizeBackend:
 
         @client.event(ConnectedEv)
         def on_connected(_client, _event):
+            # Contrato 253: antes de qualquer consulta, e só pelo cliente atual (o recriado ainda pode não ter conta); o
+            # evento atrasado do antigo é ignorado por inteiro.
+            with self.client_lock:
+                if self.client is not client or self.stopped:
+                    return
+                self.ready = True
             bridge.on_state('connected', self.me())
             # A agenda de contatos chega aos poucos depois de conectar: procura os nomes algumas vezes.
             for delay in (5, 30, 120):
@@ -352,20 +421,37 @@ class NeonizeBackend:
 
         @client.event(LoggedOutEv)
         def on_logged_out(_client, _event):
+            if not self.unready(client):
+                return
             bridge.on_state('disconnected')
 
         @client.event(DisconnectedEv)
         def on_disconnected(_client, _event):
+            if not self.unready(client):
+                return
             bridge.on_state('disconnected')
 
         @client.event(TemporaryBanEv)
         def on_ban(_client, _event):
+            if not self.unready(client):
+                return
             bridge.on_state('banned')
 
         @client.event(ConnectFailureEv)
         def on_failure(_client, event):
+            if not self.unready(client):
+                return
             reason = int(getattr(event, 'Reason', 0) or 0)
+            if reason == CLIENT_OUTDATED:
+                bridge.on_refused('outdated')
             bridge.on_state('banned' if reason == TEMP_BANNED else 'disconnected')
+
+        @client.event(ClientOutdatedEv)
+        def on_outdated(_client, _event):
+            if not self.unready(client):
+                return
+            bridge.on_refused('outdated')
+            bridge.on_state('disconnected')
 
         @client.event(MessageEv)
         def on_message(_client, event):
@@ -417,6 +503,10 @@ class NeonizeBackend:
             pass
 
     def stop(self):
+        with self.client_lock:
+            self.ready = False
+            self.stopped = True
+        self.ignore_refusal()
         for timer in self.timers:
             timer.cancel()
         client = self.client
@@ -426,7 +516,7 @@ class NeonizeBackend:
             except Exception:  # noqa: BLE001
                 pass
             # Contrato 179: o `disconnect` só fecha o socket; o `connect` do neonize volta quando o `stop` cancela o contexto
-            # do Go (conferido no 0.10.0). Sem isso, o cliente recriado conviveria com o antigo na mesma sessão.
+            # do Go (conferido no 0.15.0). Sem isso, o cliente recriado conviveria com o antigo na mesma sessão.
             try:
                 client.stop()
             except Exception:  # noqa: BLE001
@@ -439,10 +529,12 @@ class NeonizeBackend:
             self.thread.join(STOP_JOIN_S)
 
     def restart(self):
-        """Contrato 179: recria o cliente de rede (um QR novo quando a conta não está pareada), sem tocar na pasta de dados."""
-        bridge = self.bridge
-        self.stop()
-        self.start(bridge)
+        """Contrato 179: recria o cliente de rede (um QR novo quando a conta não está pareada), sem tocar na pasta de dados.
+        Contrato 253: um de cada vez; o segundo pedido espera o primeiro terminar."""
+        with self.restart_lock:
+            bridge = self.bridge
+            self.stop()
+            self.start(bridge)
 
     def me(self):
         try:
@@ -456,6 +548,7 @@ class NeonizeBackend:
         return self.client.PairPhone(phone, show_push_notification=True)
 
     def logout(self):
+        self.unready(self.client)
         if self.client is not None:
             self.client.logout()
 
@@ -570,9 +663,17 @@ class NeonizeBackend:
         except DownloadError as error:
             raise MediaGone() from error
 
+    def known_name(self, chat_id):
+        """Contrato 253: o nome pela agenda que já está na memória (a conversa `@lid`, também pelo número guardado)."""
+        phone = self.phones.get(chat_id)
+        return (self.contacts.get(f'{phone[1:]}@s.whatsapp.net') if phone else None) or self.contacts.get(chat_id) or ''
+
     def lookup_name(self, chat_id, chat_jid=None, group=None):
         """Nome de verdade da conversa: o do grupo ou o da agenda de contatos (também para ids `@lid`, pelo número).
         Vazio quando ainda não se sabe; nunca devolve o número como nome."""
+        client = self.ready_client()
+        if client is None:
+            return self.known_name(chat_id)
         from neonize.utils import build_jid
 
         user, _, server = chat_id.partition('@')
@@ -581,11 +682,11 @@ class NeonizeBackend:
             chat_jid = build_jid(user, server)
         try:
             if group:
-                return self.client.get_group_info(chat_jid).GroupName.Name or ''
+                return client.get_group_info(chat_jid).GroupName.Name or ''
             targets = [chat_jid]
             if server == 'lid':
                 try:
-                    phone = self.client.get_pn_from_lid(chat_jid)
+                    phone = client.get_pn_from_lid(chat_jid)
                     if getattr(phone, 'User', ''):
                         targets.insert(0, phone)
                 except Exception:  # noqa: BLE001
@@ -594,7 +695,7 @@ class NeonizeBackend:
                 known = self.contacts.get(jid_text(target))
                 if known:
                     return known
-                contact = self.client.contact.get_contact(target)
+                contact = client.contact.get_contact(target)
                 name = contact_name(contact)
                 if name:
                     return name
@@ -607,13 +708,14 @@ class NeonizeBackend:
         if chat_id in self.phones:
             return self.phones[chat_id]
         user, _, server = chat_id.partition('@')
-        if server != 'lid' or self.client is None:
+        client = self.ready_client() if server == 'lid' else None
+        if client is None:
             return ''
         phone = ''
         try:
             from neonize.utils import build_jid
 
-            found = self.client.get_pn_from_lid(build_jid(user, server))
+            found = client.get_pn_from_lid(build_jid(user, server))
             digits = getattr(found, 'User', '') or ''
             phone = f'+{digits}' if digits.isdigit() else ''
         except Exception:  # noqa: BLE001
@@ -652,18 +754,19 @@ class NeonizeBackend:
 
     def photo(self, chat_id):
         """Foto de perfil da pessoa ou do grupo como data URL, ou `None` (sem foto, grande demais ou falha)."""
-        if self.client is None:
-            return None
         path = self._photo_file(chat_id)
         with self.photo_lock:
             found, photo = self._cached_photo(path)
         if found:
             return photo
+        client = self.ready_client()
+        if client is None:
+            return None
         try:
             from neonize.utils import build_jid
 
             user, _, server = chat_id.partition('@')
-            info = self.client.get_profile_picture(build_jid(user, server))
+            info = client.get_profile_picture(build_jid(user, server))
             url = getattr(info, 'URL', '') or ''
             photo = photo_data_url(self.fetch(url)) if url else None
         except Exception:  # noqa: BLE001 - falha (rede, privacidade): sem foto agora, tenta de novo depois
@@ -687,10 +790,11 @@ class NeonizeBackend:
 
     def refresh_names(self):
         """Dá nome às conversas que ainda aparecem só com o número: agenda de contatos e informações dos grupos."""
-        if self.client is None or self.bridge is None or not hasattr(self.bridge, 'unnamed_chats'):
+        client = self.ready_client()
+        if client is None or self.bridge is None or not hasattr(self.bridge, 'unnamed_chats'):
             return
         try:
-            for item in self.client.contact.get_all_contacts():
+            for item in client.contact.get_all_contacts():
                 name = contact_name(item.Info)
                 if name:
                     self.contacts[jid_text(item.JID)] = name
@@ -731,9 +835,10 @@ class NeonizeBackend:
         if getattr(source, 'IsGroup', False):
             sender = jid_text(source.Sender)
             author = self.contacts.get(sender) or None
-            if author is None and sender:
+            client = self.ready_client() if author is None and sender else None
+            if client is not None:
                 try:
-                    author = contact_name(self.client.contact.get_contact(source.Sender)) or None
+                    author = contact_name(client.contact.get_contact(source.Sender)) or None
                 except Exception:  # noqa: BLE001 - sem o nome, só "digitando…"
                     author = None
         return chat_id, state, author
