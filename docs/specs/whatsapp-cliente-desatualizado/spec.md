@@ -114,7 +114,8 @@ Prefixos: **SVC** = `services/whatsapp-bridge`, **M** = `apps/desktop/src/main`,
 - **Configurações › WhatsApp:** quatro estados novos no lugar do quadro em branco — atualizando os componentes; não foi
   possível atualizar; o WhatsApp recusou esta versão; o QR não chegou — e o erro do pedido de código. Passam por desenho e
   pelo seu ok antes do contrato de tela.
-- **Estado do WhatsApp** onde ele já aparece (a tela do WhatsApp e a barra): a frase da recusa por versão.
+- **Tela do WhatsApp:** o aviso de "não está conectado" passa a dizer a recusa por versão e leva para Atualizações. A barra
+  lateral não mostra estado do WhatsApp e não muda.
 
 Dá para montar a apresentação do cliente depois, com prints reais; pergunto antes de gerar.
 
