@@ -22,7 +22,7 @@ import type { AvisoTarefa } from '../shared/tarefas'
 import { lembretesFuturos } from '../shared/tarefas-logic'
 import type { AgentProfileId, AppSettings } from '../shared/settings-defaults'
 import type { TranscriptDocument } from '../shared/transcription'
-import { WHATSAPP_CHAT_ID_PATTERN, whatsappStateLabel, type WhatsAppMessage } from '../shared/whatsapp'
+import { WHATSAPP_CHAT_ID_PATTERN, whatsappStateSummary, type WhatsAppMessage } from '../shared/whatsapp'
 import { isBrowserUrl } from './accounts/oauth'
 import { createFileAgentsStore, type AgentsStore } from './agents/store'
 import { AGENTES_PRONTOS_VERSION, decidirInstalacao, estadoDaFaixa, fecharFaixa, gravarMarcador, iniciarAgentesProntos, lerMarcador, seedDaInstalacaoNova, semearAgentesProntos, temMarcador, type Instalacao } from './agents/semear'
@@ -125,6 +125,7 @@ import { acpOpener, processLauncher } from './acp/agent'
 import { bundledAdapterEntry, bundledAgent, installedAgent, type AcpAgentService } from './acp/entry'
 import { createAcpInstaller } from './acp/install'
 import { agentProfile, type AgentProfile } from './acp/profiles'
+import { criarSaidaComEspera } from './sair-esperando'
 import { applyOutput } from './schedules/outputs'
 import { createAgentRunner } from './schedules/runner'
 import { createAutomationsService, type AutomationNotice, type AutomationsService } from './schedules/service'
@@ -1376,6 +1377,8 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
     ...(smokeFixtures ? { requirements: smokeFixtures.whatsapp.requirements } : {}),
     pythonCandidates: PYTHON_CANDIDATES,
     exec: nodeExec,
+    // Contrato 255: o smoke não olha os processos do Mac (o serviço do app instalado pode estar rodando).
+    ...(smokeFixtures ? { listProcesses: () => Promise.resolve([]) } : {}),
     safeStorage: smokeFixtures ? memorySafeStorage() : safeStorage,
     baseEnv: process.env,
     // "Rascunho com o Claude": o motor do contrato 17, numa execução curta sem ferramenta nenhuma.
@@ -1762,7 +1765,7 @@ function createAppServices(userData: string, instalacao: Instalacao): AppService
       version: app.getVersion(),
       recording: recordingSessions.active() && recordingStartedAt !== null ? { startedAt: recordingStartedAt } : null,
       google: account.state === 'signed-in' && account.profile ? `conectada como ${account.profile.email}` : account.state === 'expired' ? 'sessão expirada (entrar de novo em Configurações › Contas)' : 'não conectada',
-      whatsapp: whatsappStateLabel(whatsapp.status()),
+      whatsapp: whatsappStateSummary(whatsapp.status()),
       email: emailStateLabel(email.accounts()),
       automationsPaused: status.paused ? (status.pauseReason === 'limit' ? 'pausadas pelo limite diário' : 'pausadas pela pessoa') : null,
       agents: agents.agents,
@@ -3734,38 +3737,46 @@ void app.whenReady().then(async () => {
     event.preventDefault()
     void confirmLeave(mainWindow)
   })
-  app.on('will-quit', () => {
-    services.calendar.dispose()
-    services.automations.dispose()
-    services.agentesAoVivo.dispose()
-    trayController?.dispose()
-    services.claude.dispose()
-    services.summary.dispose()
-    services.funnel.dispose()
-    services.analysis.dispose()
-    services.aiNotes.dispose()
-    services.whatsappInsights.dispose()
-    services.chat.dispose()
-    services.updates.dispose()
-    services.drive.dispose()
-    // Contrato 141: antes do WhatsApp, para nenhum envio do agente sair no meio da saída.
-    services.atendimentoService.dispose()
-    services.triagem.dispose()
-    void services.whatsapp.dispose()
-    // Contrato 156: o relógio do painel para e a chamada em curso é cancelada (nada dela é gravado).
-    stopEmailDashboard()
-    services.emailDashboard.dispose()
-    void services.email.dispose()
-    services.redes.dispose()
-    void services.meet.stop()
-    void services.micWatch.dispose()
-    // Contrato 62: os `.ics` temporários saem; o `lap-calendar` fecha.
-    void services.invites.dispose()
-    void services.macCalendar.dispose()
-    void services.navegador.close()
-    void services.navegadorMcp.close()
-    disposeWhatsAppBadge()
-  })
+  // Contrato 255: a saída espera o serviço do WhatsApp encerrar, até 4 s: o que sobra disputa a sessão com o da próxima vez.
+  app.on(
+    'will-quit',
+    criarSaidaComEspera({
+      prazoMs: 4_000,
+      encerrar: () => {
+        services.calendar.dispose()
+        services.automations.dispose()
+        services.agentesAoVivo.dispose()
+        trayController?.dispose()
+        services.claude.dispose()
+        services.summary.dispose()
+        services.funnel.dispose()
+        services.analysis.dispose()
+        services.aiNotes.dispose()
+        services.whatsappInsights.dispose()
+        services.chat.dispose()
+        services.updates.dispose()
+        services.drive.dispose()
+        // Contrato 141: antes do WhatsApp (o `esperar`, abaixo), para nenhum envio do agente sair no meio da saída.
+        services.atendimentoService.dispose()
+        services.triagem.dispose()
+        // Contrato 156: o relógio do painel para e a chamada em curso é cancelada (nada dela é gravado).
+        stopEmailDashboard()
+        services.emailDashboard.dispose()
+        void services.email.dispose()
+        services.redes.dispose()
+        void services.meet.stop()
+        void services.micWatch.dispose()
+        // Contrato 62: os `.ics` temporários saem; o `lap-calendar` fecha.
+        void services.invites.dispose()
+        void services.macCalendar.dispose()
+        void services.navegador.close()
+        void services.navegadorMcp.close()
+        disposeWhatsAppBadge()
+      },
+      esperar: () => services.whatsapp.dispose(),
+      sair: () => app.quit(),
+    }),
+  )
   installMenu()
   // Contrato 23: fechar a última janela deixa o app na barra de menus (sem Dock) ou sai; o ícone aparece já.
   const smokeAutomations = smokeFixtures?.automations

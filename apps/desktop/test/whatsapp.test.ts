@@ -8,7 +8,19 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { INVOKE_CHANNELS, PRELOAD_ONLY_EVENTS, RENDERER_EVENTS_WHEN_LOCKED, WHEN_LOCKED } from '../src/shared/ipc'
-import { mediaLabel, mediaSizeLabel, whatsappStateLabel, WHATSAPP_EXPORT_MESSAGES_MAX, type WhatsAppChat, type WhatsAppMessage } from '../src/shared/whatsapp'
+import {
+  mediaLabel,
+  mediaSizeLabel,
+  whatsappRefusalText,
+  whatsappStateLabel,
+  WHATSAPP_EXPORT_MESSAGES_MAX,
+  WHATSAPP_NO_QR_TEXT,
+  WHATSAPP_STATES,
+  WHATSAPP_UPDATE_FAILED_TEXT,
+  WHATSAPP_UPDATING_TEXT,
+  type WhatsAppChat,
+  type WhatsAppMessage,
+} from '../src/shared/whatsapp'
 import { chatScopeSchema } from '../src/main/chat/store'
 import { corpusIndexMarkdown } from '../src/main/chat/corpus'
 import { chatSystemPrompt } from '../src/main/claude-cli/chat'
@@ -870,5 +882,22 @@ describe('textos', () => {
     expect(mediaLabel({ kind: 'image', mime: 'image/jpeg', size: 122_880, name: null })).toBe('imagem · 120 KB')
     expect(mediaLabel({ kind: 'document', mime: null, size: 1_468_006, name: 'contrato.pdf' })).toBe('documento contrato.pdf · 1,4 MB')
     expect(mediaSizeLabel(null)).toBeNull()
+  })
+
+  it('o rótulo diz só o estado; a recusa por versão tem frase própria (contrato 255, CA18)', () => {
+    for (const state of WHATSAPP_STATES) {
+      const status = { state, me: null }
+      expect(whatsappStateLabel({ ...status, reason: 'outdated' } as typeof status)).toBe(whatsappStateLabel(status))
+      expect(whatsappRefusalText({ state })).toBeNull()
+    }
+    expect(whatsappStateLabel({ state: 'disconnected', me: null })).toBe('Desconectado')
+    expect(whatsappStateLabel({ state: 'stopped', me: null, busy: 'updating' })).toBe('Atualizando os componentes do WhatsApp…')
+    expect(whatsappStateLabel({ state: 'stopped', me: null, busy: 'starting' })).toBe('Parado')
+    expect(whatsappRefusalText({ state: 'pairing', reason: 'outdated' })).toBe('O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.')
+    expect(whatsappRefusalText({ state: 'disconnected', reason: 'outdated' })).toBe('O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.')
+    for (const state of ['connected', 'stopped', 'banned', 'not-installed', 'installing'] as const) expect(whatsappRefusalText({ state, reason: 'outdated' })).toBeNull()
+    expect(WHATSAPP_UPDATING_TEXT).toBe('Atualizando os componentes do WhatsApp…')
+    expect(WHATSAPP_UPDATE_FAILED_TEXT).toBe('Não foi possível atualizar os componentes do WhatsApp. Verifique a internet e tente de novo.')
+    expect(WHATSAPP_NO_QR_TEXT).toBe('O QR não chegou. Verifique a internet e tente de novo.')
   })
 })

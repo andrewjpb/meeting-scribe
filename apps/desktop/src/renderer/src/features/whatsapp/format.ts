@@ -1,5 +1,5 @@
 // Textos do WhatsApp na tela (contrato 24): erros, horários e a linha da última mensagem.
-import { mediaLabel, type WhatsAppChat, type WhatsAppError, type WhatsAppMessage } from '@shared/whatsapp'
+import { mediaLabel, WHATSAPP_UPDATE_FAILED_TEXT, type WhatsAppChat, type WhatsAppError, type WhatsAppMessage } from '@shared/whatsapp'
 
 export function whatsappErrorText(error: WhatsAppError | null): string | null {
   switch (error) {
@@ -17,6 +17,8 @@ export function whatsappErrorText(error: WhatsAppError | null): string | null {
       return 'O serviço do WhatsApp parou de responder. Clique em "Ligar".'
     case 'risk':
       return 'Marque "Entendo o risco e quero continuar" para seguir.'
+    case 'update-failed':
+      return WHATSAPP_UPDATE_FAILED_TEXT
     case null:
       return null
   }
