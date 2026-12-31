@@ -44,6 +44,11 @@ if ! node -e "
   exit 1
 fi
 
+# Contrato 254: a idade da biblioteca do WhatsApp só avisa, nunca impede a versão. Sai de novo no fim, porque aqui some no
+# meio da saída dos gates.
+AVISO_BIBLIOTECA="$(node "$DESKTOP/scripts/idade-biblioteca.mjs" || true)"
+if [[ -n "$AVISO_BIBLIOTECA" ]]; then echo "$AVISO_BIBLIOTECA" >&2; fi
+
 bash "$DESKTOP/scripts/gates.sh"
 
 # Daqui em diante, uma falha desfaz o que der: a versão volta no package.json; com o commit já feito e
@@ -105,3 +110,4 @@ echo "versão $VERSAO pronta: commit e tag v$VERSAO locais. Revise $NOTAS e rode
 echo
 echo "  git push origin main v$VERSAO"
 echo "  cd $DESKTOP && gh release create v$VERSAO dist/*.dmg dist/*.sha256 --title \"LAP Reuniões $VERSAO\" --notes-file dist/notas-v$VERSAO.md"
+if [[ -n "$AVISO_BIBLIOTECA" ]]; then echo "$AVISO_BIBLIOTECA" >&2; fi

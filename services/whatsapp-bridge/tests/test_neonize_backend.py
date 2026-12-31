@@ -1,11 +1,15 @@
 # O cliente do neonize com o módulo `neonize` substituído: nenhum neonize instalado, nenhuma rede.
+import logging
 import os
 import sys
+import threading
+import time
 import types
 
 import pytest
 
 import backend_neonize
+import server
 from backend_neonize import NeonizeBackend, media_of
 
 
@@ -69,7 +73,7 @@ class FakeClient:
         return Obj(get_contact=lambda chat: Obj(FullName='Ana Souza', PushName='Ana'))
 
 
-EVENTS = ['ChatPresenceEv', 'ConnectedEv', 'ConnectFailureEv', 'DisconnectedEv', 'HistorySyncEv', 'LoggedOutEv', 'MessageEv', 'PairStatusEv', 'TemporaryBanEv']
+EVENTS = ['ChatPresenceEv', 'ClientOutdatedEv', 'ConnectedEv', 'ConnectFailureEv', 'DisconnectedEv', 'HistorySyncEv', 'LoggedOutEv', 'MessageEv', 'PairStatusEv', 'TemporaryBanEv']
 
 
 @pytest.fixture()
@@ -93,6 +97,10 @@ class RecordingBridge:
         self.states = []
         self.qrs = []
         self.messages = []
+        self.refused = []
+
+    def on_refused(self, reason):
+        self.refused.append(reason)
 
     def on_state(self, state, me=None):
         self.states.append((state, me))
@@ -113,6 +121,11 @@ def started(tmp_path):
     backend.start(bridge)
     backend.thread.join(1)
     return backend, bridge, FakeClient.instances[-1]
+
+
+def connect(client):
+    """Contrato 253: a conta conectada; só depois disso o backend consulta a biblioteca."""
+    client.handlers['ConnectedEv'](client, Obj())
 
 
 def test_start_registers_events_and_connects_in_background(fake_neonize, tmp_path):
@@ -140,6 +153,7 @@ def test_ban_and_failures(fake_neonize, tmp_path):
 
 def test_message_event_becomes_a_message(fake_neonize, tmp_path):
     _, bridge, client = started(tmp_path)
+    connect(client)
     source = Obj(Chat=jid('120363000000000001', 'g.us'), Sender=jid('5511922220000', 's.whatsapp.net'), IsFromMe=False, IsGroup=True)
     info = Obj(MessageSource=source, ID='ABC1', Pushname='Bruno', Timestamp=1_763_300_000)
     image = Obj(caption='Quadro', mimetype='image/jpeg', fileLength=122_880)
@@ -241,6 +255,7 @@ def test_refresh_names_uses_the_address_book_and_groups(fake_neonize, tmp_path):
     bridge = BatchBridge()
     backend = NeonizeBackend(str(tmp_path))
     backend.start(bridge)
+    connect(FakeClient.instances[-1])
     bridge.unnamed = [('5511933330000@s.whatsapp.net', 'person'), ('120363000000000001@g.us', 'group')]
     backend.refresh_names()
     assert bridge.names == {'5511933330000@s.whatsapp.net': 'Ana Souza', '120363000000000001@g.us': 'Grupo do projeto'}
@@ -250,6 +265,7 @@ def test_refresh_names_uses_the_address_book_and_groups(fake_neonize, tmp_path):
 def test_phone_of_a_lid_chat_comes_from_get_pn_from_lid(fake_neonize, tmp_path):
     # Contrato 25: o cartão do Assistente mostra o número da conversa `@lid` quando o WhatsApp o dá.
     backend, _bridge, client = started(tmp_path)
+    connect(client)
     client.get_pn_from_lid = lambda lid: jid('5511944440000', 's.whatsapp.net') if lid.User == '123' else jid('', '')
     assert backend.phone_for('123@lid') == '+5511944440000'
     assert backend.phone_for('999@lid') == ''
@@ -263,6 +279,7 @@ PNG = b'\x89PNG\r\n\x1a\n' + b'\x00' * 40
 def test_photo_comes_from_get_profile_picture_and_is_cached_for_7_days(fake_neonize, tmp_path):
     # Contrato 32: a foto de perfil pelo neonize, só de https em *.whatsapp.net, guardada em `photos/` por 7 dias.
     backend, _bridge, client = started(tmp_path)
+    connect(client)
     asked = []
     client.get_profile_picture = lambda target: asked.append((target.User, target.Server)) or Obj(URL='https://pps.whatsapp.net/v/foto.jpg')
     fetched = []
@@ -286,6 +303,7 @@ def test_photo_comes_from_get_profile_picture_and_is_cached_for_7_days(fake_neon
 
 def test_photo_without_picture_too_big_or_failing_is_none(fake_neonize, tmp_path):
     backend, _bridge, client = started(tmp_path)
+    connect(client)
     backend.clock = lambda: 5_000_000.0
     client.get_profile_picture = lambda target: Obj(URL='')
     assert backend.photo('5511922220000@s.whatsapp.net') is None
@@ -762,7 +780,7 @@ def test_send_reaction_and_presence(fake_proto, tmp_path):
 
 
 def test_mark_read_sends_the_read_receipt_with_the_chat_as_sender(fake_proto, tmp_path):
-    # Contrato 203: `client.mark_read(*ids, chat=, sender=, receipt=ReceiptType.READ)` do neonize 0.10.0.
+    # Contrato 203: `client.mark_read(*ids, chat=, sender=, receipt=ReceiptType.READ)` do neonize 0.15.0.
     backend, _bridge, client = started(tmp_path)
     calls = []
     client.mark_read = lambda *ids, chat, sender, receipt: calls.append((ids, f'{chat.User}@{chat.Server}', f'{sender.User}@{sender.Server}', receipt))
@@ -808,3 +826,274 @@ def test_start_puts_the_neonize_logs_in_warning_and_pair_status_holds_the_restar
     client.handlers['PairStatusEv'](client, Obj(Error='falhou'))
     assert statuses == [True, False] and bridge.states[-1] == ('pairing', None)
     assert backend_neonize.STOP_JOIN_S <= 1.5
+
+
+class AskedClient(FakeClient):
+    """Contrato 253: anota cada consulta à biblioteca (na 0.15.0, sem conta, elas derrubam o processo)."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.asked = []
+
+    def ask(self, name, answer):
+        self.asked.append(name)
+        return answer
+
+    def get_group_info(self, chat):
+        return self.ask('get_group_info', Obj(GroupName=Obj(Name='Grupo do projeto')))
+
+    def get_pn_from_lid(self, lid):
+        return self.ask('get_pn_from_lid', jid('5511944440000', 's.whatsapp.net'))
+
+    def get_profile_picture(self, chat):
+        return self.ask('get_profile_picture', Obj(URL=''))
+
+    @property
+    def contact(self):
+        return Obj(
+            get_contact=lambda chat: self.ask('get_contact', Obj(FullName='Ana Souza')),
+            get_all_contacts=lambda: self.ask('get_all_contacts', []),
+        )
+
+
+PERSON = '5511933330000@s.whatsapp.net'
+GROUP = '120363000000000001@g.us'
+GROUP_TYPING = Obj(MessageSource=Obj(Chat=jid('120363000000000001', 'g.us'), Sender=jid('5511922220000', 's.whatsapp.net'), IsFromMe=False, IsGroup=True), State=1)
+
+
+@pytest.fixture()
+def asking(fake_neonize, monkeypatch, tmp_path):
+    monkeypatch.setattr(sys.modules['neonize.client'], 'NewClient', AskedClient)
+    bridge = BatchBridge()
+    bridge.unnamed = [(PERSON, 'person')]
+    backend = NeonizeBackend(str(tmp_path))
+    backend.start(bridge)
+    yield backend, bridge, FakeClient.instances[-1]
+    backend.stop()
+
+
+def ask_everything(backend):
+    """Todas as consultas da guarda, na ordem: número, nome (pessoa, `@lid` e grupo), nomes, foto e quem digita."""
+    backend.phones.clear()
+    answers = (backend.phone_for('123@lid'), backend.lookup_name(PERSON), backend.lookup_name('123@lid'), backend.lookup_name(GROUP), backend.refresh_names(), backend.photo(PERSON))
+    return answers + (backend.presence_from_event(GROUP_TYPING),)
+
+
+NOTHING = ('', '', '', '', None, None, (GROUP, 'composing', None))
+
+
+@pytest.fixture()
+def refused_log():
+    """O logger por onde o whatsmeow diz que a versão foi recusada; nada sobra nele depois do teste."""
+    logger = logging.getLogger('whatsmeow.Client')
+    before = list(logger.handlers)
+    yield logger
+    logger.handlers = before
+
+
+REFUSAL = 'Client outdated (405) connect failure (client version: 2.3000.1)'
+
+
+def test_refused_version_in_the_log_becomes_the_reason(fake_neonize, refused_log, tmp_path):
+    # Contrato 253, CA1: sem conta pareada, a recusa só chega pelo logger.
+    backend, bridge, _client = started(tmp_path)
+    refused_log.error(REFUSAL)
+    assert bridge.refused == ['outdated']
+    # Com argumentos, como o neonize também pode mandar.
+    refused_log.error('Client outdated (%d) connect failure', 405)
+    assert bridge.refused == ['outdated', 'outdated']
+    backend.stop()
+    refused_log.error(REFUSAL)
+    assert len(bridge.refused) == 2
+
+
+def test_other_errors_and_warnings_are_not_a_refusal(fake_neonize, refused_log, tmp_path):
+    # Contrato 253, CA2.
+    backend, bridge, _client = started(tmp_path)
+    refused_log.error('Failed to read frame')
+    refused_log.warning(REFUSAL)
+    # Registro mal formado: nem recusa, nem erro para quem chamou.
+    backend.refused_handler.emit(logging.LogRecord('whatsmeow.Client', logging.ERROR, '', 0, 'Client outdated %d', ('x',), None))
+    assert bridge.refused == []
+    backend.stop()
+
+
+def test_refusal_handler_does_not_pile_up_with_restarts(fake_neonize, refused_log, tmp_path):
+    # Contrato 253, CA3.
+    backend, bridge, _client = started(tmp_path)
+    for _ in range(3):
+        backend.restart()
+    refused_log.error(REFUSAL)
+    assert bridge.refused == ['outdated']
+    backend.stop()
+
+
+@pytest.mark.parametrize(
+    ('event', 'body', 'state', 'refused'),
+    [
+        ('ClientOutdatedEv', {}, 'disconnected', ['outdated']),
+        ('ConnectFailureEv', {'Reason': 405}, 'disconnected', ['outdated']),
+        ('ConnectFailureEv', {'Reason': 402}, 'banned', []),
+        ('ConnectFailureEv', {'Reason': 401}, 'disconnected', []),
+    ],
+)
+def test_outdated_events_with_an_account(fake_neonize, tmp_path, event, body, state, refused):
+    # Contrato 253, CA4.
+    backend, bridge, client = started(tmp_path)
+    client.handlers[event](client, Obj(**body))
+    assert bridge.states[-1] == (state, None) and bridge.refused == refused
+    backend.stop()
+
+
+def test_without_an_account_nothing_asks_the_library(asking, tmp_path):
+    # Contrato 253, CA13: e o "sem foto" de quem não perguntou não fica guardado.
+    backend, _bridge, client = asking
+    assert backend.ready is False
+    assert ask_everything(backend) == NOTHING
+    assert client.asked == [] and not (tmp_path / 'photos').exists()
+
+
+ASKED = {'get_pn_from_lid', 'get_contact', 'get_group_info', 'get_all_contacts', 'get_profile_picture'}
+
+
+@pytest.mark.parametrize('ending', ['DisconnectedEv', 'LoggedOutEv', 'TemporaryBanEv', 'ConnectFailureEv', 'ClientOutdatedEv', 'logout', 'stop', 'restart'])
+def test_the_library_is_asked_only_while_connected(asking, ending):
+    # Contrato 253, CA14.
+    backend, bridge, client = asking
+    connect(client)
+    assert ask_everything(backend) == ('+5511944440000', 'Ana Souza', 'Ana Souza', 'Grupo do projeto', None, None, (GROUP, 'composing', 'Ana Souza'))
+    assert set(client.asked) == ASKED and bridge.names == {PERSON: 'Ana Souza'}
+    client.asked.clear()
+    if ending.endswith('Ev'):
+        client.handlers[ending](client, Obj(Reason=401))
+    else:
+        getattr(backend, ending)()
+    # Outra pessoa na foto: a de antes ficou guardada em disco.
+    assert ask_everything(backend) == NOTHING and backend.photo('5511955550000@s.whatsapp.net') is None
+    assert all(instance.asked == [] for instance in FakeClient.instances)
+
+
+def test_a_late_connected_from_the_old_client_does_not_turn_the_mark_on(asking):
+    # Contrato 253, CA15: nem depois da troca, nem com o antigo parado e o novo ainda por nascer.
+    backend, _bridge, old = asking
+    old.stop = lambda: connect(old)
+    backend.restart()
+    assert backend.ready is False
+    connect(old)
+    assert backend.ready is False
+    connect(FakeClient.instances[-1])
+    assert backend.ready is True
+
+
+def test_what_is_in_memory_or_on_disk_still_answers_without_an_account(asking):
+    # Contrato 253, CA16: o número, o nome da agenda (também pelo número da `@lid`) e a foto guardada.
+    backend, _bridge, client = asking
+    backend.phones['123@lid'] = '+5511944440000'
+    backend.contacts['5511944440000@s.whatsapp.net'] = 'Bia'
+    backend._save_photo(backend._photo_file(PERSON), 'data:image/png;base64,AAAA')
+    assert backend.phone_for('123@lid') == '+5511944440000'
+    assert backend.lookup_name('123@lid') == 'Bia' and backend.lookup_name('5511944440000@s.whatsapp.net') == 'Bia'
+    assert backend.photo(PERSON) == 'data:image/png;base64,AAAA'
+    assert client.asked == []
+
+
+def test_two_restarts_at_once_run_one_after_the_other(asking, monkeypatch):
+    # Contrato 253, CA17.
+    backend, _bridge, _client = asking
+    backend.thread.join(1)
+    steps = []
+    stop, start = backend.stop, backend.start
+
+    def slow_stop():
+        steps.append('stop')
+        time.sleep(0.2)
+        stop()
+
+    def noted_start(bridge):
+        start(bridge)
+        backend.thread.join(1)
+        steps.append('start')
+
+    monkeypatch.setattr(backend, 'stop', slow_stop)
+    monkeypatch.setattr(backend, 'start', noted_start)
+    threads = [threading.Thread(target=backend.restart) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert steps == ['stop', 'start', 'stop', 'start']
+    assert len(FakeClient.instances) == 3
+    assert [instance for instance in FakeClient.instances if instance.connected] == [backend.client]
+
+
+def test_a_stuck_question_does_not_hold_the_restart(asking):
+    # Contrato 253, CA18.
+    backend, _bridge, client = asking
+    connect(client)
+    inside, release = threading.Event(), threading.Event()
+
+    def stuck(_lid):
+        inside.set()
+        release.wait(30)
+        return jid('', '')
+
+    client.get_pn_from_lid = stuck
+    asker = threading.Thread(target=backend.phone_for, args=('123@lid',), daemon=True)
+    asker.start()
+    try:
+        assert inside.wait(5)
+        began = time.monotonic()
+        backend.restart()
+        assert time.monotonic() - began < 3
+        assert asker.is_alive() and backend.client is not client
+    finally:
+        release.set()
+        asker.join(5)
+
+
+def restarted_with_a_real_bridge(tmp_path):
+    """`(bridge, eventos publicados, cliente antigo, cliente novo)` depois de um `restart`, com o `Bridge` de verdade."""
+    bridge = server.Bridge(str(tmp_path), NeonizeBackend(str(tmp_path)))
+    bridge.backend.start(bridge)
+    old = FakeClient.instances[-1]
+    bridge.backend.restart()
+    new = FakeClient.instances[-1]
+    new.get_me = lambda: new.ask('get_me', Obj(JID=jid('5511900000000', 's.whatsapp.net'), PushName='Andrea'))
+    return bridge, bridge.subscribe(), old, new
+
+
+def test_a_late_connected_from_the_old_client_is_ignored_entirely(asking, tmp_path):
+    # Contrato 253, CA23.
+    bridge, published, old, new = restarted_with_a_real_bridge(tmp_path)
+    try:
+        bridge.on_refused('outdated')
+        published.get_nowait()
+        before = bridge.health()
+        connect(old)
+        assert bridge.health() == before and before['state'] == 'pairing' and before['reason'] == 'outdated'
+        assert new.asked == [] and bridge.backend.ready is False
+        assert published.empty() and not any(timer.is_alive() for timer in bridge.backend.timers)
+    finally:
+        bridge.backend.stop()
+        bridge.store.close()
+
+
+@pytest.mark.parametrize(
+    ('ending', 'body'),
+    [('DisconnectedEv', {}), ('LoggedOutEv', {}), ('TemporaryBanEv', {}), ('ConnectFailureEv', {'Reason': 401}), ('ConnectFailureEv', {'Reason': 405}), ('ClientOutdatedEv', {})],
+)
+def test_a_late_ending_from_the_old_client_does_not_touch_the_new_one(asking, tmp_path, ending, body):
+    # Contrato 253, CA24.
+    bridge, published, old, new = restarted_with_a_real_bridge(tmp_path)
+    try:
+        connect(new)
+        assert published.get_nowait()[1]['state'] == 'connected'
+        before = bridge.health()
+        old.handlers[ending](old, Obj(**body))
+        assert bridge.backend.ready is True and bridge.health() == before and published.empty()
+        # O mesmo evento do cliente atual continua valendo.
+        new.handlers[ending](new, Obj(**body))
+        assert bridge.backend.ready is False and bridge.health()['state'] in ('disconnected', 'banned')
+    finally:
+        bridge.backend.stop()
+        bridge.store.close()

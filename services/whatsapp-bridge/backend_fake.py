@@ -32,6 +32,9 @@
 # próximo `send_text` para aquela conversa, depois do eco do envio (uma vez só; envio para outra conversa não dispara;
 # armar de novo troca a armada). Ao disparar, desarma, e a linha do tempo ganha `{kind: 'incoming', chatId, id}` depois
 # do `sent`: é o "a pessoa escreve no meio da resposta" do smoke sem depender de tempo.
+# Contrato 253: `POST /_fake/outdated {on}` faz o papel do WhatsApp recusando a versão (sem QR até desligar; desligada, volta o
+# QR ou a conexão). `POST /_fake/no-qr {on}` some com o QR sem motivo nenhum, e o `restart` também não traz outro até desligar.
+# `POST /_fake/pair-fail {on}` faz o pareamento por número falhar até desligar.
 import base64
 import math
 import os
@@ -237,6 +240,10 @@ class FakeBackend:
         self.restarts = 0
         # Contrato 220: a mensagem armada (`{chatId, text}`) ou `None`.
         self.armed = None
+        # Contrato 253: o que está ligado pelas rotas `outdated`, `no-qr` e `pair-fail`.
+        self.outdated = False
+        self.no_qr = False
+        self.pair_fail = False
 
     def _qr(self):
         return FAKE_QR if self.restarts == 0 else FAKE_QR.replace('smoke-qr-falso', f'smoke-qr-n{self.restarts:04d}', 1)
@@ -253,10 +260,17 @@ class FakeBackend:
         session.execute('CREATE TABLE IF NOT EXISTS sessao (id INTEGER PRIMARY KEY)')
         session.commit()
         self.session = session
-        if self._paired():
-            bridge.on_state('connected', dict(FAKE_ME))
+        if self.outdated or (self.no_qr and not self._paired()):
+            bridge.on_state('pairing')
         else:
-            bridge.on_qr(self._qr())
+            self._resume()
+
+    def _resume(self):
+        """Com conta, conecta; sem conta, entrega um QR."""
+        if self._paired():
+            self.bridge.on_state('connected', dict(FAKE_ME))
+        else:
+            self.bridge.on_qr(self._qr())
 
     def stop(self):
         session = getattr(self, 'session', None)
@@ -270,6 +284,8 @@ class FakeBackend:
         self.start(bridge)
 
     def pair_phone(self, phone):
+        if self.pair_fail:
+            raise RuntimeError('pareamento falso recusado')
         return FAKE_PAIR_CODE
 
     def logout(self):
@@ -420,6 +436,25 @@ class FakeBackend:
                 return {'timeline': list(self.timeline)}
         if action in ('scanned', 'pair-error'):
             self.bridge.on_pair_status(action == 'scanned')
+            return {'ok': True}
+        if action == 'outdated':
+            self.outdated = body.get('on') is True
+            if self.outdated:
+                self.bridge.on_refused('outdated')
+            else:
+                self._resume()
+            return {'ok': True}
+        if action == 'no-qr':
+            self.no_qr = body.get('on') is True
+            if not self.no_qr:
+                self._resume()
+            elif not self._paired():
+                with self.bridge.lock:
+                    self.bridge.qr = None
+                self.bridge.on_state('pairing')
+            return {'ok': True}
+        if action == 'pair-fail':
+            self.pair_fail = body.get('on') is True
             return {'ok': True}
         if action == 'ban':
             self.bridge.on_state('banned')

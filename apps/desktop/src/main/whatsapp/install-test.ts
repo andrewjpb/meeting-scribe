@@ -31,7 +31,7 @@ export async function runInstallTest(bridgeSource: string): Promise<number> {
     const copied = join(root, WHATSAPP_PATHS.bridge, 'requirements.txt')
     const bundled = readFileSync(join(bridgeSource, 'requirements.txt'), 'utf8')
     const copiedText = readFileSync(copied, 'utf8')
-    report['copiedEqualsBundled'] = copiedText === bundled && bundled.includes('neonize==0.10.0')
+    report['copiedEqualsBundled'] = copiedText === bundled && bundled.includes('neonize==0.15.0')
     // O `pip` lê a cópia: sem rede e sem os pacotes no índice falso, ele para no primeiro pacote da lista (prova de
     // que leu o arquivo); o caminho de dentro do `app.asar` ele nem abre.
     const pip = (requirements: string) =>
@@ -40,7 +40,7 @@ export async function runInstallTest(bridgeSource: string): Promise<number> {
     const fromAsar = await pip(join(bridgeSource, 'requirements.txt'))
     const copyErr = fromCopy.ok ? '' : fromCopy.stderr
     const asarErr = fromAsar.ok ? '' : fromAsar.stderr
-    report['pipReadsCopy'] = !fromCopy.ok && /anyio==4\.16\.0|No matching distribution/i.test(copyErr) && !/Could not open requirements file/i.test(copyErr)
+    report['pipReadsCopy'] = !fromCopy.ok && /anyio==4\.17\.0|No matching distribution/i.test(copyErr) && !/Could not open requirements file/i.test(copyErr)
     report['pipCannotReadAsar'] = !fromAsar.ok && /Could not open requirements file/i.test(asarErr)
     const ok = installed.ok && report['copiedEqualsBundled'] === true && report['pipReadsCopy'] === true
     report['ok'] = ok
