@@ -52,7 +52,7 @@ import { catalogoParaPrompt } from '../src/shared/boards-catalogo'
 import { isMediaFile, mediaFileName } from '../src/main/chat/media-files'
 import type { Chat, ChatEvent } from '../src/shared/chat'
 import { TRANSCRIPT_VERSION } from '../src/shared/transcription'
-import { WHATSAPP_CHAT_ID_PATTERN, type WhatsAppChat, type WhatsAppMessage } from '../src/shared/whatsapp'
+import { WHATSAPP_CHAT_ID_PATTERN, whatsappStateSummary, type WhatsAppChat, type WhatsAppMessage } from '../src/shared/whatsapp'
 
 const SP = 'America/Sao_Paulo'
 const ANA = '5511911110000@s.whatsapp.net'
@@ -394,6 +394,18 @@ describe('lembrete nas Automações: tarefa "uma vez" sem agente', () => {
 })
 
 describe('fontes do app (CA2)', () => {
+  it('o ESTADO.md diz a recusa do WhatsApp por versão (contrato 255, CA29)', () => {
+    const linhas = (status: Parameters<typeof whatsappStateSummary>[0]): string[] =>
+      stateMarkdown({ now: NOW, timeZone: SP, version: '0.35.1', recording: null, google: 'não conectada', whatsapp: whatsappStateSummary(status), automationsPaused: null, agents: [], tasks: [] }).split('\n')
+    expect(linhas({ state: 'disconnected', me: null, reason: 'outdated' })).toContain('- WhatsApp: Desconectado. O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.')
+    expect(linhas({ state: 'pairing', me: null, reason: 'outdated' })).toContain('- WhatsApp: Aguardando pareamento. O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.')
+    expect(linhas({ state: 'disconnected', me: null })).toContain('- WhatsApp: Desconectado')
+    const index = readFileSync(join(__dirname, '../src/main/index.ts'), 'utf8')
+    const estado = index.slice(index.indexOf('const assistantState = '), index.indexOf('createRedesAssistant({'))
+    expect(estado).toContain('whatsapp: whatsappStateSummary(whatsapp.status()),')
+    expect(index).not.toContain('whatsappStateLabel')
+  })
+
   it('estado, guia e automações em Markdown, sem segredo; WhatsApp recente com "pendente de resposta"', async () => {
     const state = stateMarkdown({
       now: NOW,

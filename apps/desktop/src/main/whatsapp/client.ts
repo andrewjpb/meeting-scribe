@@ -25,6 +25,7 @@ import { z } from 'zod'
 import {
   WHATSAPP_MEDIA_MAX,
   WHATSAPP_MESSAGE_ID_PATTERN,
+  WHATSAPP_REASONS,
   WHATSAPP_REPLY_PREVIEW_MAX,
   WHATSAPP_SERVICE_STATES,
   WHATSAPP_CHAT_ID_PATTERN,
@@ -34,6 +35,7 @@ import {
   type WhatsAppPresence,
   type WhatsAppReaction,
   type WhatsAppReactionEmoji,
+  type WhatsAppReason,
   type WhatsAppSearchHit,
   type WhatsAppServiceState,
 } from '../../shared/whatsapp'
@@ -54,6 +56,8 @@ export const SEND_MEDIA_TIMEOUT_MS = 300_000
 const MEDIA_MIME = /^(?:audio|image|video|application|text)\/[\w.+-]{1,100}(?:; ?[\w.+-]{1,40}=[\w.+"-]{1,40}){0,3}$/
 
 const meSchema: z.ZodType<WhatsAppMe> = z.object({ name: z.string().max(200), phone: z.string().max(40) })
+/** Contrato 255: o motivo da recusa; ausente sem recusa, e um motivo desconhecido conta como ausente. */
+const reasonSchema = z.enum(WHATSAPP_REASONS).optional().catch(undefined)
 export const healthSchema = z.object({
   version: z.string().max(40),
   state: z.enum(WHATSAPP_SERVICE_STATES),
@@ -61,6 +65,7 @@ export const healthSchema = z.object({
   /** Com o token: o id da instalação e o PID do serviço. */
   id: z.string().max(64).optional(),
   pid: z.number().int().positive().optional(),
+  reason: reasonSchema,
 })
 const mediaSchema = z.object({
   kind: z.enum(['text', 'image', 'video', 'audio', 'document', 'sticker', 'other']),
@@ -102,7 +107,7 @@ const chatSchema = z.object({
     .regex(/^\+\d{6,15}$/)
     .optional(),
 })
-const pairSchema = z.object({ state: z.enum(WHATSAPP_SERVICE_STATES), qr: z.string().max(4000).nullable(), code: z.string().max(40).nullable() })
+const pairSchema = z.object({ state: z.enum(WHATSAPP_SERVICE_STATES), qr: z.string().max(4000).nullable(), code: z.string().max(40).nullable(), reason: reasonSchema })
 const chatsSchema = z.object({ chats: z.array(chatSchema).max(5000) })
 const messagesSchema = z.object({ messages: z.array(messageSchema).max(1000) })
 const searchSchema = z.object({ messages: z.array(messageSchema.extend({ chatName: z.string().max(200) })).max(1000) })
@@ -125,6 +130,8 @@ export class WhatsAppServiceError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** Contrato 255: o motivo da recusa do WhatsApp, quando o serviço diz. */
+    readonly reason?: WhatsAppReason | undefined,
   ) {
     super(`serviço do WhatsApp respondeu ${status} (${code})`)
   }
@@ -143,7 +150,7 @@ export type BridgeEvent =
 export interface BridgeClient {
   readonly port: number
   health(): Promise<WhatsAppHealth>
-  pair(phone?: string): Promise<{ state: WhatsAppServiceState; qr: string | null; code: string | null }>
+  pair(phone?: string): Promise<{ state: WhatsAppServiceState; qr: string | null; code: string | null; reason?: WhatsAppReason | undefined }>
   logout(): Promise<WhatsAppHealth>
   chats(): Promise<WhatsAppChat[]>
   /** Com `before` e `beforeId`, o cursor (hora, id): as do mesmo milissegundo com id menor também vêm. */
@@ -255,7 +262,8 @@ export function createBridgeClient(port: number, token: string): BridgeClient {
             }
             if ((res.statusCode ?? 0) !== 200) {
               const code = typeof parsed === 'object' && parsed !== null && typeof (parsed as { error?: unknown }).error === 'string' ? (parsed as { error: string }).error : 'http'
-              reject(new WhatsAppServiceError(res.statusCode ?? 0, code.slice(0, 40)))
+              const reason = typeof parsed === 'object' && parsed !== null ? reasonSchema.parse((parsed as { reason?: unknown }).reason) : undefined
+              reject(new WhatsAppServiceError(res.statusCode ?? 0, code.slice(0, 40), reason))
               return
             }
             const checked = schema.safeParse(parsed)

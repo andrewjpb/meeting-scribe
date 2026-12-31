@@ -33,6 +33,10 @@
 // Contrato 149: as ferramentas de mídia do Assistente leem daqui o recorte da pergunta (`exportedMedia`: a mídia de uma
 // conversa exportada para aquela pasta) e transcrevem por `assistantTranscribe`, que aceita também a fala de um vídeo e
 // guarda o texto como o "Transcrever" da tela; `media()` e `transcribe()` da tela não mudam.
+//
+// Contrato 255: a cada vez que o serviço vai subir, os que sobraram desta instalação são encerrados e, se a lista de pacotes
+// do app mudou, o ambiente Python é refeito (`busy: 'updating'`), sem clique e sem tocar em `session/`. O motivo da recusa do
+// WhatsApp (`reason`) vem do serviço e chega às janelas pelo estado.
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -64,6 +68,7 @@ import {
   type WhatsAppPresence,
   type WhatsAppReactResult,
   type WhatsAppReaction,
+  type WhatsAppReason,
   type WhatsAppSearchHit,
   type WhatsAppSendResult,
   type WhatsAppStatus,
@@ -73,8 +78,8 @@ import { createBridgeClient, probeInstance, WhatsAppServiceError, type BridgeCli
 import { ASSISTANT_MEDIA_AUDIO_DOWNLOADED_BYTES_MAX } from '../../shared/assistant'
 import { dayLines, exportChats, exportedMedia, exportRecentWith, recentMessages, savedTranscripts, type ExportCache, type ExportedChatMedia } from './export'
 import { draftInput } from './draft'
-import { copyBridge, installBridge, isInstalled, removeBridge, WHATSAPP_PATHS, type Exec, type PackageIndex } from './install'
-import { killBridgePid, startBridge, type BridgeBackend, type BridgeProcess, type SpawnBridge } from './process'
+import { copyBridge, installBridge, isInstalled, needsRefresh, recoverVenv, refreshVenv, removeBridge, WHATSAPP_PATHS, type Exec, type InstallDeps, type PackageIndex } from './install'
+import { killBridgePid, listBridgePids, startBridge, type BridgeBackend, type BridgeProcess, type SpawnBridge } from './process'
 import { createSendGuard, type AgentSendProof, type SendGuard } from './send-guard'
 import { checkAttachment, WHATSAPP_ATTACH_MIMES, WHATSAPP_ATTACH_NAME_MAX, type WhatsAppSendMediaResult } from '../../shared/whatsapp-attach'
 import { clipTranscript, createTranscriptsCache } from './transcripts'
@@ -138,6 +143,8 @@ export interface WhatsAppServiceDeps {
   pythonCandidates: readonly string[]
   exec: Exec
   spawn?: SpawnBridge
+  /** Contrato 255: os PIDs dos serviços desta instalação já rodando; sem ela, o `ps` (`listBridgePids`). */
+  listProcesses?: () => Promise<number[]>
   safeStorage: SafeStorageLike
   baseEnv: NodeJS.ProcessEnv
   /** Rascunho pelo motor do contrato 17 (só leitura, sem ferramentas). */
@@ -182,7 +189,7 @@ export interface WhatsAppService {
   start(): Promise<WhatsAppStatus>
   stop(): Promise<WhatsAppStatus>
   /** QR em texto (ou código por número); só depois da tela de risco deste pareamento. */
-  pair(request: unknown): Promise<WhatsAppPairing | { error: WhatsAppError }>
+  pair(request: unknown): Promise<WhatsAppPairing | { error: WhatsAppError; reason?: WhatsAppReason | undefined }>
   /** Saiu da tela do QR: a aceitação deste pareamento acaba. */
   cancelPair(): void
   logout(): Promise<WhatsAppStatus>
@@ -323,6 +330,10 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
   /** Aceitações ainda não usadas, por propósito. */
   const pendingRisk: Record<'install' | 'pair', number | null> = { install: null, pair: null }
   let disposed = false
+  /** Contrato 255: o serviço subindo agora, para o `dispose` esperar ele ser parado. */
+  let launching: Promise<void> | null = null
+  /** Contrato 255: a limpeza da abertura (`recoverVenv`); nada mexe no ambiente antes de ela terminar. */
+  let recovering: Promise<void> = Promise.resolve()
   /** Conversas já confirmadas nesta execução não pedem confirmação de novo (o renderer guarda). */
   let chatNames = new Map<string, string>()
   /** Contrato 32: fotos de perfil (até quando valem) e os pedidos em curso. */
@@ -355,12 +366,39 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
   let generation = 0
 
   const root = (name: string): string => join(deps.root, name)
+  const serverPath = root(join(WHATSAPP_PATHS.bridge, 'server.py'))
+
+  const installDeps = (): InstallDeps => ({
+    root: deps.root,
+    exec: deps.exec,
+    pythonCandidates: deps.pythonCandidates,
+    bridgeSource: deps.bridgeSource,
+    bridgeFiles: deps.bridgeFiles,
+    ...(deps.requirements ? { requirements: deps.requirements } : {}),
+    index: deps.index,
+    baseEnv: deps.baseEnv,
+    onProgress: (line) => {
+      progress = line
+      announce()
+    },
+    ...(deps.log ? { log: deps.log } : {}),
+  })
 
   function status(): WhatsAppStatus {
     const installed = isInstalled(deps.root)
     const state: WhatsAppStatus['state'] =
-      busy === 'installing' ? 'installing' : !installed ? 'not-installed' : client && health ? health.state : 'stopped'
-    return { state, me: state === 'connected' ? (health?.me ?? null) : null, busy, error, progress: busy === 'installing' ? progress : null, riskAcceptedAt }
+      // Contrato 255: refazendo, "parado" mesmo no instante em que a pasta do ambiente troca de nome.
+      busy === 'installing' ? 'installing' : busy === 'updating' ? 'stopped' : !installed ? 'not-installed' : client && health ? health.state : 'stopped'
+    const reason = client && state === health?.state ? health.reason : undefined
+    return {
+      state,
+      me: state === 'connected' ? (health?.me ?? null) : null,
+      busy,
+      error,
+      progress: busy === 'installing' || busy === 'updating' ? progress : null,
+      riskAcceptedAt,
+      ...(reason ? { reason } : {}),
+    }
   }
 
   const announce = (): void => deps.onStatus(status())
@@ -389,11 +427,11 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
   }
 
   function onHealth(next: WhatsAppHealth): void {
-    const changed = health?.state !== next.state || health?.me?.name !== next.me?.name || health?.me?.phone !== next.me?.phone
+    const changed = health?.state !== next.state || health?.me?.name !== next.me?.name || health?.me?.phone !== next.me?.phone || health?.reason !== next.reason
     health = next
     if (next.state === 'connected') pendingRisk.pair = null
     if (changed) {
-      deps.log?.(`[whatsapp] estado: ${next.state}`)
+      deps.log?.(`[whatsapp] estado: ${next.state}${next.reason ? ` (${next.reason})` : ''}`)
       announce()
     }
   }
@@ -466,6 +504,8 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       const candidate = createBridgeClient(port, saved.token)
       const first = await candidate.health()
       if (first.id !== undefined && first.id !== saved.instanceId) return false
+      // Contrato 255: o app saiu enquanto o serviço subia; quem chamou o para.
+      if (disposed) return false
       client = candidate
       health = first
       foreignPid = reattached && typeof first.pid === 'number' ? first.pid : null
@@ -480,15 +520,60 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
   async function stopForeign(): Promise<void> {
     const pid = foreignPid
     foreignPid = null
-    if (pid !== null) await killBridgePid(pid, join(deps.root, WHATSAPP_PATHS.bridge, 'server.py'), deps.exec)
+    if (pid !== null) await killBridgePid(pid, serverPath, deps.exec)
+  }
+
+  /** Contrato 255: os serviços desta instalação que sobraram de outra execução (o `killBridgePid` confere cada um). */
+  async function stopDuplicates(): Promise<void> {
+    const pids = await (deps.listProcesses ?? (() => listBridgePids(deps.exec, serverPath, root(WHATSAPP_PATHS.session))))().catch((): number[] => [])
+    const stopped = await Promise.all(pids.map((pid) => killBridgePid(pid, serverPath, deps.exec)))
+    const count = stopped.filter(Boolean).length
+    if (count > 0) deps.log?.(`[whatsapp] serviço de outra execução encerrado (${count})`)
+  }
+
+  /** Contrato 255: refaz o ambiente quando a lista de pacotes do app mudou. `false`: não deu, e o serviço não sobe. */
+  async function refreshIfNeeded(): Promise<boolean> {
+    if (!(await needsRefresh(installDeps()))) return true
+    const before = busy
+    busy = 'updating'
+    progress = null
+    announce()
+    try {
+      const result = await refreshVenv(installDeps())
+      if (result.ok) {
+        deps.log?.(`[whatsapp] ambiente refeito com o Python ${result.python.version}`)
+        return true
+      }
+      error = result.error
+      deps.log?.(`[whatsapp] o ambiente não foi refeito: ${result.error}${result.detail ? ` (${result.detail})` : ''}`)
+      return false
+    } finally {
+      busy = before
+      progress = null
+      announce()
+    }
   }
 
   async function startNow(): Promise<void> {
-    if (!isInstalled(deps.root)) return
+    if (disposed || !isInstalled(deps.root)) return
+    await stopDuplicates()
+    if (disposed || !(await refreshIfNeeded())) return
+    if (disposed) return
+    const task = launch()
+    launching = task
+    try {
+      await task
+    } finally {
+      launching = null
+    }
+  }
+
+  async function launch(): Promise<void> {
     const saved = freshToken()
     const bridgeDir = await copyBridge(deps.bridgeSource, deps.root, deps.bridgeFiles)
     await mkdir(root(WHATSAPP_PATHS.session), { recursive: true, mode: 0o700 })
     const tokenFile = root(WHATSAPP_PATHS.token)
+    if (disposed) return
     await writeAtomic(tokenFile, `${saved.token}\n`)
     const started = await startBridge({
       root: deps.root,
@@ -507,9 +592,9 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       return
     }
     const proc = started.process
-    if (!(await attach(proc.port, saved, false))) {
+    if (disposed || !(await attach(proc.port, saved, false))) {
       await proc.stop()
-      error = 'start-failed'
+      if (!disposed) error = 'start-failed'
       return
     }
     child = proc
@@ -538,6 +623,7 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
     busy = kind
     announce()
     try {
+      await recovering
       await task()
     } catch (failure) {
       deps.log?.(`[whatsapp] ${kind} falhou: ${failure instanceof Error ? failure.name : 'erro'}`)
@@ -598,10 +684,14 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
     async init() {
       const risk = await readRisk()
       riskAcceptedAt = risk.acceptances.at(-1)?.at ?? null
+      // Contrato 255: o app fechou no meio de um refazer? O ambiente de antes volta antes de olhar se está instalado.
+      recovering = recoverVenv(deps.root).catch(() => deps.log?.('[whatsapp] não deu para limpar o que sobrou do ambiente'))
+      await recovering
       if (!isInstalled(deps.root)) return
       const saved = vault.read()
       if (!saved?.on) return
-      if (saved.port !== null && (await attach(saved.port, saved, true))) {
+      // Contrato 255: com outra lista de pacotes, o serviço que ficou roda a biblioteca velha: é encerrado, não reencontrado.
+      if (saved.port !== null && !(await needsRefresh(installDeps())) && (await attach(saved.port, saved, true))) {
         deps.log?.('[whatsapp] serviço já rodando, reencontrado')
         announce()
         return
@@ -635,20 +725,7 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       pendingRisk.install = null
       return run('installing', async () => {
         error = null
-        const result = await installBridge({
-          root: deps.root,
-          exec: deps.exec,
-          pythonCandidates: deps.pythonCandidates,
-          bridgeSource: deps.bridgeSource,
-          bridgeFiles: deps.bridgeFiles,
-          ...(deps.requirements ? { requirements: deps.requirements } : {}),
-          index: deps.index,
-          baseEnv: deps.baseEnv,
-          onProgress: (line) => {
-            progress = line
-            announce()
-          },
-        })
+        const result = await installBridge(installDeps())
         if (!result.ok) {
           error = result.error
           return
@@ -679,9 +756,10 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       try {
         const result = await client.pair(parsed.data.phone)
         if (result.state === 'connected') pendingRisk.pair = null
-        return { state: result.state, qr: result.state === 'pairing' ? result.qr : null, code: result.code }
-      } catch {
-        return { error: 'service' }
+        return { state: result.state, qr: result.state === 'pairing' ? result.qr : null, code: result.code, ...(result.reason ? { reason: result.reason } : {}) }
+      } catch (failure) {
+        const reason = failure instanceof WhatsAppServiceError ? failure.reason : undefined
+        return { error: 'service', ...(reason ? { reason } : {}) }
       }
     },
 
@@ -1076,6 +1154,8 @@ export function createWhatsAppService(deps: WhatsAppServiceDeps): WhatsAppServic
       child = null
       await proc?.stop()
       await stopForeign()
+      // Contrato 255: um serviço subindo é parado assim que diz a porta.
+      await launching?.catch(() => undefined)
     },
   }
 }

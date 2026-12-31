@@ -120,6 +120,7 @@ import type {
   WhatsAppReactRequest,
   WhatsAppReactResult,
   WhatsAppReaction,
+  WhatsAppReason,
   WhatsAppSearchHit,
   WhatsAppSendRequest,
   WhatsAppSendResult,
@@ -473,7 +474,7 @@ export interface InvokeChannels {
   'scribe:whatsapp-start': { request: undefined; response: WhatsAppStatus }
   'scribe:whatsapp-stop': { request: undefined; response: WhatsAppStatus }
   /** QR em texto (o app desenha) ou, com `phone`, o código por número; só depois da tela de risco. */
-  'scribe:whatsapp-pair': { request: { phone?: string }; response: WhatsAppPairing | { error: WhatsAppError } }
+  'scribe:whatsapp-pair': { request: { phone?: string }; response: WhatsAppPairing | { error: WhatsAppError; reason?: WhatsAppReason | undefined } }
   /** "Sair da conta": `/logout` e a sessão apagada. */
   'scribe:whatsapp-logout': { request: undefined; response: WhatsAppStatus }
   /** "Remover": o ambiente Python e a sessão. */

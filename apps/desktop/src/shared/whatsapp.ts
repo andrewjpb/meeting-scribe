@@ -26,10 +26,19 @@ export type WhatsAppServiceState = (typeof WHATSAPP_SERVICE_STATES)[number]
 /**
  * `python-missing`: não há `python3` no Mac; `python-old`: há, mas é anterior ao 3.12; `install-failed`: o
  * ambiente ou o `pip` falharam; `libmagic`: o neonize não abre sem a `libmagic`; `start-failed`: o serviço não
- * subiu; `service`: o serviço não respondeu; `risk`: ação que exige o aceite do aviso, sem ele.
+ * subiu; `service`: o serviço não respondeu; `risk`: ação que exige o aceite do aviso, sem ele; `update-failed`
+ * (contrato 255): os componentes não puderam ser refeitos, e os de antes continuam no lugar.
  */
-export const WHATSAPP_ERRORS = ['python-missing', 'python-old', 'install-failed', 'libmagic', 'start-failed', 'service', 'risk'] as const
+export const WHATSAPP_ERRORS = ['python-missing', 'python-old', 'install-failed', 'libmagic', 'start-failed', 'service', 'risk', 'update-failed'] as const
 export type WhatsAppError = (typeof WHATSAPP_ERRORS)[number]
+
+/** Contrato 255: por que o WhatsApp recusou a conexão. `outdated`: a versão do cliente ficou velha. */
+export const WHATSAPP_REASONS = ['outdated'] as const
+export type WhatsAppReason = (typeof WHATSAPP_REASONS)[number]
+
+export const WHATSAPP_UPDATING_TEXT = 'Atualizando os componentes do WhatsApp…'
+export const WHATSAPP_UPDATE_FAILED_TEXT = 'Não foi possível atualizar os componentes do WhatsApp. Verifique a internet e tente de novo.'
+export const WHATSAPP_NO_QR_TEXT = 'O QR não chegou. Verifique a internet e tente de novo.'
 
 /** Versão mínima do `python3` do sistema. */
 export const WHATSAPP_PYTHON_MIN: readonly [number, number] = [3, 12]
@@ -43,13 +52,15 @@ export interface WhatsAppStatus {
   state: WhatsAppState
   /** Conectado: nome e número da conta. */
   me: WhatsAppMe | null
-  /** "Ligar" ou "Instalar" em andamento. */
-  busy: 'installing' | 'starting' | 'stopping' | 'logging-out' | 'removing' | null
+  /** "Ligar" ou "Instalar" em andamento; `updating` (contrato 255): os componentes sendo refeitos, antes de ligar. */
+  busy: 'installing' | 'updating' | 'starting' | 'stopping' | 'logging-out' | 'removing' | null
   error: WhatsAppError | null
   /** Linha curta do andamento da instalação ("Criando o ambiente…", "Baixando do PyPI…"). */
   progress: string | null
   /** Última aceitação do aviso de risco (ISO 8601). */
   riskAcceptedAt: string | null
+  /** Contrato 255: o motivo da recusa do WhatsApp; ausente sem recusa. */
+  reason?: WhatsAppReason | undefined
 }
 
 export type WhatsAppChatKind = 'person' | 'group'
@@ -111,6 +122,8 @@ export interface WhatsAppPairing {
   state: WhatsAppState
   qr: string | null
   code: string | null
+  /** Contrato 255: o motivo da recusa do WhatsApp; ausente sem recusa. */
+  reason?: WhatsAppReason | undefined
 }
 
 /** Enviar: só com o token de clique (gerado no preload no clique, uso único, 10 s), em todo envio. */
@@ -289,8 +302,9 @@ export function mediaLabel(media: WhatsAppMedia): string {
   return [media.name ? `${kind} ${media.name}` : kind, size].filter(Boolean).join(' · ')
 }
 
-/** Linha do estado no bloco de Configurações (CA2). */
-export function whatsappStateLabel(status: Pick<WhatsAppStatus, 'state' | 'me'>): string {
+/** Linha do estado no bloco de Configurações (CA2). Diz só o estado: a recusa do WhatsApp é do `whatsappRefusalText`. */
+export function whatsappStateLabel(status: Pick<WhatsAppStatus, 'state' | 'me'> & Partial<Pick<WhatsAppStatus, 'busy'>>): string {
+  if (status.busy === 'updating') return WHATSAPP_UPDATING_TEXT
   switch (status.state) {
     case 'not-installed':
       return 'Não instalado'
@@ -307,6 +321,20 @@ export function whatsappStateLabel(status: Pick<WhatsAppStatus, 'state' | 'me'>)
     case 'banned':
       return 'Número bloqueado pelo WhatsApp'
   }
+}
+
+/** Contrato 255: a frase da recusa por versão, para o main e o renderer; `null` sem recusa. */
+export function whatsappRefusalText(status: Pick<WhatsAppStatus, 'state' | 'reason'>): string | null {
+  if (status.reason !== 'outdated') return null
+  if (status.state === 'pairing') return 'O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.'
+  if (status.state === 'disconnected') return 'O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.'
+  return null
+}
+
+/** Contrato 255: o estado no contexto do Assistente: o rótulo e, com recusa, a frase dela. */
+export function whatsappStateSummary(status: Parameters<typeof whatsappStateLabel>[0] & Pick<WhatsAppStatus, 'reason'>): string {
+  const refusal = whatsappRefusalText(status)
+  return refusal === null ? whatsappStateLabel(status) : `${whatsappStateLabel(status)}. ${refusal}`
 }
 
 /** O serviço está instalado (a tela "WhatsApp" aparece na barra lateral). */
