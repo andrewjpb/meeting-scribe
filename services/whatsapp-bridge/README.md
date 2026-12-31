@@ -11,7 +11,7 @@ WhatsApp e as mensagens ficam em `~/Library/Application Support/Meeting Scribe/w
 ## Como o app usa
 
 - **Instalar** (Configurações › Contas › WhatsApp, depois de aceitar o aviso): o app cria um ambiente Python
-  isolado em `userData/whatsapp/venv` com o `python3` do sistema (3.10 ou mais novo) e instala
+  isolado em `userData/whatsapp/venv` com o `python3` do sistema (3.12 ou mais novo) e instala
   `requirements.txt` com `pip install --require-hashes`, só do PyPI. É o único momento em que há rede para isso.
 - **Ligar**: o app sobe `server.py` como processo filho (morre junto com o app), em `127.0.0.1` e numa porta
   livre. Toda rota exige `Authorization: Bearer <token>`; o token fica num arquivo 0600 que o app cria.
@@ -62,9 +62,32 @@ python3 -m venv .venv-test && .venv-test/bin/pip install --require-hashes -r req
 .venv-test/bin/python -m pytest -q tests
 ```
 
-Licenças: o neonize 0.10.0 é Apache-2.0 e embute o whatsmeow, MPL-2.0. O app é MIT e não copia código de
+Licenças: o neonize 0.15.0 é Apache-2.0 e embute o whatsmeow, MPL-2.0. O app é MIT e não copia código de
 nenhum dos dois; o serviço só os instala no Mac de quem pediu.
 
 Pré-requisito do neonize no Mac: a `libmagic` (`brew install libmagic`), usada pelo `python-magic`.
 
 Só para enviar vídeo (contrato 39): o `ffmpeg` e o `ffprobe` (`brew install ffmpeg`), procurados no PATH, em `/opt/homebrew/bin` e em `/usr/local/bin`; a duração e a miniatura saem deles, localmente. Sem eles, `send-media` de vídeo responde 503 `{"error": "ffmpeg"}` e o app explica como instalar; imagem e texto não precisam do ffmpeg.
+
+## Atualizar a biblioteca do WhatsApp
+
+O WhatsApp recusa versões antigas do cliente com o erro 405 ("Client outdated"): o QR code para de chegar até o neonize
+ser atualizado. Ao gerar uma versão, o `release.sh` avisa quando a biblioteca fixada passa de 60 dias.
+
+1. Ver a versão nova e a data dela em `https://pypi.org/project/neonize/`.
+2. Dentro de `services/whatsapp-bridge/`, gerar a lista com os hashes:
+
+   ```bash
+   python3 tools/gerar_requirements.py <versão> > requirements.txt
+   ```
+
+3. Conferir os hashes sem instalar, num ambiente descartável:
+
+   ```bash
+   pip install --dry-run --require-hashes --only-binary=:all: -r requirements.txt
+   ```
+
+4. Atualizar `neonize-fixado.json` com a versão e a data.
+5. Atualizar as versões citadas em `apps/desktop/src/main/whatsapp/install-test.ts` (o teste acusa se esquecer).
+6. Rodar o pytest e, com um aparelho de teste e sem parear, ver se o QR chega.
+7. Publicar: quem já instalou tem o ambiente refeito sozinho ao ligar o WhatsApp, sem perder as mensagens.
