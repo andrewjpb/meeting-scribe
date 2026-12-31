@@ -30,6 +30,8 @@ const ANA = '5511911110000@s.whatsapp.net'
 const GRUPO = '120363000000000001@g.us'
 const TOKEN = '0123456789abcdef'.repeat(4)
 const CLICK = '11111111-2222-4333-8444-555555555555'
+/** A lista de pacotes de verdade, a que vai no app. */
+const REQUIREMENTS = resolve(__dirname, '../../../services/whatsapp-bridge/requirements.txt')
 const PHOTO = 'data:image/png;base64,iVBORw0KGgo='
 
 const message = (id: string, at: number, extra: Partial<WhatsAppMessage> = {}): WhatsAppMessage => ({ id, chatId: ANA, author: 'Ana Souza', fromMe: false, at, type: 'text', text: `texto ${id}`, media: null, ...extra })
@@ -801,7 +803,7 @@ describe('correção ao enviar (contrato 35)', () => {
 })
 
 describe('instalação', () => {
-  it('acha o primeiro python3 de 3.10 para cima e explica quando é antigo ou falta', async () => {
+  it('acha o primeiro python3 de 3.12 para cima e explica quando é antigo ou falta', async () => {
     const dir = tempDir()
     const { writeFileSync } = await import('node:fs')
     const old = join(dir, 'antigo')
@@ -812,11 +814,38 @@ describe('instalação', () => {
     expect(await findPython(exec, [join(dir, 'sem'), old], {})).toEqual({ ok: false, error: 'python-old', version: '3.9.6' })
     expect(await findPython(exec, [old, ok], {})).toEqual({ ok: true, python: { path: ok, version: '3.12.1' } })
     expect(await findPython(exec, [], {})).toEqual({ ok: false, error: 'python-missing', version: null })
-    expect(versionAtLeast('3.10.0', [3, 10])).toBe(true)
-    expect(versionAtLeast('4.0.0', [3, 10])).toBe(true)
-    expect(versionAtLeast('3.9.18', [3, 10])).toBe(false)
+    // O mínimo é 3.12: a última 3.11 é antiga, a primeira 3.12 já serve.
+    const answers = (version: string): Exec => () => Promise.resolve({ ok: true, stdout: `${version}\n` })
+    expect(await findPython(answers('3.11.9'), [ok], {})).toEqual({ ok: false, error: 'python-old', version: '3.11.9' })
+    expect(await findPython(answers('3.12.0'), [ok], {})).toEqual({ ok: true, python: { path: ok, version: '3.12.0' } })
+    expect(versionAtLeast('3.12.0', [3, 12])).toBe(true)
+    expect(versionAtLeast('4.0.0', [3, 12])).toBe(true)
+    expect(versionAtLeast('3.11.9', [3, 12])).toBe(false)
     // Nada das variáveis do app ou do Python do usuário chega aos processos.
     expect(Object.keys(pythonEnv({ HOME: '/h', PYTHONPATH: '/x', ASSEMBLYAI_API_KEY: 'k' })).sort()).toEqual(['HOME', 'LANG', 'PATH', 'PYTHONDONTWRITEBYTECODE'])
+  })
+
+  it('a lista fixa: neonize 0.15.0, 24 pacotes com hash, só para Apple Silicon (contrato 252)', () => {
+    const text = readFileSync(REQUIREMENTS, 'utf8')
+    expect(text.split('\n').filter((line) => line.includes('=='))).toHaveLength(24)
+    expect(text.split('\n').filter((line) => line.includes('--hash=sha256:'))).toHaveLength(37)
+    expect(text.split('neonize==0.15.0')).toHaveLength(2)
+    expect(text).not.toContain('0.10.0')
+    expect(text).toContain('só para macOS em Apple Silicon (arm64)')
+    expect(text).not.toMatch(/x86_64|CANDIDATO/)
+  })
+
+  it('o autoteste do app empacotado cita as versões que estão na lista', () => {
+    const text = readFileSync(REQUIREMENTS, 'utf8')
+    const selfTest = readFileSync(resolve(__dirname, '../src/main/whatsapp/install-test.ts'), 'utf8')
+    // No autoteste, a do anyio está dentro de uma expressão regular, com os pontos escapados.
+    const cited = selfTest.replaceAll('\\.', '.')
+    for (const name of ['neonize', 'anyio']) {
+      const pattern = new RegExp(`\\b${name}==(\\d+(?:\\.\\d+)+)`, 'g')
+      const [fixed] = [...text.matchAll(pattern)].map((match) => match[1])
+      expect(fixed).toBeDefined()
+      expect([...cited.matchAll(pattern)].map((match) => match[1])).toEqual([fixed])
+    }
   })
 
   it('o índice falso do smoke é um wheel que o Python lê, com o hash no requirements', () => {
