@@ -61,7 +61,8 @@ contas conectadas e sem cortar a atualização de quem já tem o app instalado.
 - **R4.** Os dois textos que ainda dizem "Meeting Scribe" (regras de email) passam a dizer "LAP Workspace". O caminho da
   pasta de dados mostrado na tela de bloqueio continua igual, porque é o caminho de verdade.
 - **R5.** Os textos sobre a pasta do Google Drive deixam de citar o nome e passam a dizer "a pasta do app no seu Drive". Conta
-  nova cria a pasta "LAP Workspace"; quem já tem a pasta "LAP Reuniões" continua com ela.
+  nova cria a pasta "LAP Workspace"; quem já tem a pasta "LAP Reuniões" continua com ela. QUANDO a conta é reconectada e o
+  app perde a referência da pasta, O SISTEMA DEVE procurar pelo nome novo e, se não achar, pelo antigo, antes de criar outra.
 
 ### O app no sistema
 
@@ -114,9 +115,11 @@ contas conectadas e sem cortar a atualização de quem já tem o app instalado.
 - **R18.** README, `docs/telas/README.md`, os artboards (os 6 componentes de barra lateral, os 42 arquivos que repetem a marca
   e os que a citam no conteúdo), o `canvas.json` e os prints de `docs/images` passam ao nome novo.
 - **R19.** A seção Marca do `design.md` é reescrita: ela ainda diz que o app se chama "Meeting Scribe".
-- **R20.** Specs e contratos ABERTOS que citam o nome ou o caminho do `.app` são atualizados (`arquitetura-seguranca`,
-  `reuniao-compartilhar-arquivo`, `agentes-topologia`, `assistente-agenda`, `desktop-shell`), e os mockups ainda não
-  aprovados das duas frentes seguintes já saem com o nome novo.
+- **R20.** Specs e contratos ainda não implementados que citam o nome ou o caminho do `.app` são atualizados:
+  `arquitetura-seguranca` (prd e contratos), `reuniao-compartilhar-arquivo` e `assistente-agenda` (spec e mockup). Em
+  `desktop-shell` mudam só o `design.md` e a `spec.md`; os contratos e mockups dela são registro do que já foi entregue. Os
+  mockups aprovados de `agentes-topologia` não mudam: valem pelo desenho. Os mockups ainda não aprovados das duas frentes
+  seguintes já saem com o nome novo.
 - **R21.** Um script de conferência lista toda ocorrência de "LAP Reuniões", "LAP Reunioes", "LAP-Reunioes" e "Meeting Scribe"
   fora de uma lista de permitidas, e entra nos gates. Sem ele, a troca vaza em algum texto esquecido.
 

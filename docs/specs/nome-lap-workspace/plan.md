@@ -99,3 +99,30 @@ no 244 (wave 1, só literais) e no 251 (wave 4). `M/index.ts` só no 248. `docs/
 - **Artboards.** São 55 arquivos e 81 ocorrências; a edição é mecânica, mas o `canvas.json` e os componentes de barra têm de
   bater. O gate do nome (250) é quem prova que não sobrou nada.
 - **Dependência.** Nada disto começa antes de a 0.35.0 estar publicada.
+
+## Ajustes depois da redação dos contratos (31/12/2026)
+
+Os contratos foram escritos conferindo arquivo e linha no código, e corrigem este plan nos pontos abaixo. Onde houver
+diferença entre a tabela acima e um contrato, vale o contrato.
+
+- **Extensões.** Ficam em `extensions/` na raiz do repositório, não em `apps/desktop/extensions/` (246).
+- **Pasta do Drive.** Conta reconectada perde o id gravado da pasta e o app procura só pelo nome; para não criar uma segunda
+  pasta, o 244 procura o nome novo e depois o antigo. Entra `M/google/drive-sync.ts` no 244, e a constante do nome antigo
+  (DT2) ganha esse terceiro uso.
+- **Smoke fora do 247.** O `User-Agent` escrito à mão em `M/smoke.ts:3051` é trocado pela função no 244, para o 247 não tocar
+  no smoke. `UpdatesSection.tsx` não muda: já importa a constante.
+- **248 toca também** `M/settings/schema.ts`, `M/settings/store.ts` e `T/settings-store.test.ts`. Os substitutos de teste
+  dele ficam em `M/app-antigo/smoke.ts`, porque `M/smoke-fixtures.ts` é do 247, na mesma wave.
+- **O smoke nunca olha a pasta Aplicativos de verdade nem chama o Lixo.** Esta máquina tem "LAP Reuniões.app" instalado; o 248
+  obriga pasta e lixo falsos nos testes e no smoke (invariante).
+- **`ps` com acento.** Chamado só com `PATH`, o `/bin/ps` estraga o "õ" e o alerta de R9 nunca apareceria. O 248 fixa
+  `LC_ALL=en_US.UTF-8` e testa o nome em NFC e em NFD.
+- **Arquivos órfãos distribuídos.** Testes que só passam um nome de app e comentários: 244. Os dois `.swift`, o `server.py` e
+  o README do serviço do WhatsApp: 245. READMEs e comentários das extensões: 246. `prova/` entra na lista de permitidas.
+- **Gate do nome** é o passo 5 de 9 do `gates.sh`, antes do smoke (250). Ele não pega nome partido em duas linhas; o único
+  caso achado (`arquitetura-seguranca/contracts/87…:44-45`) é corrigido à mão no 249.
+- **250 e 251 combinam nomes.** O 250 já lista os dois artboards que o 251 cria: `AppAntigoFaixa.dc.html` e
+  `AppAntigoAlerta.dc.html`.
+- **Prints.** Quatro novos: de 384 para 388. O alerta de R9 é do macOS e não é fotografado.
+- **Só se prova rodando.** O 245 (Info.plist, auxiliares, volume, hashes) precisa do ensaio `bash scripts/pack.sh` no
+  worktree; o alerta de R9 e o item de login depois de reiniciar a sessão ficam para o teste navegado.
