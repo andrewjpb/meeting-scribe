@@ -4,10 +4,10 @@ titulo: Topologia dos agentes no lugar dos cartões de Automações, com o estad
 status: aprovada
 aprovada_em: 2026-12-31
 desenho_aprovado_em: 2026-12-31
-versao_alvo: 0.38.0
+versao_alvo: 0.39.0
 data: 2026-12-31
 semana: 2026-W53
-depende_de: whatsapp-enviar-documentos (0.36.0) e reuniao-compartilhar-arquivo (0.37.0) pela fila de versões
+depende_de: nome-lap-workspace (0.36.0), whatsapp-enviar-documentos (0.37.0) e reuniao-compartilhar-arquivo (0.38.0) pela fila de versões
 substitui: os cartões de agentes-personagem (0.32.0) nas abas Agentes e Atendimento
 prototipo: https://claude.ai/artifact/BPnyuEayBEy8mWsAzR7CXw (fonte em ~/Documents/LAP/Entregas/meeting-scribe/2026-W53-topologia-dos-agentes/index.html)
 ---

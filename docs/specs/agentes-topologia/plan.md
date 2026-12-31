@@ -1,6 +1,6 @@
 ---
 feature: agentes-topologia
-versao_alvo: 0.38.0
+versao_alvo: 0.39.0
 data: 2026-12-31
 semana: 2026-W53
 spec: ./spec.md
@@ -100,7 +100,8 @@ aparece na 04 (wave 2) e na 13 (wave 6); `AutomationsScreen.tsx` na 09 (wave 3) 
   define a altura mínima do grafo e o que cede primeiro.
 - **Smoke.** Sete grupos navegam por seletores das abas e dos cartões de hoje. A DT12 existe para não reescrevê-los; mesmo
   assim a wave 7 é a mais sujeita a retrabalho.
-- **Fila de versões.** A 0.36.0 e a 0.37.0 mexem em `smoke.ts`, `guia-do-app.md` e `README.md`. Esta implementação só começa
-  depois delas, e os contratos só são escritos quando a numeração das duas estiver fechada.
-- **Nome do app.** A troca para "LAP Workspace" está em levantamento. Se entrar antes, os textos e os artboards desta feature
-  já nascem com o nome novo; se entrar depois, ela os troca junto com o resto.
+- **Fila de versões.** A 0.36.0, a 0.37.0 e a 0.38.0 mexem em `smoke.ts`, `guia-do-app.md` e `README.md`. Esta implementação só começa
+  depois delas, e os contratos só são escritos quando a numeração das três estiver fechada.
+- **Nome do app.** A troca para "LAP Workspace" é a 0.36.0 (`nome-lap-workspace`), antes desta. Os textos, os prints e os
+  artboards desta feature já nascem com o nome novo, e os mockups aprovados (que mostram "LAP Reuniões" na barra) valem pelo
+  desenho, não pela marca.

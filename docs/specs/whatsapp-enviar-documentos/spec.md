@@ -3,11 +3,11 @@ feature: whatsapp-enviar-documentos
 titulo: Enviar PDF, Word, planilha e outros documentos pelo WhatsApp do app, arrastando, colando ou pelo clipe
 status: aprovada
 aprovada_em: 2026-12-16
-versao_alvo: 0.36.0
+versao_alvo: 0.37.0
 data: 2026-12-16
 semana: 2026-W51
-depende_de: assistente-edita-atendimento (0.35.0, em implementação) pela fila de versões
-passa_a_frente_de: reuniao-compartilhar-arquivo (passa a 0.37.0)
+depende_de: nome-lap-workspace (0.36.0) pela fila de versões
+passa_a_frente_de: reuniao-compartilhar-arquivo (0.38.0)
 ---
 
 # Spec — Enviar PDF, Word, planilha e outros documentos pelo WhatsApp do app
