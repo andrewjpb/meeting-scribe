@@ -3,6 +3,7 @@ feature: agentes-topologia
 titulo: Topologia dos agentes no lugar dos cartões de Automações, com o estado ao vivo de cada agente, das conversas e do Assistente
 status: aprovada
 aprovada_em: 2026-12-31
+desenho_aprovado_em: 2026-12-31
 versao_alvo: 0.38.0
 data: 2026-12-31
 semana: 2026-W53
@@ -30,7 +31,11 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
   passa a sair do painel de inspeção.
 - **D3. Quatro lacunas entram nesta versão:** Assistente ao vivo, fila das execuções, triagem trabalhando e domínio do agente.
 - A estética do protótipo (grafo de forças, nós geométricos, pulsos, névoa por domínio, painel lateral, fita de eventos) foi
-  aprovada na paleta neutra. Como a escolha foi a paleta do app, o desenho final passa por mockup antes do contrato de UI.
+  aprovada na paleta neutra. Como a escolha foi a paleta do app, o desenho final passou por mockup.
+- **D4. Desenho aprovado** na paleta do app (`mockups/AgentesTopologia.html` e `mockups/png/`), com o "Pedir agora" recolhido
+  numa linha só na aba Agentes.
+- **D5. Quadros complementares aprovados** (12 a 18), com três ajustes: rótulos por prioridade (R14d), botão "Abrir o
+  Assistente" (R22) e uma cor e um anel só para tudo que espera uma ação sua (R14, R14a).
 
 ## Como é hoje (levantamento de 31/12/2026, main `6c52870`)
 
@@ -65,14 +70,18 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
 - **R3.** Cada tipo de nó tem forma própria: hexágono (núcleo), círculo (agente de Automações), losango (agente de
   atendimento), ponto (conversa), quadrado pequeno (ferramenta em uso). A forma diz o tipo; a cor e o movimento dizem o estado.
 - **R4.** QUANDO um agente de atendimento tem mais de 12 conversas ligadas, O SISTEMA DEVE mostrar as 12 de atividade mais
-  recente e um nó "+N" que, clicado, lista as demais no painel.
+  recente e um nó "+N" que, clicado, lista as demais no painel, da mais recente para a mais antiga, com a nota "O grafo
+  mostra as 12 conversas de atividade mais recente. Quando uma destas recebe mensagem, ela volta para o grafo."
 - **R5.** Os agentes se agrupam por domínio (R23 a R26) num campo de névoa sem borda, com o nome do domínio e a contagem de
   agentes. O núcleo fica fora dos domínios.
 - **R6.** O grafo aceita arrastar um nó, arrastar o fundo para deslocar e rolar para aproximar. A posição não é gravada: ao
   reabrir a aba, o grafo se arruma de novo.
-- **R7.** Faixas de recuperação e de agentes prontos, "Pedir agora" e "Pausar todos os agendamentos" continuam onde estão,
-  acima do grafo.
-- **R8.** Os botões "Agentes prontos" e "Novo agente" ficam no alto da aba. "Novo agente" pergunta o tipo (de Automações ou
+- **R7.** As faixas de recuperação e de agentes prontos e o botão "Pausar todos os agendamentos" continuam onde estão, acima
+  do grafo. Só na aba Agentes, o "Pedir agora" fica recolhido numa linha (o agente escolhido e um campo curto) e abre ao
+  clicar ou ao receber foco, com o mesmo comportamento, textos e canal de hoje; a resposta abre abaixo dele como hoje. Ele
+  recolhe de novo ao perder o foco sem texto nem resposta, ou pelo "Fechar" da resposta. Nas outras três abas ele não muda.
+- **R8.** Os botões "Agentes prontos" e "Novo agente" flutuam no alto do grafo, à esquerda, para não gastar altura; o botão
+  "Lista" (P4) flutua à direita. O grafo vai de borda a borda da área, sem a margem lateral da página. "Novo agente" pergunta o tipo (de Automações ou
   de atendimento). Os dois formulários e a galeria continuam abrindo no lugar do grafo, com a largura de hoje, e voltam para o
   grafo ao salvar ou cancelar, com o agente salvo selecionado.
 
@@ -89,10 +98,25 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
   na hora da resposta.
 - **R13.** Estado é sempre legível sem cor e sem movimento: todo nó com rótulo visível traz o estado em texto, e o painel
   repete o estado em texto.
-- **R14.** Cores por estado, só de `tokens.css`: `--live` (ligado), `--accent` (trabalhando, respondendo, passou para você),
-  `--rec` (falhou), `--text-muted` (esperando: fila, resposta marcada, proposta, aprovação), `--text-faint` (pausado, parado).
-  Como três estados dividem o `--accent`, o que os separa é o desenho do anel: pulso lento (pensando), arco girando
-  (ferramenta), ondas saindo (escrevendo ou respondendo), ondas largas e lentas (passou para você).
+- **R14.** Cores por estado, só de `tokens.css`: `--live` (ligado); `--accent` (trabalhando, respondendo e tudo que espera
+  uma ação sua: passou para você, resposta proposta, aprovação pendente); `--rec` (falhou); `--text-muted` (esperando o
+  tempo: na fila, resposta marcada); `--text-faint` (pausado, parado). Como vários estados dividem o `--accent`, o que os
+  separa é o desenho do anel (R14a).
+- **R14a.** Desenho de cada estado, como na folha `mockups/png/11-estados-dos-nos.png`: um anel (pensando); dois arcos
+  (usando ferramenta); três ondas juntas (escrevendo, respondendo); duas ondas largas (espera uma ação sua: passou para você,
+  resposta proposta, aprovação pendente); anel tracejado (na fila); arco que se completa (resposta marcada); X no miolo
+  (falhou); contorno tracejado (pausado); contorno pontilhado (parado). O texto de pausado e de parado usa `--text-muted`; o
+  `--text-faint` fica só no desenho do nó.
+- **R14b.** O nó selecionado ganha quatro cantoneiras em `--title`, que não se confundem com anel de estado. O rótulo do nó
+  traz só a fase ("usando Read"); o painel traz o estado inteiro ("Trabalhando · usando Read"). Conversa quieta fica sem
+  rótulo. Em janela estreita (P4), conversas quietas e agentes ligados, pausados ou parados ficam sem rótulo no grafo; a lista tem todos.
+- **R14c.** O Agendador com execução em curso fica em `--live` com o texto "N rodando · N na fila"; quem acende é o agente.
+  Núcleo parado: "pronto" (Assistente), "nada rodando" (Agendador), "nada esperando" (Você).
+- **R14d. Rótulos por prioridade.** O SISTEMA DEVE impedir que um rótulo cubra outro rótulo, outro nó ou um botão do palco. QUANDO dois
+  rótulos colidem, some o do nó de menor prioridade, nesta ordem de quem fica: nó selecionado ou sob o mouse; quem espera uma
+  ação sua ou falhou; quem está trabalhando ou respondendo; núcleo; na fila ou com resposta marcada; ligado; pausado; parado;
+  conversa quieta. A regra vale em qualquer tamanho de janela e com qualquer quantidade de agentes, e é refeita quando o
+  grafo se move. Nó sem rótulo continua com a dica (R18) e com o item na lista (R19).
 
 ### Pulsos
 
@@ -119,11 +143,12 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
 ### Inspeção
 
 - **R18.** Passar o mouse num nó mostra nome, estado e uma linha do que ele faz. Clicar seleciona o nó e abre o painel.
-- **R19.** Sem nó selecionado, o painel mostra a visão geral: a lista de todos os nós, por domínio, cada um com o estado em
+- **R19.** Sem nó selecionado, o painel mostra a visão geral (o marcador de cada item é a forma do nó em miniatura): a lista de todos os nós, por domínio, cada um com o estado em
   texto. A lista é alcançável por Tab e escolher um item seleciona o nó. É o caminho de teclado e de leitor de tela: o canvas
   fica `aria-hidden` dentro de um `role="img"` com rótulo, como a fita de níveis.
 - **R20.** O painel de um agente mostra: estado e o que faz agora; "Hoje" e as métricas (R21); passos recentes ou registro; e
-  as ações do cartão de hoje, com os mesmos textos, confirmações e canais:
+  as ações do cartão de hoje, com os mesmos textos, confirmações e canais. As ações ficam presas no rodapé do painel, um X
+  volta à visão geral, e "Ver em Execuções" é um link na linha do estado:
   - agente de Automações: Editar, Duplicar (abre o formulário com "(cópia)"), Excluir (com "Excluir este agente?" e com a
     recusa "Não dá para excluir: usado por «…»"), e "Ver em Execuções" quando a última execução falhou;
   - agente de atendimento: Editar, Duplicar (salva a cópia na hora), Excluir (com "As conversas que ele atende ficam
@@ -135,7 +160,10 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
     "—", com a nota de que o app não registra custo por resposta.
 - **R22.** O painel de uma conversa mostra o agente, o modo, os últimos atendimentos e o botão "Abrir no WhatsApp". O de
   Agendador mostra rodando, fila, execuções de hoje e as próximas. O de Você lista o que espera uma ação sua, e cada item leva
-  ao nó correspondente. O de Assistente mostra a fase e a ferramenta em uso.
+  ao nó correspondente. O de Assistente mostra um bloco por conversa em curso, identificada pela hora ("Conversa das 14:58"),
+  com a fase e o nome da ferramenta; QUANDO há aprovação pendente, mostra o servidor e a ferramenta e o botão "Abrir o
+  Assistente", que leva à conversa para aprovar ou recusar. "Esperando você" tem prioridade no estado do nó Assistente. O
+  painel do Agendador lista também quem está rodando e quem está na fila.
 
 ### Lacunas no processo principal
 
@@ -182,14 +210,19 @@ abre um painel com o que ele faz agora, os passos recentes, as métricas e as me
 
 ## Exceções ao design, a registrar em `design.md`
 
-Valem só dentro do canvas da topologia.
+Valem só na aba Agentes de Automações. E2, E3 e E5 valem só dentro do grafo; E4 vale também no painel e na fita.
 
 - **E1.** Segundo instrumento vivo do app, ao lado da fita de níveis.
 - **E2.** Formas geométricas de nó (círculo, hexágono, losango): não são controles nem cartões, então a regra de raio e de
   pílula não se aplica a elas.
 - **E3.** Movimento contínuo (pulsos, anéis), fora da faixa de 120–180 ms, desligado por `prefers-reduced-motion`.
-- **E4.** Fonte monoespaçada (a `Menlo` do app) no estado dos nós, nas métricas e na fita de eventos.
-- **E5.** Halo nos nós ativos e névoa em gradiente radial nos campos de domínio, sempre com cor de `tokens.css` (P2).
+- **E4.** Fonte monoespaçada (a `Menlo` do app) no estado dos nós, no estado dos itens da lista, nas métricas, nos passos e
+  no registro do painel, e na fita de eventos.
+- **E5.** Halo nos nós ativos e névoa em gradiente radial nos campos de domínio, sempre com cor de `tokens.css` (P2). A névoa
+  usa `--accent` em todos os domínios.
+
+Correção a fazer no mesmo documento: o `design.md` diz que não há verde, mas o token `--live` existe e já marca "Ligado" nos
+cartões de hoje. A topologia mantém esse uso, e o texto do `design.md` passa a listar o token.
 
 ## Decisões confirmadas na aprovação (Andrew, 31/12/2026)
 
@@ -205,7 +238,8 @@ Valem só dentro do canvas da topologia.
 
 ## Telas de impacto no usuário
 
-- **Automações › Agentes:** a grade de cartões sai e entra a topologia com o painel de inspeção. Muda no claro e no escuro.
+- **Automações › Agentes:** a grade de cartões sai e entra a topologia com o painel de inspeção. O "Pedir agora" fica
+  recolhido numa linha nesta aba. Muda no claro e no escuro.
 - **Automações › Atendimentos** (antes "Atendimento"): fica só o Histórico.
 - **Formulários de agente** (Automações e atendimento): campo "Domínio".
 - **Agentes prontos:** cada modelo mostra o domínio.
@@ -240,8 +274,9 @@ Dá para montar a apresentação do cliente depois da implementação, com print
    pulso agente → conversa. Numa conversa em rascunho: "propôs uma resposta" e o nó Você conta 1.
 5. Mensagem com a triagem ligada: o agente de triagem mostra "Trabalhando" enquanto classifica.
 6. Perguntar ao Assistente algo que use ferramenta de conector: o nó Assistente passa por pensando, usando ferramenta e
-   "Esperando você"; aprovar devolve o pulso.
+   "Esperando você", com as duas ondas largas; "Abrir o Assistente" no painel leva à conversa; aprovar devolve o pulso.
 7. Selecionar um agente e usar Editar, Duplicar e Excluir pelo painel: mesmos textos, confirmações e resultado dos cartões.
+   Abrir o "Pedir agora" recolhido da aba Agentes, pedir algo e ver a resposta; nas outras abas ele está aberto como antes.
 8. Criar agente com domínio Vendas: ele entra no campo Vendas. Editar para "Automático": volta ao domínio deduzido.
 9. Bloquear (⌘⇧L) e desbloquear: nada aparece bloqueado; ao voltar, o estado está certo.
 10. Trocar o tema e ligar "reduzir movimento" no macOS: as cores acompanham e o grafo fica parado, com o estado legível.
