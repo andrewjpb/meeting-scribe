@@ -9,6 +9,7 @@ import {
   WHATSAPP_DRAFT_INSTRUCTION_MAX,
   WHATSAPP_REACTION_EMOJIS,
   WHATSAPP_SEND_TEXT_MAX,
+  whatsappRefusalText,
   type WhatsAppChat,
   type WhatsAppMessage,
   type WhatsAppReactionEmoji,
@@ -26,6 +27,7 @@ import { AtendimentoProposal } from '../atendimento/AtendimentoProposal'
 import { useAtendimento } from '../atendimento/atendimentoStore'
 import { agentMessageIds } from '../atendimento/status'
 import { useAutomations } from '../agents/automationsStore'
+import { UPDATES_ANCHOR } from '../settings/updatesStore'
 import { AttachCard } from './AttachCard'
 import { carriesFiles, chooseDropped, DROP_FILES_MAX, previewFor, type AttachPreview } from './attach'
 import { Avatar } from './Avatar'
@@ -1171,6 +1173,8 @@ export function WhatsAppScreen() {
   const [detailsOpen, setDetailsOpen] = useState(() => asked?.atendimento !== true && detailsStartOpen(window.innerWidth))
   const [hits, setHits] = useState<{ term: string; found: WhatsAppSearchHit[] } | null>(null)
   const connected = status?.state === 'connected'
+  // Contrato 256: a versão recusada pelo WhatsApp troca o texto e a ação do aviso.
+  const refusal = status ? whatsappRefusalText(status) : null
   // Contrato 143: o painel Atendimento nunca abre sozinho (só pelo botão ou, no 193, pela navegação); abrir um painel
   // lateral fecha o outro.
   if (atendimentoOpen && detailsOpen) setDetailsOpen(false)
@@ -1251,12 +1255,18 @@ export function WhatsAppScreen() {
             icon={TriangleAlert}
             role="status"
             action={
-              <Link to={settingsPath('contas')} className={NOTE_ACTION_CLASS}>
-                Abrir Contas
-              </Link>
+              refusal === null ? (
+                <Link to={settingsPath('contas')} className={NOTE_ACTION_CLASS}>
+                  Abrir Contas
+                </Link>
+              ) : (
+                <Link to={settingsPath('geral', UPDATES_ANCHOR)} data-action="whatsapp-open-updates" className={NOTE_ACTION_CLASS}>
+                  Abrir Atualizações
+                </Link>
+              )
             }
           >
-            O WhatsApp não está conectado. Ligue o serviço e pareie o celular em Configurações › Contas.
+            {refusal ?? 'O WhatsApp não está conectado. Ligue o serviço e pareie o celular em Configurações › Contas.'}
           </Note>
         </div>
       ) : (
