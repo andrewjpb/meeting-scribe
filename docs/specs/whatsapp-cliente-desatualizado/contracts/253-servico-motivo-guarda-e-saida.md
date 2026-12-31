@@ -170,3 +170,23 @@ O smoke **não** roda neste contrato: roda uma vez por wave, na integração, co
 3. Uma linha por critério de aceite: atendido ou não, e onde está a prova (arquivo e nome do teste, ou comando).
 4. Dúvidas, linhas que não batiam com este contrato e qualquer ponto em que a instrução não pôde ser seguida ao pé da letra.
 5. O tempo medido em CA19, nos dois casos, e quais testes existentes mudaram (nome e motivo).
+
+## Adendo — devolução 1 (31/12/2026)
+
+A revisão cega aceitou os 22 critérios e apontou três pontos na mesma classe de defeito que este contrato fecha. Entram como
+critérios, com a mesma superfície (`backend_neonize.py`, `server.py`, `tests/`), os mesmos invariantes e os mesmos gates.
+
+- **CA23. Conexão atrasada do cliente antigo é ignorada por inteiro.** Dado um `restart` em que o cliente antigo ainda entrega
+  um `ConnectedEv` depois da troca, quando o evento chega, então o serviço não chama `me()` nem nenhuma consulta no cliente
+  novo, não publica o estado `connected`, não limpa o `reason` e a marca de conta continua desligada. `GET /health` continua
+  com o estado e o `reason` de antes do evento. Teste novo em `tests/test_neonize_backend.py`, com o motivo `outdated` ligado
+  antes do evento.
+- **CA24. Encerramento atrasado do cliente antigo não mexe no novo.** Dado o cliente novo já conectado (marca ligada), quando
+  chega do cliente antigo um evento de encerramento (desconexão, logout, falha de conexão, banimento), então a marca do novo
+  continua ligada e nenhum estado é publicado. Teste novo, um caso por evento.
+- **CA25. Baixar mídia sem conta não chama a biblioteca.** Dado o serviço sem conta pareada e conectada, quando chega o
+  pedido de download de mídia de uma mensagem, então a biblioteca não é chamada e a rota responde como as outras rotas que
+  exigem conexão respondem hoje (mesmo status e mesmo corpo). Com a conta conectada, o comportamento é o de hoje. Teste novo
+  em `tests/test_server.py`, com o cliente falso contando as chamadas.
+
+Fora de escopo deste adendo: reconferir a marca entre as consultas de `lookup_name` (janela residual já registrada).
