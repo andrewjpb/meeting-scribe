@@ -6,7 +6,7 @@ export function whatsappErrorText(error: WhatsAppError | null): string | null {
     case 'python-missing':
       return 'Este Mac não tem o Python 3. Instale pelo Homebrew (brew install python) ou em python.org e tente de novo.'
     case 'python-old':
-      return 'O Python 3 deste Mac é anterior ao 3.10. Instale uma versão nova pelo Homebrew (brew install python) ou em python.org.'
+      return 'O Python 3 deste Mac é anterior ao 3.12. Instale uma versão nova pelo Homebrew (brew install python) ou em python.org.'
     case 'install-failed':
       return 'Não foi possível instalar. Confira a internet e tente de novo.'
     case 'libmagic':

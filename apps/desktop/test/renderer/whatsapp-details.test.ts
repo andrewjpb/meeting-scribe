@@ -17,7 +17,7 @@ import {
   moodSummary,
   talkBalance,
 } from '../../src/renderer/src/features/whatsapp/chart-data'
-import { chatPhone, DETAILS_OPEN_MIN_WIDTH, detailsStartOpen, startsRun } from '../../src/renderer/src/features/whatsapp/format'
+import { chatPhone, DETAILS_OPEN_MIN_WIDTH, detailsStartOpen, startsRun, whatsappErrorText } from '../../src/renderer/src/features/whatsapp/format'
 import type { WhatsAppMessage } from '../../src/shared/whatsapp'
 
 const NOW = new Date(2026, 10, 18, 15, 30).getTime()
@@ -130,6 +130,12 @@ describe('conversa', () => {
     expect(chatPhone({ id: '123@lid', kind: 'person', phone: '+5511944440000' })).toBe('+5511944440000')
     expect(chatPhone({ id: '123@lid', kind: 'person' })).toBeNull()
     expect(chatPhone({ id: '120363000000000001@g.us', kind: 'group' })).toBeNull()
+  })
+})
+
+describe('textos de erro', () => {
+  it('Python antigo: diz o mínimo e como instalar (contrato 252)', () => {
+    expect(whatsappErrorText('python-old')).toBe('O Python 3 deste Mac é anterior ao 3.12. Instale uma versão nova pelo Homebrew (brew install python) ou em python.org.')
   })
 })
 

@@ -24,7 +24,7 @@ export const WHATSAPP_SERVICE_STATES = ['pairing', 'connected', 'disconnected', 
 export type WhatsAppServiceState = (typeof WHATSAPP_SERVICE_STATES)[number]
 
 /**
- * `python-missing`: não há `python3` no Mac; `python-old`: há, mas é anterior ao 3.10; `install-failed`: o
+ * `python-missing`: não há `python3` no Mac; `python-old`: há, mas é anterior ao 3.12; `install-failed`: o
  * ambiente ou o `pip` falharam; `libmagic`: o neonize não abre sem a `libmagic`; `start-failed`: o serviço não
  * subiu; `service`: o serviço não respondeu; `risk`: ação que exige o aceite do aviso, sem ele.
  */
@@ -32,7 +32,7 @@ export const WHATSAPP_ERRORS = ['python-missing', 'python-old', 'install-failed'
 export type WhatsAppError = (typeof WHATSAPP_ERRORS)[number]
 
 /** Versão mínima do `python3` do sistema. */
-export const WHATSAPP_PYTHON_MIN: readonly [number, number] = [3, 10]
+export const WHATSAPP_PYTHON_MIN: readonly [number, number] = [3, 12]
 
 export interface WhatsAppMe {
   name: string
