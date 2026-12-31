@@ -193,3 +193,35 @@ O `pnpm gates` inteiro da wave roda na integração.
 - **Critério extra.** Dado o script na versão final, quando se procura `> requirements.txt` no arquivo, então não há
   ocorrência; e a mensagem de uso (código 2, em stderr) cita o arquivo temporário. O teste de uso que já existe continua
   passando.
+
+## Adendo 2 — o que a revisão do contrato 256 deixou para o smoke (31/12/2026)
+
+A revisão cega do 256 aceitou os 26 critérios, mas quatro ligações da tela só foram provadas pela leitura do código, porque
+os testes de renderer não têm DOM. O smoke tem. Entram como critérios deste contrato, com checks no grupo do WhatsApp:
+
+- **CA-A. Clique em "Tentar de novo" da nota da atualização.** Dado o estado "Não foi possível atualizar" (nota
+  `whatsapp-update-failed`), quando o smoke clica em "Tentar de novo", então o serviço falso registra exatamente uma nova
+  tentativa de ligar e a tela volta a "Atualizando os componentes do WhatsApp…" ou ao estado seguinte.
+- **CA-B. Recusa com conta, com o painel aberto.** Dado o painel de pareamento aberto e a conta já pareada, quando o serviço
+  falso passa a recusar por versão, então o painel fecha sozinho, a nota com "conectar de novo" aparece e o canal
+  `scribe:whatsapp-pair-cancel` é chamado exatamente uma vez.
+- **CA-C. Clique em "Abrir Atualizações" no painel.** Dado o painel na recusa sem conta, quando o smoke clica em "Abrir
+  Atualizações", então a rota passa a `/configuracoes/geral` com a âncora de atualizações à vista.
+- **CA-D. Digitar limpa o erro do código.** Dado o erro "Não foi possível pedir o código. Confira o número e tente de novo."
+  à mostra, quando o smoke digita no campo do número, então a mensagem some; e, ao fechar o painel, nenhuma chamada nova a
+  `scribe:whatsapp-pair` acontece nos 4 s seguintes.
+
+E dois acertos pequenos na tela, que a mesma revisão apontou como opcionais e que este contrato passa a fazer, porque é ele
+que os consegue provar. **Superfície, mais um arquivo:** `apps/desktop/src/renderer/src/features/settings/WhatsAppSection.tsx`,
+só nestes dois pontos.
+
+- **CA-E. "Abrir Atualizações" fecha o painel.** Quando a pessoa clica em "Abrir Atualizações" no painel de pareamento, o
+  painel fecha e o cancelamento do pareamento é enviado uma vez, como em "Cancelar". Hoje o painel continua vivo na aba
+  escondida e segue consultando o serviço a cada 3 s. Prova: o check de CA-C confere também o cancelamento e que não há
+  chamada nova a `scribe:whatsapp-pair` nos 4 s seguintes; ao voltar para Contas, o painel está fechado.
+- **CA-F. O foco não se perde em "Tentar de novo" do quadro do QR.** Quando a pessoa aciona "Tentar de novo" dentro do quadro
+  pelo teclado, o botão some e o foco vai para a legenda "Gerando o QR…" (ou para o próprio quadro), nunca para o `body`.
+  Prova: check no smoke com `document.activeElement` depois do Enter.
+
+Os testes de renderer do 256 continuam passando sem edição, salvo o que CA-E mudar de propósito (o teste que hoje espera o
+painel aberto depois de "Abrir Atualizações", se existir).
