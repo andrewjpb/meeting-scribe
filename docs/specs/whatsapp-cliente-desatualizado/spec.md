@@ -3,6 +3,7 @@ feature: whatsapp-cliente-desatualizado
 titulo: O QR do WhatsApp volta a aparecer, o app atualiza sozinho a biblioteca de quem já instalou e diz o motivo quando o QR não vem
 status: aprovada
 aprovada_em: 2026-12-31
+desenho_aprovado_em: 2026-12-31
 versao_alvo: 0.35.1
 data: 2026-12-31
 semana: 2026-W53
@@ -70,19 +71,26 @@ Prefixos: **SVC** = `services/whatsapp-bridge`, **M** = `apps/desktop/src/main`,
   instalação de hoje. Não pede clique: acontece ao ligar.
 - **R6.** QUANDO refazer falha (sem internet, por exemplo), O SISTEMA DEVE manter o ambiente antigo, dizer "Não foi possível
   atualizar os componentes do WhatsApp. Verifique a internet e tente de novo." e oferecer "Tentar de novo". Nenhuma mensagem
-  guardada se perde.
+  guardada se perde. Neste estado a tela não mostra "Ligar" (faria o mesmo que "Tentar de novo") nem "Remover" (que apaga as
+  mensagens guardadas e não deve ficar ao lado de um erro).
 
 ### A tela dizer o motivo
 
 - **R7.** QUANDO o WhatsApp recusa a versão (405), O SISTEMA DEVE mostrar, no lugar do QR: "O WhatsApp recusou esta versão do
-  app. Atualize o LAP Reuniões para parear de novo.", com um atalho para Configurações › Atualizações. O serviço para de
-  recriar a conexão em ciclo.
+  app. Atualize o LAP Reuniões para parear de novo.", com o botão "Abrir Atualizações" (leva a Configurações › Geral, na
+  parte de atualizações) e "Cancelar". O quadro do QR, as instruções do celular e o campo do número ficam escondidos, porque
+  não funcionam neste estado. O serviço para de recriar a conexão em ciclo.
 - **R8.** QUANDO o QR não chega em 15 s e não há motivo conhecido, O SISTEMA DEVE mostrar "O QR não chegou. Verifique a
-  internet e tente de novo.", com "Tentar de novo". O quadro em branco sem prazo deixa de existir.
-- **R9.** QUANDO o pedido de código por número falha, O SISTEMA DEVE mostrar o erro ao lado do campo, e o mesmo motivo de R7
-  quando for o caso.
+  internet e tente de novo.", com "Tentar de novo", dentro do próprio quadro; as instruções e o campo do número continuam.
+  Antes dos 15 s, o quadro mostra um esqueleto com a forma de um QR e a legenda "Gerando o QR…". O quadro em branco sem
+  prazo deixa de existir.
+- **R9.** QUANDO o pedido de código por número falha, O SISTEMA DEVE mostrar, abaixo do campo e mantendo o número digitado,
+  "Não foi possível pedir o código. Confira o número e tente de novo."; QUANDO o motivo é a recusa por versão, a tela passa
+  para o estado de R7.
 - **R10.** O motivo da recusa também vale para quem já está pareado: QUANDO a conexão de uma conta pareada é recusada por
-  versão, o estado do WhatsApp no app mostra a mesma frase de R7.
+  versão, a tela mostra "O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo." — "conectar",
+  e não "parear", porque a conta não se perdeu — em Configurações (abaixo do estado, sem o botão "Parear") e no aviso da tela
+  do WhatsApp, onde "Abrir Contas" vira "Abrir Atualizações".
 
 ### Estabilidade do serviço
 

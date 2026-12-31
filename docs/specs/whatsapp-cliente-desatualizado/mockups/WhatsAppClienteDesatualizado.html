@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- Mockup estático da feature whatsapp-cliente-desatualizado (spec.md, R5 a R10), 31/12/2026, semana 2026-W53, versão alvo 0.35.1.
+     Oito quadros: ?only=01 mostra um quadro só (usado por gerar-png.sh). A tela é Configurações › Contas rolada até o bloco WhatsApp
+     (WhatsAppSection.tsx), com Note, Button, Section, SettingRow e Switch do app. Dados fictícios; o QR é um desenho que não codifica nada. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>WhatsApp: os estados novos do pareamento</title>
+<script>(function(){var m=location.search.match(/only=(\d\d)/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<script src="icones.js"></script>
+<style>
+/* tokens: cópia de apps/desktop/src/renderer/src/design/tokens.css */
+:root,[data-theme="light"]{color-scheme:light;--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent;
+--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,.12);--side-divider:rgba(255,255,255,.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6;--qr-dark:#061a3d;--qr-light:#ffffff}
+[data-theme="dark"]{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,.14);--line-strong:rgba(201,212,229,.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,.28)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-sunken);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:var(--text);-webkit-font-smoothing:antialiased}
+p,h1,h2{margin:0}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:48px;width:max-content}
+.bd>h2{font-size:15px;color:var(--title);margin-bottom:12px}.fr0{border:1px solid var(--line-strong);width:max-content}
+html.only .canvas{padding:0}html.only .bd,html.only .bd>h2{display:none}html.only .bd.sel{display:block}html.only .fr0{border:0}
+[data-theme]{color:var(--text)}
+.ic{flex:none;display:block}.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.label{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}.s12{font-size:12px;line-height:16px}.mut{color:var(--text-muted)}.w5{font-weight:500}
+.app{display:flex;width:1120px;height:740px;overflow:hidden;background:var(--bg)}
+/* barra lateral, nível Configurações (SidebarStack.tsx) */
+.side{flex:0 0 224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);position:relative}
+.side::after{content:"";position:absolute;right:0;top:0;bottom:0;width:1px;background:var(--side-edge)}
+.lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--side-divider)}
+.brand{flex:none;display:flex;align-items:center;gap:10px;padding:0 8px}.brand p{display:flex;flex-direction:column;gap:2px}.brand b{font-size:15px;line-height:20px;letter-spacing:-.2px}.brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;margin-top:16px;display:flex;flex-direction:column;gap:2px}
+.back{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;font-weight:500;margin-bottom:2px}
+.tab{display:flex;align-items:center;height:28px;padding:0 10px 0 28px;border-radius:4px;color:var(--side-muted)}.tab.on{background:var(--side-active);color:var(--side-text);font-weight:500}.tab kbd{font:inherit;font-weight:400;font-size:11px}
+.sfoot{flex:none;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}.slock kbd{font:inherit;font-size:12px}
+.sperm{padding:4px;border-top:1px solid var(--side-active)}.sperm .label{padding-top:4px;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px}.sperm .r i{width:6px;height:6px;background:var(--side-ok)}.sperm .r span:last-child{color:var(--side-muted)}
+/* Configurações (SettingsScreen.tsx) */
+.main{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column}
+.top{flex:none;padding:18px 32px 6px;border-bottom:1px solid var(--line)}.col{width:760px;margin:0 auto}
+.top .col{display:flex;align-items:center;justify-content:space-between}.top h1{font-size:15px;line-height:20px;font-weight:700;color:var(--title)}
+.busca{display:flex;align-items:center;gap:8px;width:240px;height:32px;padding:0 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised);color:var(--text-faint)}.busca kbd{font:inherit;font-size:11px}
+.rol{flex:1 1 0;min-height:0;overflow:hidden;padding:20px 32px 0}
+.sec{display:flex;flex-direction:column}.sec+.sec{margin-top:24px}.sec>.label{margin-bottom:4px}
+.box{margin-top:8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);overflow:hidden}.box>*{padding-left:12px;padding-right:12px;border-bottom:1px solid var(--line)}.box>*:last-child{border-bottom:0}
+.wa{display:flex;flex-direction:column;gap:10px;padding-top:12px;padding-bottom:12px}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:24px}.hd>div:first-child{min-width:0;display:flex;flex-direction:column;gap:2px}
+.bts{flex:none;display:flex;gap:8px;min-height:32px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:20px;align-items:center;min-height:44px;padding-top:8px;padding-bottom:8px}.row>div:first-child{display:flex;flex-direction:column;gap:1px}.ctl{display:flex;flex-wrap:wrap;gap:8px}
+.sw{display:flex;align-items:center;width:36px;height:20px;padding:2px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-sunken)}.sw i{width:14px;height:14px;border-radius:2px;background:var(--text-muted)}.sw.on{justify-content:flex-end;border-color:var(--accent);background:var(--accent)}.sw.on i{background:var(--on-accent)}
+.seg{display:flex;border:1px solid var(--line-strong);border-radius:4px;overflow:hidden}.seg span{height:28px;padding:4px 12px}.seg span+span{border-left:1px solid var(--line-strong)}.seg .on{background:var(--title);color:var(--bg);font-weight:500}
+.btn{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:4px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.pri{background:var(--accent);color:var(--on-accent)}.scd{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}.dan{color:var(--rec)}
+.note{display:flex;align-items:center;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken)}.note>.ic{color:var(--text-muted)}.note p{flex:1 1 0;min-width:0;text-wrap:pretty}
+.lnk{flex:none;font-weight:500;color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;white-space:nowrap}
+/* painel do pareamento (PairingPanel) */
+.par{display:flex;flex-direction:column;gap:12px;padding:12px;border:1px solid var(--line);border-radius:6px;background:var(--bg-sunken)}
+.duas{display:flex;align-items:flex-start;gap:24px}.inst{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:12px}
+.qr{flex:none;width:232px;height:232px;border-radius:4px;background:var(--bg-raised);display:block}
+.qr.msg{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;padding:20px}.qr.msg .ic{color:var(--text-muted)}.qr.msg p{text-wrap:pretty}
+.qr.esp{padding:20px;display:flex;flex-direction:column;justify-content:space-between}.esp svg{display:block}.esp rect{fill:var(--bg-sunken)}
+.num{display:flex;flex-direction:column;gap:6px}.lin{display:flex;gap:8px}
+.inp{flex:1 1 160px;min-width:0;height:32px;padding:5px 10px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised)}.inp.ph{color:var(--text-faint)}
+.err{color:var(--rec)}
+/* 08 */
+.duo{display:flex}.folha{width:896px;padding:24px 32px 32px;background:var(--bg);display:flex;flex-direction:column;gap:8px}.folha h1{font-size:15px;line-height:20px;font-weight:700;color:var(--title);margin-bottom:8px}
+.crop{border:1px solid var(--line-strong);border-radius:6px;overflow:hidden;background:var(--bg)}.folha .crop+.label{margin-top:16px}.wtop{height:140px;padding:20px 32px 0}
+</style></head><body><div class="canvas" id="c"></div>
+<script>
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+function logo(s){return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 100 100" class="ic"><rect width="100" height="100" rx="6" style="fill:var(--logo-tile)"/><path d="M20 25L20 75L55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"/><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"/></svg>';}
+var RECUSA='O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.',RECUSA_PAREADA='O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.';
+function side(){return '<aside class="side"><div class="lights"><i></i><i></i><i></i></div><div class="brand">'+logo(28)+'<p><b>LAP Reuniões</b><small>LAP SOFTWARE</small></p></div><nav><div class="back">'+ic('chevron-left')+ic('settings')+'Configurações</div>'
++['Geral','Gravação','Claude','Arquivos','Contas','Email','Plugins','Conexões','Sobre'].map(function(t,i){return '<div class="tab'+(t==='Contas'?' on':'')+'"><span class="fl">'+t+'</span><kbd>⌘'+(i+1)+'</kbd></div>';}).join('')
++'</nav><div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="label">Permissões</p><div class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></div><div class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></div></div></div></aside>';}
+function btn(t,c){return '<span class="btn '+c+'">'+t+'</span>';}
+function note(t,a){return '<div class="note">'+ic('triangle-alert')+'<p>'+t+'</p>'+(a?'<span class="lnk">'+a+'</span>':'')+'</div>';}
+function row(n,d,c){return '<div class="row"><div><p class="w5">'+n+'</p><p class="s12 mut">'+d+'</p></div><div class="ctl">'+c+'</div></div>';}
+function sw(on){return '<span class="sw'+(on?' on':'')+'"><i></i></span>';}
+function bloco(linha,bts,corpo){return '<div class="wa"><div class="hd"><div><p class="w5">WhatsApp</p><p class="s12 mut fl" style="flex:none">'+linha+'</p></div><div class="bts">'+bts+'</div></div>'+note('Este recurso usa um cliente não oficial do WhatsApp. O WhatsApp pode bloquear o seu número. Use por sua conta e risco.')+corpo+'</div>';}
+function tela(t,linha,bts,corpo){return '<div class="app" data-theme="'+t+'">'+side()+'<main class="main"><div class="top"><div class="col"><h1>Contas</h1><div class="busca">'+ic('search')+'<span class="fl">Buscar configuração</span><kbd>⌘F</kbd></div></div></div><div class="rol"><div class="col">'
++'<section class="sec"><h2 class="label">WhatsApp</h2><div class="box">'+bloco(linha,bts,corpo)
++row('Notificações do WhatsApp','Uma notificação do macOS a cada mensagem recebida, menos da conversa que está aberta na frente. Com o app bloqueado, sem o texto.',sw(1))
++row('Só pessoas (sem grupos)','Mensagens de grupo não geram notificação.',sw(1))
++row('Mostrar quando estou digitando','Quem está na conversa aberta vê "digitando…" enquanto você escreve. Desligado, ninguém vê.',sw(0))+'</div></section>'
++'<section class="sec"><h2 class="label">Ritmo das respostas automáticas</h2><p class="s12 mut" style="margin-top:2px">Vale para toda conversa em Responder sozinho que usa o ritmo padrão.</p><div class="box"><div style="padding-top:12px;padding-bottom:12px">'+note('Isso deixa as respostas com ritmo de gente e reduz o risco de bloqueio, mas não elimina: o WhatsApp pode bloquear contas que respondem de forma automática.')+'</div>'
++row('Ritmo','Quanto o agente espera depois da mensagem antes de responder. O tempo é sorteado a cada resposta.',RITMO)
++row('Marcar como lida antes de responder','A mensagem aparece como lida, o agente “lê” por alguns segundos e só então mostra “digitando…”.',sw(1))
++row('Dividir respostas longas em mensagens curtas','Resposta com mais de um parágrafo ou de 280 caracteres sai em até 3 mensagens, cada uma com o seu “digitando…”.',sw(1))+'</div></section></div></div></main></div>';}
+var RITMO='<span class="seg"><span>Rápido</span><span class="on">Natural</span><span>Calmo</span><span>Personalizado</span></span><p style="flex-basis:100%">Responde entre <span class="w5">2 e 5 minutos</span> depois da mensagem.</p>';
+/* QR de enfeite: 33 módulos de ruído com três cantos; sem formato, máscara nem correção, não lê em celular nenhum */
+function qr(){var n=33,d='',s=7;function canto(x,y){return (x<8&&y<8)||(x>n-9&&y<8)||(x<8&&y>n-9);}
+for(var y=0;y<n;y++)for(var x=0;x<n;x++){s=(s*1103515245+12345)%2147483648;if(!canto(x,y)&&(s>>16)%2)d+='M'+(x+4)+' '+(y+4)+'h1v1h-1z';}
+[[0,0],[n-7,0],[0,n-7]].forEach(function(p){var a=p[0]+4,b=p[1]+4;d+='M'+a+' '+b+'h7v7h-7zM'+(a+1)+' '+(b+1)+'v5h5v-5zM'+(a+2)+' '+(b+2)+'h3v3h-3z';});
+return '<svg class="qr" viewBox="0 0 41 41" shape-rendering="crispEdges" style="background:var(--qr-light)"><path d="'+d+'" style="fill:var(--qr-dark)"/></svg>';}
+var ESPERA='<div class="qr esp"><svg width="192" height="164" viewBox="0 0 192 164"><rect width="52" height="52"/><rect x="140" width="52" height="52"/><rect y="112" width="52" height="52"/><rect x="64" width="64" height="12"/><rect x="64" y="20" width="40" height="12"/><rect x="64" y="40" width="64" height="12"/><rect y="64" width="192" height="12"/><rect y="88" width="128" height="12"/><rect x="140" y="88" width="52" height="12"/><rect x="64" y="112" width="128" height="12"/><rect x="64" y="132" width="88" height="12"/><rect x="64" y="152" width="128" height="12"/></svg><p class="s12 mut">Gerando o QR…</p></div>';
+var SEMQR='<div class="qr msg">'+ic('triangle-alert')+'<p>O QR não chegou. Verifique a internet e tente de novo.</p>'+btn('Tentar de novo','scd')+'</div>';
+function painel(quadro,num,erro){return '<div class="par"><div class="duas">'+quadro+'<div class="inst"><p class="w5">Abra o WhatsApp no celular › Aparelhos conectados › Conectar um aparelho</p><p class="s12 mut">Aponte a câmera do celular para o QR code. Ele se renova sozinho enquanto esta tela estiver aberta.</p><div class="num"><p class="s12 w5">Ou conecte pelo número</p><div class="lin"><span class="inp'+(num?'':' ph')+'">'+(num||'+55 11 91234-5678')+'</span>'+btn('Pedir código','scd')+'</div>'+(erro?'<p class="s12 err">'+erro+'</p>':'')+'</div></div></div><div>'+btn('Cancelar','scd')+'</div></div>';}
+var RECUSADO='<div class="par">'+note(RECUSA)+'<div class="lin">'+btn('Abrir Atualizações','pri')+btn('Cancelar','scd')+'</div></div>';
+var AG='Aguardando pareamento',DESL=btn('Desligar','scd');
+function folha(t){return '<div class="folha" data-theme="'+t+'"><h1>'+(t==='light'?'Tema claro':'Tema escuro')+'</h1><p class="label">Tela WhatsApp, no topo, no lugar das conversas</p><div class="crop wtop">'+note(RECUSA_PAREADA,'Abrir Atualizações')+'</div>'
++'<p class="label">Configurações › Contas › WhatsApp, com a conta já pareada</p><div class="box" style="margin-top:0;width:760px">'+bloco('Desconectado',DESL,note(RECUSA_PAREADA,'Abrir Atualizações'))+'</div></div>';}
+var Q=[
+['01','Atualizando os componentes',tela('light','Atualizando os componentes do WhatsApp… · Baixando e instalando do PyPI…','','')],
+['02','Não foi possível atualizar',tela('light','Parado','',note('Não foi possível atualizar os componentes do WhatsApp. Verifique a internet e tente de novo.','Tentar de novo'))],
+['03','Recusou esta versão, claro',tela('light',AG,DESL,RECUSADO)],
+['04','Recusou esta versão, escuro',tela('dark',AG,DESL,RECUSADO)],
+['05','O QR não chegou',tela('light',AG,DESL,painel(SEMQR))],
+['06','Gerando o QR',tela('light',AG,DESL,painel(ESPERA))],
+['07','Erro do código por número',tela('light',AG,DESL,painel(qr(),'+55 11 90000-0000','Não foi possível pedir o código. Confira o número e tente de novo.'))],
+['08','Recusa fora do pareamento','<div class="duo">'+folha('light')+folha('dark')+'</div>']];
+document.getElementById('c').innerHTML=Q.map(function(q){return '<section class="bd'+(window.__only===q[0]?' sel':'')+'"><h2>'+q[0]+' · '+q[1]+'</h2><div class="fr0">'+q[2]+'</div></section>';}).join('');
+/* conferência de corte: sai no data-conferencia do <html> */
+var probs=[];
+document.querySelectorAll('.bd *').forEach(function(e){if(!e.offsetParent)return;if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)probs.push('largura:'+e.className+':'+e.textContent.slice(0,40));if(/\b(qr|par|side|crop|wa)\b/.test(e.getAttribute('class')||'')&&e.scrollHeight>e.clientHeight+1)probs.push('altura:'+e.getAttribute('class'));});
+var s=document.querySelector('.bd.sel .fr0');if(s)probs.push('quadro='+s.offsetWidth+'x'+s.offsetHeight);
+document.documentElement.setAttribute('data-conferencia',probs.join(' | '));
+</script></body></html>

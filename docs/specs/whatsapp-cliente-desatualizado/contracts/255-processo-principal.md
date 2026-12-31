@@ -1,6 +1,6 @@
 # Contrato 255 — Processo principal: ambiente refeito, motivo, saída, duplicado e log
 
-Feature: whatsapp-cliente-desatualizado · Versão: 0.35.1 · Wave: 2 · Depende de: 252, 253
+Feature: whatsapp-cliente-desatualizado · Versão: 0.35.1 · Wave: 2 · Depende de: 252, 253, 254
 Requisitos da spec: R3 a R6, R7, R9 e R10 (o repasse), R12 a R14 (DT3, DT4, DT7, DT9, DT10, DT11). Caminhos relativos a
 `apps/desktop/`, salvo indicação. As linhas são as da tag `v0.35.0`.
 
@@ -33,11 +33,21 @@ Requisitos da spec: R3 a R6, R7, R9 e R10 (o repasse), R12 a R14 (DT3, DT4, DT7,
   |---|---|
   | `WHATSAPP_UPDATING_TEXT` | `Atualizando os componentes do WhatsApp…` |
   | `WHATSAPP_UPDATE_FAILED_TEXT` | `Não foi possível atualizar os componentes do WhatsApp. Verifique a internet e tente de novo.` |
-  | `WHATSAPP_OUTDATED_TEXT` | `O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.` |
   | `WHATSAPP_NO_QR_TEXT` | `O QR não chegou. Verifique a internet e tente de novo.` |
 
-- `whatsappStateLabel` (`:293`) aceita também `reason` e `busy` (opcionais): `busy: 'updating'` → `WHATSAPP_UPDATING_TEXT`;
-  `reason: 'outdated'` fora de `connected` → `WHATSAPP_OUTDATED_TEXT`; o resto como hoje.
+- `whatsappRefusalText(status: Pick<WhatsAppStatus, 'state' | 'reason'>): string | null`, nova e pura: a **única** fonte das frases
+  da recusa, para o main e o renderer.
+
+  | `state` | `reason` | Devolve |
+  |---|---|---|
+  | `pairing` (sem conta) | `'outdated'` | `O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.` |
+  | `disconnected` (conta já pareada) | `'outdated'` | `O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.` |
+  | qualquer outro, ou sem `reason` | — | `null` |
+
+- `whatsappStateLabel` (`:293`) continua dizendo só o **estado**, como hoje, com ou sem `reason`: "Aguardando pareamento",
+  "Desconectado"… Ganha apenas `busy` (opcional): `'updating'` → `WHATSAPP_UPDATING_TEXT`.
+- `whatsappStateSummary(status)`, nova e pura, para o contexto do Assistente: o rótulo e, quando `whatsappRefusalText` não é `null`,
+  `. ` e a frase. Sem recusa, é igual ao rótulo.
 
 ### `src/shared/ipc.ts`
 `:476`, a resposta de `scribe:whatsapp-pair`: `WhatsAppPairing | { error: WhatsAppError; reason?: WhatsAppReason | undefined }`.
@@ -104,6 +114,8 @@ typecheck). Nada mais do renderer.
 - `index.ts:3737`: usa o tratador, com `prazoMs` 4 000 e `esperar` = `services.whatsapp.dispose()`. As outras linhas do bloco ficam,
   na mesma ordem (o atendimento antes do WhatsApp).
 - `index.ts:1370`: com `smokeFixtures`, `listProcesses: () => Promise.resolve([])`.
+- `index.ts:1765` (`assistantState`): `whatsappStateSummary(whatsapp.status())` no lugar de `whatsappStateLabel(…)`. O texto vai para a
+  linha `- WhatsApp: …` do `ESTADO.md` (`src/main/chat/sources.ts:168`), que não muda.
 
 ## Critérios de aceite
 
@@ -146,8 +158,23 @@ typecheck). Nada mais do renderer.
 - **CA16.** Dado `/pair` com `reason`, então `pair({})` devolve `{ state, qr: null, code: null, reason: 'outdated' }`. Dado 502 com
   `reason`, então `pair({ phone })` devolve `{ error: 'service', reason: 'outdated' }`; sem, exatamente `{ error: 'service' }`.
 - **CA17. Compatível.** Dado respostas sem o campo, ou com `reason: "outra-coisa"`, então são aceitas e `reason` fica ausente.
-- **CA18. Rótulo** (`test/whatsapp.test.ts`). Dado `reason: 'outdated'` com `pairing` ou `disconnected`, então
-  `whatsappStateLabel` é `WHATSAPP_OUTDATED_TEXT`; com `connected`, `Conectado como …`. As quatro constantes têm o texto da tabela.
+- **CA18. Rótulo e frase** (`test/whatsapp.test.ts`). Dado cada estado, com e sem `reason: 'outdated'`, então `whatsappStateLabel` é o
+  mesmo texto nos dois casos: `Aguardando pareamento` com `pairing`, `Desconectado` com `disconnected`. Com `busy: 'updating'`, é
+  `Atualizando os componentes do WhatsApp…`. `whatsappRefusalText` devolve, letra por letra, o que diz a tabela dela, inclusive
+  `null` em `connected`, `stopped` e `banned`. As três constantes têm o texto da tabela. Os casos de hoje do rótulo passam sem
+  edição.
+
+### Contexto do Assistente (`test/assistant.test.ts`)
+- **CA29.** Dado `stateMarkdown` com `whatsapp: whatsappStateSummary(status)`, então o `ESTADO.md` tem, como linha inteira:
+  - `{ state: 'disconnected', me: null, reason: 'outdated' }`:
+    `- WhatsApp: Desconectado. O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.`
+  - `{ state: 'pairing', me: null, reason: 'outdated' }`:
+    `- WhatsApp: Aguardando pareamento. O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.`
+  - `{ state: 'disconnected', me: null }`: `- WhatsApp: Desconectado`
+
+  E, lido como texto, `src/main/index.ts` usa `whatsappStateSummary(whatsapp.status())` em `assistantState` e não usa mais
+  `whatsappStateLabel`. Os testes de hoje de `stateMarkdown` (`test/assistant.test.ts:396`) passam sem edição: eles dão a linha já
+  pronta.
 
 ### Sair e duplicado
 - **CA19** (`test/sair-esperando.test.ts`, novo, relógio falso). Dado `esperar` que resolve em 1 s, então `preventDefault` é
