@@ -1,0 +1,143 @@
+<!doctype html>
+<!-- Mockup estático da feature nome-lap-workspace (spec docs/specs/nome-lap-workspace/spec.md, R1, R8, R9), 31/12/2026, semana 2026-W53, versão
+     alvo 0.36.0. Cinco quadros: NomeLapWorkspace.html?only=01 mostra um quadro só (usado por gerar-png.sh). A tela Início segue InicioScreen.tsx e o
+     mockup 09 de _archive/notificacoes-triagem; a faixa segue design/Note.tsx no lugar da faixa da agenda (CalendarBanner.tsx). Ícones lucide em
+     icones.js. Dados fictícios; "agora" é 31/12/2026, 14:32. -->
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>LAP Workspace: telas da troca de nome</title>
+<script>(function(){var m=location.search.match(/only=(\d\d)/);if(m){document.documentElement.className="only";window.__only=m[1];}})();</script>
+<script src="icones.js"></script>
+<style>
+/* tokens: cópia de apps/desktop/src/renderer/src/design/tokens.css */
+:root,[data-theme="light"]{color-scheme:light;--bg:#ffffff;--bg-raised:#ffffff;--bg-sunken:#eef2f9;--line:#e3e9f2;--line-strong:#c9d4e5;--title:#0a2a5e;--text:#061a3d;--text-muted:#5b6b85;--text-faint:#7f8da6;--accent:#1e5bb8;--on-accent:#ffffff;--hl:rgba(30,91,184,.14);--rec:#c62f34;--focus:#1e5bb8;--side-edge:transparent;--lock-veil:rgba(6,26,61,.45);
+--side-bg:#0a2a5e;--side-text:#ffffff;--side-muted:#a8b5cc;--side-active:rgba(255,255,255,.12);--side-divider:rgba(255,255,255,.2);--side-ok:#3b82f6;--logo-tile:#ffffff;--logo-mark:#0a2a5e;--logo-dot:#3b82f6}
+[data-theme="dark"]{color-scheme:dark;--bg:#061a3d;--bg-raised:#0a2a5e;--bg-sunken:#04122b;--line:rgba(201,212,229,.14);--line-strong:rgba(201,212,229,.28);--title:#ffffff;--text:#ffffff;--text-muted:#a8b5cc;--text-faint:#7c8cab;--accent:#5392f7;--on-accent:#061a3d;--hl:rgba(59,130,246,.22);--rec:#f0656b;--focus:#3b82f6;--side-edge:rgba(201,212,229,.28);--lock-veil:rgba(4,18,43,.6)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-sunken);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:var(--text);-webkit-font-smoothing:antialiased}
+p,h1,h2,h3,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+.canvas{padding:48px;display:flex;flex-direction:column;gap:48px;width:max-content}
+.bd>h2{font-size:15px;color:var(--title);margin-bottom:12px}.fr0{border:1px solid var(--line-strong);width:max-content}
+html.only .canvas{padding:0}html.only .bd,html.only .bd>h2{display:none}html.only .bd.sel{display:block}html.only .fr0{border:0}
+[data-theme]{color:var(--text)}
+.ic{flex:none;display:block}.fl{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tn{font-variant-numeric:tabular-nums}.sp{flex:1 1 0}
+.label{font-size:11px;line-height:16px;font-weight:500;color:var(--text-muted)}.s12{font-size:12px;line-height:16px}.mut{color:var(--text-muted)}.fnt{color:var(--text-faint)}
+.lnk{color:var(--accent);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;white-space:nowrap}
+.app{position:relative;display:flex;width:1120px;height:740px;overflow:hidden;background:var(--bg)}
+/* barra lateral (Sidebar.tsx) */
+.side{flex:0 0 224px;width:224px;height:100%;display:flex;flex-direction:column;padding:0 12px;background:var(--side-bg);color:var(--side-text);position:relative}
+.side::after{content:"";position:absolute;right:0;top:0;bottom:0;width:1px;background:var(--side-edge)}
+.lights{flex:none;height:52px;padding:18px 0 0 6px;display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--side-divider)}
+.brand{flex:none;display:flex;align-items:center;gap:10px;padding:0 8px}.brand p{display:flex;flex-direction:column;gap:2px;min-width:0}.brand b{font-size:15px;line-height:20px;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand small{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.14em;color:var(--side-muted)}
+.side nav{flex:1 1 auto;min-height:0;margin-top:16px;display:flex;flex-direction:column;gap:2px}
+.srow{flex:none;display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:4px;color:var(--side-muted)}.srow.on{background:var(--side-active);color:var(--side-text)}.srow .n{font-size:12px;font-weight:500;color:var(--side-text)}
+.sfoot{flex:none;margin-top:4px;padding-top:4px;border-top:1px solid var(--side-divider)}
+.slock{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;margin-bottom:4px;color:var(--side-muted)}.slock kbd{font:inherit;font-size:12px}
+.sperm{padding:4px;border-top:1px solid var(--side-active)}.sperm .label{padding-top:4px;color:var(--side-muted)}
+.sperm .r{display:flex;align-items:center;gap:8px;height:28px;font-size:12px}.sperm .r i{width:6px;height:6px;background:var(--side-ok)}.sperm .r span:last-child{color:var(--side-muted)}
+/* controles */
+.btn{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;white-space:nowrap;border:1px solid transparent;flex:none}
+.pri{background:var(--accent);color:var(--on-accent)}.sec{border-color:var(--line-strong);background:var(--bg-raised);color:var(--title)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px;gap:6px}
+/* faixa: Note (design/Note.tsx) no lugar do CalendarBanner, px-8 pt-3 */
+.fx{flex:none;padding:12px 32px 0}
+.note{display:flex;align-items:center;gap:10px;padding:8px 12px;border-left:3px solid var(--title);background:var(--bg-sunken)}
+.note>.ic{color:var(--text-muted)}.note p{flex:1 1 320px;min-width:0;text-wrap:pretty}
+.acts{flex:none;display:flex;align-items:center;gap:8px}.acts .lnk{font-weight:500}
+.qb{display:inline-flex;align-items:center;height:28px;padding:0 8px;border-radius:4px;font-size:12px;color:var(--text-muted);white-space:nowrap}
+/* Início */
+.main{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column}
+.ph{flex:none;padding:20px 32px 0;display:flex;align-items:flex-end;justify-content:space-between;gap:16px}
+.pt{font-size:20px;line-height:26px;font-weight:700;letter-spacing:-.3px;color:var(--title);margin-bottom:2px}
+.upd{display:flex;align-items:center;gap:12px}
+.grid{flex:1 1 0;min-height:0;display:flex;gap:24px;padding:16px 32px 20px}
+.agenda{flex:0 0 380px;display:flex;flex-direction:column;min-height:0}
+.bh{display:flex;align-items:baseline;gap:8px;height:28px;border-bottom:1px solid var(--line-strong)}.bh h2,.ich h2{font-size:14px;line-height:20px;font-weight:600;color:var(--title)}
+.tl{position:relative;display:flex;flex-direction:column;gap:6px;padding:10px 0 8px}.tl::before{content:"";position:absolute;left:55px;top:18px;bottom:16px;width:1px;background:var(--line-strong)}
+.tl li{position:relative;padding-left:72px}.tl time{position:absolute;left:0;top:8px;width:44px;font-size:12px;line-height:16px;color:var(--text-muted);text-align:right;font-variant-numeric:tabular-nums}
+.nd{position:absolute;left:52px;top:12px;width:7px;height:7px;background:var(--title)}.past .nd{background:var(--text-faint)}.on .nd{background:var(--accent)}
+.lim{height:16px}.tl .lim time{top:0;color:var(--text-faint)}.lm{position:absolute;left:52px;top:7px;width:7px;height:1px;background:var(--line-strong)}
+.gap{height:20px;font-size:11px;color:var(--text-faint)}
+.now{height:16px}.tl .now time{top:0;color:var(--accent);font-weight:500}.nl{position:absolute;left:52px;right:0;top:8px;height:1px;background:var(--accent)}.nlb{position:absolute;right:0;top:-8px;font-size:11px;line-height:16px;font-weight:500;color:var(--accent)}
+.ev{display:flex;flex-direction:column;gap:2px;padding:6px 10px;border:1px solid var(--line);border-radius:4px}.ev.cur{padding:8px 10px;border-color:var(--accent);background:var(--hl)}
+.eh{display:flex;align-items:center;gap:8px}.eh b{font-weight:500;color:var(--title)}.past .eh b{color:var(--text-muted)}
+.src{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:4px;background:var(--bg-sunken);font-size:11px;font-weight:500;color:var(--text-muted)}
+.ea{display:flex;align-items:center;gap:6px;margin-top:2px}.cur .ea{margin-top:6px}.nowl{white-space:nowrap;font-size:12px;font-weight:500;color:var(--accent)}
+.tom{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-top:1px solid var(--line-strong);margin-top:auto}.tom .ic{color:var(--text-muted)}
+.cards{flex:1 1 0;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
+.icard{padding:10px 12px 12px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}
+.ich{display:flex;align-items:center;gap:8px;height:24px;margin-bottom:4px}
+.vb{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:var(--rec)}.vb i{width:6px;height:6px;background:var(--rec)}
+.li{display:flex;align-items:center;gap:10px;height:32px;border-bottom:1px solid var(--line)}.li:last-child{border-bottom:0}.li .ic{color:var(--text-muted)}.li b{color:var(--title)}.li .t{font-weight:500;color:var(--title)}
+.cb{width:16px;height:16px;border:1px solid var(--text-faint);border-radius:3px;background:var(--bg-raised)}
+.ut{font-weight:500;color:var(--title)}
+/* 03 */
+.vin{width:896px;padding:20px 0 24px;background:var(--bg);display:flex;flex-direction:column;gap:20px}.vin .cap{padding:0 32px;margin-bottom:-20px}
+/* 04 */
+.duo{display:flex}.half{padding:40px 0 24px;display:flex;flex-direction:column;align-items:center;background:var(--bg-sunken)}
+.alert{width:300px;padding:20px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);display:flex;flex-direction:column}
+.alert h3{margin-top:14px;font-size:13px;line-height:20px;font-weight:700;color:var(--title)}.alert p{margin-top:4px}.alert .btn{margin-top:16px;justify-content:center}
+.foot{padding:16px 32px 20px;background:var(--bg);border-top:1px solid var(--line-strong);color:var(--text-muted)}
+/* 05 */
+.col{width:640px;padding:28px 32px 32px;background:var(--bg);display:flex;flex-direction:column;gap:24px}.col.b{border-left:1px solid var(--line-strong)}
+.rw{display:flex;gap:24px;align-items:flex-start}.blk{display:flex;flex-direction:column;gap:8px;min-width:0}.blk>.s12{color:var(--text-muted)}
+.col h1{font-size:15px;line-height:20px;color:var(--title)}
+.crop{height:250px}.crop .side{height:250px;overflow:hidden}
+.mbar{display:flex;align-items:center;gap:16px;height:28px;padding:0 12px;background:var(--bg-sunken);border:1px solid var(--line-strong);border-bottom:0;white-space:nowrap}.mbar b{font-weight:700}
+.mbar .op{background:var(--accent);color:var(--on-accent);border-radius:4px;padding:0 8px;margin:0 -8px}
+.menu{border:1px solid var(--line-strong);border-radius:0 0 6px 6px;background:var(--bg-raised);padding:4px}
+.mi{display:flex;align-items:center;gap:8px;min-height:24px;padding:2px 8px;white-space:nowrap}.mi.on{background:var(--accent);color:var(--on-accent);border-radius:4px}.mi.off{color:var(--text-faint)}.mi kbd{font:inherit;color:var(--text-muted)}.mi .ck{width:12px;margin-right:-2px}
+.menu hr{border:0;height:1px;background:var(--line);margin:4px 8px}
+.lockbg{width:576px;padding:24px 0;display:flex;justify-content:center;position:relative;background:var(--bg)}.lockbg::before{content:"";position:absolute;inset:0;background:var(--lock-veil)}
+.lock{position:relative;width:380px;padding:24px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised);display:flex;flex-direction:column;gap:12px}.lock .b{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:var(--title)}
+.lock h2{font-size:17px;line-height:24px;font-weight:700;color:var(--title)}.inp{height:32px;border:1px solid var(--line-strong);border-radius:4px;background:var(--bg-raised)}
+.sob{width:576px}.panel{margin-top:8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--bg-raised)}.set{display:grid;grid-template-columns:minmax(0,1fr) 340px;column-gap:20px;align-items:center;min-height:44px;padding:8px 12px;border-bottom:1px solid var(--line)}.set:last-child{border:0}.set b{font-weight:500}
+</style></head><body><div class="canvas" id="c"></div>
+<script>
+var NOME='LAP Workspace';
+function ic(n,s){s=s||16;return '<svg class="ic" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">'+IC[n]+'</svg>';}
+/* símbolo da LAP: na barra e no bloqueio (LapSymbol.tsx) e o ícone do app (quadrado azul, L branco) */
+function logo(s){return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 100 100" class="ic"><rect width="100" height="100" rx="6" style="fill:var(--logo-tile)"/><path d="M20 25L20 75L55 75" fill="none" style="stroke:var(--logo-mark)" stroke-width="8" stroke-linecap="square"/><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"/></svg>';}
+function icone(s){return '<svg width="'+s+'" height="'+s+'" viewBox="0 0 100 100" class="ic"><rect width="100" height="100" rx="6" style="fill:var(--side-bg);stroke:var(--line-strong)"/><path d="M20 25L20 75L55 75" fill="none" style="stroke:var(--logo-tile)" stroke-width="8" stroke-linecap="square"/><rect x="62" y="58" width="22" height="22" style="fill:var(--logo-dot)"/></svg>';}
+function marca(){return '<div class="lights"><i></i><i></i><i></i></div><div class="brand">'+logo(28)+'<p><b data-marca>'+NOME+'</b><small>LAP SOFTWARE</small></p></div>';}
+var NAV=[['house','Início'],['layout-dashboard','Boards'],['bell','Notificações',7],['notebook-text','Reuniões'],['square-check','Tarefas',2],['sparkles','Assistente'],['mail','Email',2],['funnel','Funil'],['at-sign','Redes'],['bot','Automações'],['smartphone','WhatsApp'],['settings','Configurações']];
+function nav(n){return '<nav>'+NAV.slice(0,n).map(function(r,i){return '<div class="srow'+(i?'':' on')+'">'+ic(r[0])+'<span class="fl">'+r[1]+'</span>'+(r[2]?'<span class="n tn">'+r[2]+'</span>':'')+'</div>';}).join('')+'</nav>';}
+function side(){return '<aside class="side">'+marca()+nav(12)+'<div class="sfoot"><div class="slock">'+ic('lock')+'<span class="fl">Bloquear</span><kbd>⌘⇧L</kbd></div><div class="sperm"><p class="label">Permissões</p><div class="r"><i></i><span class="fl">Microfone</span><span>concedido</span></div><div class="r"><i></i><span class="fl">Áudio do sistema</span><span>ok</span></div></div></div></aside>';}
+function faixa(i,t,a){return '<div class="fx"><div class="note">'+ic(i)+'<p>'+t+'</p><span class="acts">'+a+'</span></div></div>';}
+var PERGUNTA=faixa('info','O app mudou de nome. O LAP Reuniões antigo ainda está em Aplicativos.','<span class="lnk">Mover o antigo para o Lixo</span><span class="qb">Agora não</span>');
+function ev(c,h,t,s,l,x){return '<li class="'+c+'"><time>'+h+'</time><span class="nd"></span><div class="ev'+(c==='on'?' cur':'')+'"><div class="eh"><b class="fl">'+t+'</b><span class="src">'+s+'</span></div><p class="s12 mut tn">'+l+'</p>'+(x||'')+'</div></li>';}
+function card(t,l,b,v){return '<section class="icard"><header class="ich"><h2>'+t+'</h2>'+(v||'')+'<span class="sp"></span>'+(l?'<span class="lnk s12">'+l+'</span>':'')+'</header>'+b+'</section>';}
+function tar(t,o){return '<div class="li"><span class="cb"></span><span class="fl t">'+t+'</span><span class="s12 mut">'+o+'</span></div>';}
+function pen(i,n,t){return '<div class="li">'+ic(i,14)+'<span class="fl"><b>'+n+'</b> '+t+'</span>'+ic('chevron-right',14)+'</div>';}
+function inicio(){return '<main class="main">'+PERGUNTA+'<div class="ph"><div><h1 class="pt">Boa tarde, Ana</h1><p class="mut">Quinta-feira, 31 de dezembro de 2026</p></div><div class="upd"><span class="s12 mut tn">Atualizado às 14:32</span><span class="btn sec">'+ic('refresh-cw')+'Atualizar</span></div></div><div class="grid"><section class="agenda"><header class="bh"><h2>Agenda de hoje</h2><span class="s12 mut">4 eventos</span></header><ol class="tl"><li class="lim"><time>08:00</time><span class="lm"></span></li>'
++ev('past','09:00','Reunião diária','Google','09:00 – 09:30 · Google Meet','<div class="ea"><span class="lnk s12">Reunião gravada</span><span class="s12 fnt tn">· 28 min</span></div>')
++'<li class="gap">livre até 14:00</li>'
++ev('on','14:00','Planejamento de janeiro','Microsoft','14:00 – 15:00 · Teams · 5 participantes','<div class="ea"><span class="nowl tn">Em andamento · faltam 28 min</span><span class="sp"></span><span class="btn pri sm">'+ic('mic',14)+'Transcrever</span></div>')
++'<li class="now"><time>14:32</time><span class="nl"></span><span class="nlb">agora</span></li>'
++ev('','16:00','Revisão do contrato','Mac','16:00 – 16:30 · Sala 2')+ev('','17:30','Proposta da loja virtual','Google','17:30 – 18:00 · Google Meet')
++'<li class="lim"><time>19:00</time><span class="lm"></span></li></ol><div class="tom">'+ic('calendar',14)+'<span class="fl">Amanhã: nenhum evento</span>'+ic('chevron-right',14)+'</div></section><div class="cards">'
++card('Tarefas','Abrir Tarefas',tar('Enviar a proposta revisada','Loja virtual')+tar('Responder sobre o aditivo','Email')+tar('Revisar o roteiro do treinamento','Reunião diária'),'<span class="vb"><i></i>2 vencidas</span>')
++card('Pendências','Ver notificações',pen('smartphone',3,'conversas do WhatsApp sem resposta')+pen('mail',5,'e-mails pendentes')+pen('inbox',2,'emails não lidos'))
++card('Última reunião','Abrir','<p class="ut">Reunião diária</p><p class="s12 mut tn">hoje, 09:00 · 28 min</p><p class="fl" style="margin-top:4px">Ordem da semana fechada e entregas de janeiro divididas.</p>')
++card('Automações','','<div class="li">'+ic('clock',14)+'<span class="fl">Próxima: <b style="font-weight:500">Resumo das pendências</b></span><span class="s12 mut tn">hoje, 18:00</span></div>')
++'</div></div></main>';}
+function tela(t){return '<div class="app" data-theme="'+t+'">'+side()+inicio()+'</div>';}
+function q3(){return '<div class="vin" data-theme="light"><p class="label cap">Depois de “Mover o antigo para o Lixo”, deu certo</p>'+faixa('check','O LAP Reuniões antigo foi para o Lixo.','<span class="qb">Fechar</span>')+'<p class="label cap" style="margin-top:4px">Depois de “Mover o antigo para o Lixo”, não deu certo</p>'+faixa('triangle-alert','Não foi possível mover o LAP Reuniões antigo. Apague-o pela pasta Aplicativos do Finder.','<span class="qb">Fechar</span>')+'</div>';}
+function alerta(t){return '<div class="half" style="width:448px" data-theme="'+t+'"><div class="alert">'+icone(48)+'<h3>O LAP Reuniões antigo está aberto</h3><p>Feche-o e abra o LAP Workspace de novo.</p><span class="btn pri">OK</span></div><p class="label" style="margin-top:20px">'+(t==='light'?'Mac no tema claro':'Mac no tema escuro')+'</p></div>';}
+function q4(){return '<div style="width:896px"><div class="duo">'+alerta('light')+alerta('dark')+'</div><p class="foot" data-theme="light">Diálogo do sistema, não tela do app: quem desenha a caixa é o macOS, com o canto, a sombra e o botão dele. O desenho acima só mostra o ícone e os textos. Depois do “OK”, o LAP Workspace sai.</p></div>';}
+function mi(t,k,c,p){return '<div class="mi '+(c||'')+'">'+(p||'')+'<span class="fl">'+t+'</span>'+(k?'<kbd>'+k+'</kbd>':'')+'</div>';}
+function set(a,b){return '<div class="set"><b>'+a+'</b><span class="tn">'+b+'</span></div>';}
+function folha(t){return '<div class="col'+(t==='dark'?' b':'')+'" data-theme="'+t+'"><h1>'+(t==='light'?'Tema claro':'Tema escuro')+'</h1>'
++'<div class="rw"><div class="blk"><p class="label">Marca na barra lateral</p><div class="crop"><aside class="side">'+marca()+nav(4)+'</aside></div><p class="s12 tn" data-medida></p></div>'
++'<div class="blk" style="width:328px"><p class="label">Título da janela</p><div><div class="mbar"><span>Arquivo</span><span>Editar</span><span>Visualizar</span><span class="op">Janela</span></div><div class="menu">'+mi('Minimizar','⌘M')+mi('Zoom')+'<hr>'+mi('Trazer tudo para a frente')+'<hr>'+mi(NOME,'','',"<span class=\"ck\">✓</span>")+'</div></div><p class="s12">A janela não escreve o título na barra de cima. Ele aparece na lista de janelas do menu Janela, no Dock e no Mission Control.</p></div></div>'
++'<div class="blk"><p class="label">Tela de bloqueio</p><div class="lockbg"><div class="lock"><div class="b">'+logo(28)+NOME+'</div><h2>'+NOME+' está bloqueado</h2><p style="font-weight:500">Senha</p><div class="inp"></div><span class="btn pri">'+ic('lock-open')+'Desbloquear</span><span class="btn sec">'+ic('fingerprint')+'Usar Touch ID</span><span class="lnk" style="font-weight:500">Esqueci a senha</span></div></div></div>'
++'<div class="rw"><div class="blk" style="width:276px"><p class="label">Menu do app</p><div><div class="mbar"><b class="op">'+NOME+'</b><span>Arquivo</span><span>Editar</span></div><div class="menu">'+mi('Sobre o '+NOME,'','on')+'<hr>'+mi('Configurações…','⌘,')+mi('Bloquear '+NOME,'⇧⌘L')+'<hr>'+mi('Serviços','›')+'<hr>'+mi('Ocultar '+NOME,'⌘H')+mi('Ocultar outros','⌥⌘H')+mi('Mostrar tudo')+'<hr>'+mi('Encerrar '+NOME,'⌘Q')+'</div></div></div>'
++'<div class="blk" style="width:276px"><p class="label">Ícone na barra de menus</p><div><div class="mbar"><span class="sp"></span><span class="op" style="padding:4px 6px;margin:0"><svg class="ic" width="14" height="14" viewBox="0 0 100 100"><path d="M20 15L20 80L55 80" fill="none" stroke="currentColor" stroke-width="12"/><rect x="65" y="60" width="26" height="26" fill="currentColor"/></svg></span><span class="tn">qui. 31 dez. 14:32</span></div><div class="menu">'+mi('Abrir '+NOME,'','on')+mi('Nova gravação')+'<hr>'+mi('Agora · Planejamento de janeiro (14:00)','›')+'<hr>'+mi('Recentes','›')+'<hr>'+mi('Avisar quando uma reunião começar','','',"<span class=\"ck\">✓</span>")+mi('Automações','›')+mi('Bloquear')+'<hr>'+mi('Sair')+'</div></div></div></div>'
++'<div class="blk sob"><p class="label">Configurações › Sobre</p><div style="padding:16px;border:1px solid var(--line);"><h2 class="label">Sobre o '+NOME+'</h2><p class="s12 mut" style="margin-top:4px">© 2026 LAP Software &amp; Consultoria.</p><div class="panel">'+set('Versão','0.36.0')+set('Electron','45.3.1')+'</div></div></div></div>';}
+var Q=[['01','Faixa da cópia antiga, claro',tela('light')],['02','Faixa da cópia antiga, escuro',tela('dark')],['03','Faixa depois do clique',q3()],['04','Aviso do antigo aberto',q4()],['05','O nome novo nos lugares','<div class="duo">'+folha('light')+folha('dark')+'</div>']];
+document.getElementById('c').innerHTML=Q.map(function(q){return '<section class="bd'+(window.__only===q[0]?' sel':'')+'" id="q'+q[0]+'"><h2>'+q[0]+' · '+q[1]+'</h2><div class="fr0">'+q[2]+'</div></section>';}).join('');
+/* medida da marca e conferência de corte: sai no data-conferencia do <html> */
+var probs=[];
+document.querySelectorAll('.crop').forEach(function(c){var b=c.querySelector('[data-marca]'),r=document.createRange();r.selectNodeContents(b);var w=r.getBoundingClientRect().width;if(!w)return;c.parentNode.querySelector('[data-medida]').innerHTML='Cabe: '+w.toFixed(1).replace('.',',')+' px de 146 livres.';probs.push('marca='+w.toFixed(2));});
+document.querySelectorAll('.bd *').forEach(function(e){if(!e.offsetParent&&e.tagName!=='BODY')return;if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)probs.push('largura:'+e.className+':'+e.textContent.slice(0,40));if(/main|cards|agenda|grid|side|nav/i.test(e.className+e.tagName)&&e.scrollHeight>e.clientHeight+1)probs.push('altura:'+e.className+':'+(e.scrollHeight-e.clientHeight));});
+var s=document.querySelector('.bd.sel .fr0');if(s)probs.push('quadro='+s.offsetWidth+'x'+s.offsetHeight);
+document.documentElement.setAttribute('data-conferencia',probs.join(' | '));
+</script></body></html>

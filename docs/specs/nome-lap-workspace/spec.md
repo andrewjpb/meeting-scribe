@@ -3,6 +3,7 @@ feature: nome-lap-workspace
 titulo: O app passa a se chamar LAP Workspace em tudo que aparece, sem mudar dados, identificador nem a atualização de quem já usa
 status: aprovada
 aprovada_em: 2026-12-31
+desenho_aprovado_em: 2026-12-31
 versao_alvo: 0.36.0
 data: 2026-12-31
 semana: 2026-W53
@@ -24,6 +25,8 @@ contas conectadas e sem cortar a atualização de quem já tem o app instalado.
 - **D1. Nome:** LAP Workspace. A assinatura "LAP Software" continua.
 - **D2. Alcance:** tudo que aparece, inclusive o app em Aplicativos, o Dock, as notificações e o instalador.
 - **D3. Ordem:** é a próxima versão (0.36.0). As três frentes já aprovadas andam uma casa.
+- **D4. Desenho aprovado** (`mockups/NomeLapWorkspace.html` e `mockups/png/`, 5 quadros): a faixa da cópia antiga com a ação
+  em link, o aviso do antigo aberto como alerta do sistema e o nome novo nos lugares onde aparece.
 
 ## Como é hoje (levantamento de 31/12/2026, main `fd92210`)
 
@@ -49,7 +52,8 @@ contas conectadas e sem cortar a atualização de quem já tem o app instalado.
 ### Dentro do app
 
 - **R1.** `DEFAULT_BRAND_NAME` passa a "LAP Workspace". Título da janela, barra lateral, tela de bloqueio, Sobre, barra de
-  menus, menu do app e notificações passam a mostrar o nome novo.
+  menus, menu do app ("Sobre o…", "Bloquear…", "Ocultar…", "Encerrar…") e notificações passam a mostrar o nome novo. A
+  janela não escreve o título na barra de cima: ele aparece no menu Janela, no Dock e no Mission Control.
 - **R2.** QUANDO a pessoa tem um nome próprio gravado em Configurações › Marca, O SISTEMA DEVE mantê-lo.
 - **R3.** Os textos fixos passam a dizer "LAP Workspace": o `<title>` da página, a frase da extensão do Meet na tela ao vivo,
   "Publica quando o … estiver aberto" em Redes, a descrição da extensão em Configurações e a instrução de instalação da
@@ -67,11 +71,18 @@ contas conectadas e sem cortar a atualização de quem já tem o app instalado.
   do Chaveiro NÃO mudam. Depois de instalar por cima da 0.35.0, as reuniões, os agentes, as contas conectadas, as senhas de
   email e o WhatsApp vinculado continuam lá, sem pedir login de novo.
 - **R8. Cópia antiga.** QUANDO o LAP Workspace abre e existe "LAP Reuniões.app" em Aplicativos, O SISTEMA DEVE mostrar uma
-  faixa: "O app mudou de nome. O LAP Reuniões antigo ainda está em Aplicativos.", com "Mover o antigo para o Lixo" e "Agora
-  não". O botão manda a cópia antiga para o Lixo, de onde dá para tirar. "Agora não" fecha a faixa e ela não volta.
-- **R9. Antigo aberto.** QUANDO o LAP Workspace é aberto com o LAP Reuniões antigo rodando, O SISTEMA DEVE avisar antes de
-  sair: "O LAP Reuniões antigo está aberto. Feche-o e abra o LAP Workspace de novo." Hoje o novo sairia calado e a pessoa
-  veria a janela do antigo.
+  faixa no alto da área de conteúdo, em qualquer tela: "O app mudou de nome. O LAP Reuniões antigo ainda está em
+  Aplicativos.", com o link "Mover o antigo para o Lixo" e o botão discreto "Agora não".
+  - O link manda a cópia antiga para o Lixo, de onde dá para tirar, e a faixa passa a dizer "O LAP Reuniões antigo foi para o
+    Lixo.", com "Fechar".
+  - Se não der para mover, a faixa diz "Não foi possível mover o LAP Reuniões antigo. Apague-o pela pasta Aplicativos do
+    Finder.", com "Fechar", e volta na próxima abertura enquanto a cópia existir.
+  - "Agora não" fecha a faixa e ela não volta.
+  - A faixa segue o desenho das outras faixas do app (fio, link sublinhado, sem botão cheio). Quando aparece junto com a
+    faixa da agenda, fica acima dela.
+- **R9. Antigo aberto.** QUANDO o LAP Workspace é aberto com o LAP Reuniões antigo rodando, O SISTEMA DEVE mostrar um alerta
+  do sistema antes de sair, com o título "O LAP Reuniões antigo está aberto", o texto "Feche-o e abra o LAP Workspace de
+  novo." e o botão "OK". Hoje o novo sairia calado e a pessoa veria a janela do antigo.
 - **R10. Abrir ao entrar no Mac.** QUANDO a opção está ligada, O SISTEMA DEVE refazer o registro na primeira abertura com o
   nome novo, para o Mac abrir o LAP Workspace e não o antigo.
 
