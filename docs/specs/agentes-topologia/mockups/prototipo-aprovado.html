@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topologia dos agentes</title>
+<meta name="claude:search" content="Protótipo interativo de uma topologia neural dos agentes do LAP Reuniões. Mostra agentes, conversas e ferramentas como nós de um grafo de forças, com pulsos de luz nas ligações quando um agente é acionado, usa uma ferramenta, responde ou passa a conversa para a pessoa. Painel escuro de observabilidade com inspeção por clique, fita de eventos e dados fictícios no formato real do app.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Plano: palco escuro neutro ocupando a tela; cor só no que está ativo; mono para estado e métricas.
+   Layout: barra no topo, grafo no centro, inspeção à direita, fita de eventos embaixo. Tema único por escolha. */
+:root {
+  color-scheme: dark;
+  --bg: #0b0c10;
+  --panel: #0f1117;
+  --raised: #151821;
+  --line: rgba(160, 176, 204, .13);
+  --line-strong: rgba(160, 176, 204, .28);
+  --text: #dde2ec;
+  --muted: #8b94a7;
+  --faint: #596173;
+  --haze: 150, 170, 210;
+  /* estado: semântico, separado de qualquer cor de marca */
+  --s-off: #4a5162;
+  --s-paused: #6b7385;
+  --s-idle: #7f93b8;
+  --s-wait: #e0b060;
+  --s-think: #6f9dff;
+  --s-tool: #54d1c2;
+  --s-write: #c7d8ff;
+  --s-error: #f0656b;
+  --s-you: #f2a36b;
+  --sans: 'IBM Plex Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --mono: 'IBM Plex Mono', Menlo, ui-monospace, monospace;
+}
+:root[data-paleta="app"] {
+  --bg: #04122b;
+  --panel: #061a3d;
+  --raised: #0a2a5e;
+  --line: rgba(201, 212, 229, .14);
+  --line-strong: rgba(201, 212, 229, .28);
+  --text: #ffffff;
+  --muted: #a8b5cc;
+  --faint: #7c8cab;
+  --haze: 83, 146, 247;
+  --s-off: #51638a;
+  --s-paused: #7c8cab;
+  --s-idle: #4cc27a;
+  --s-wait: #a8b5cc;
+  --s-think: #5392f7;
+  --s-tool: #a8c5f5;
+  --s-write: #e3e9f2;
+  --s-error: #f0656b;
+  --s-you: #5392f7;
+  --sans: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --mono: Menlo, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/20px var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+:focus-visible { outline: 1px solid var(--s-think); outline-offset: 2px; }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.app { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 348px; grid-template-rows: auto minmax(0, 1fr) auto; }
+.bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.bar h1 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0; letter-spacing: .01em; }
+.bar .sub { color: var(--faint); font-size: 11px; }
+.counters { display: flex; flex-wrap: wrap; gap: 4px 18px; font: 11px/16px var(--mono); color: var(--muted); }
+.counters b { color: var(--text); font-weight: 500; }
+.counters .hot b { color: var(--s-you); }
+.ctrl { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 4px; overflow: hidden; }
+.seg button { padding: 3px 9px; font: 11px/16px var(--mono); color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.btn { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 4px; font: 11px/16px var(--mono); color: var(--text); }
+.btn:hover, .seg button:hover { background: var(--raised); }
+.ctrl label { font: 11px/16px var(--mono); color: var(--faint); }
+
+.stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+#graph { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#graph.over { cursor: pointer; }
+#tip { position: absolute; pointer-events: none; max-width: 260px; padding: 7px 10px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 4px; font-size: 12px; line-height: 17px; opacity: 0; transition: opacity .12s; z-index: 3; }
+#tip.on { opacity: 1; }
+#tip .st { font: 11px/16px var(--mono); }
+#tip .dt { color: var(--muted); }
+.provoke { position: absolute; left: 14px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: calc(100% - 28px); z-index: 2; }
+.provoke span { font: 11px/16px var(--mono); color: var(--faint); margin-right: 2px; }
+.provoke .btn { background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.legend { position: absolute; left: 14px; top: 12px; display: flex; flex-wrap: wrap; gap: 4px 14px; max-width: calc(100% - 28px); font: 10.5px/16px var(--mono); color: var(--muted); z-index: 2; pointer-events: none; }
+.legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.demo { position: absolute; right: 14px; top: 12px; font: 10.5px/16px var(--mono); color: var(--faint); z-index: 2; pointer-events: none; }
+
+.insp { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; padding: 14px 16px 20px; }
+.insp h2 { font-size: 14px; line-height: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.insp .kind { font: 11px/16px var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.insp .state { margin: 10px 0 2px; font: 12px/18px var(--mono); display: flex; gap: 8px; align-items: baseline; }
+.insp .state i { flex: none; width: 8px; height: 8px; border-radius: 50%; transform: translateY(-1px); }
+.insp .now { color: var(--muted); font-size: 12.5px; line-height: 18px; overflow-wrap: anywhere; }
+.insp h3 { margin: 18px 0 6px; font: 500 10.5px/16px var(--mono); color: var(--faint); letter-spacing: .08em; text-transform: uppercase; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.grid div { background: var(--panel); padding: 7px 9px; min-width: 0; }
+.grid dt { font: 10.5px/14px var(--mono); color: var(--faint); }
+.grid dd { margin: 2px 0 0; font: 13px/18px var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.grid dd small { color: var(--faint); font-size: 10.5px; }
+.log { list-style: none; margin: 0; padding: 0; font: 11px/17px var(--mono); }
+.log li { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); color: var(--muted); }
+.log li:last-child { border-bottom: 0; }
+.log time { color: var(--faint); }
+.log b { font-weight: 500; color: var(--text); }
+.log .ok { color: var(--s-tool); } .log .bad { color: var(--s-error); } .log .wt { color: var(--s-wait); } .log .yo { color: var(--s-you); }
+.empty { color: var(--faint); font: 11px/17px var(--mono); }
+.back { font: 11px/16px var(--mono); color: var(--muted); margin-bottom: 10px; display: inline-block; }
+.back:hover { color: var(--text); }
+details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+summary { cursor: pointer; font: 11px/16px var(--mono); color: var(--muted); }
+pre { margin: 8px 0 0; padding: 9px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; font: 10.5px/15px var(--mono); color: var(--muted); overflow-x: auto; white-space: pre; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list button { width: 100%; display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; text-align: left; padding: 4px 6px; margin: 0 -6px; border-radius: 4px; }
+.list button:hover { background: var(--raised); }
+.list i { width: 7px; height: 7px; border-radius: 50%; }
+.list .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .lb { font: 10.5px/16px var(--mono); color: var(--muted); white-space: nowrap; }
+.note { color: var(--muted); font-size: 12px; line-height: 18px; margin: 8px 0 0; }
+
+.tape { grid-column: 1 / -1; border-top: 1px solid var(--line); background: var(--panel); height: 112px; overflow-y: auto; padding: 6px 16px 8px; font: 11px/17px var(--mono); }
+.tape div { display: grid; grid-template-columns: 62px 218px minmax(0, 1fr); gap: 12px; color: var(--muted); white-space: nowrap; }
+.tape div > * { overflow: hidden; text-overflow: ellipsis; }
+.tape time { color: var(--faint); }
+.tape .ch { color: var(--s-idle); }
+.tape div:first-child { color: var(--text); }
+
+@media (max-width: 860px) {
+  .app { height: auto; min-height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 62vh auto auto; }
+  .insp { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
+  .ctrl { margin-left: 0; }
+  .tape div { grid-template-columns: 62px minmax(0, 1fr); }
+  .tape .ch { display: none; }
+  .demo { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { #tip { transition: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <div>
+      <h1>Topologia dos agentes</h1>
+      <div class="sub mono">LAP Reuniões · protótipo · dados fictícios no formato do app</div>
+    </div>
+    <div class="counters" id="counters" aria-live="off"></div>
+    <div class="ctrl">
+      <button class="btn" id="bPause" aria-pressed="false">Pausar eventos</button>
+      <div class="seg" role="group" aria-label="Velocidade" id="segSpeed">
+        <button data-v="1" aria-pressed="true">1×</button><button data-v="2" aria-pressed="false">2×</button><button data-v="4" aria-pressed="false">4×</button>
+      </div>
+      <label>paleta</label>
+      <div class="seg" role="group" aria-label="Paleta" id="segPal">
+        <button data-v="neutra" aria-pressed="true">Neutra</button><button data-v="app" aria-pressed="false">Do app</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <canvas id="graph" aria-label="Grafo dos agentes. A lista equivalente está no painel Visão geral."></canvas>
+    <div class="legend" id="legend"></div>
+    <div id="tip" role="status"></div>
+    <div class="provoke">
+      <span>provocar</span>
+      <button class="btn" data-go="msg">Mensagem no WhatsApp</button>
+      <button class="btn" data-go="run">Rodar um agendamento</button>
+      <button class="btn" data-go="meet">Reunião terminou</button>
+      <button class="btn" data-go="chat">Perguntar ao Assistente</button>
+      <button class="btn" data-go="fail">Falha numa execução</button>
+    </div>
+  </main>
+
+  <aside class="insp" id="insp" aria-label="Inspeção"></aside>
+  <footer class="tape" id="tape" aria-label="Eventos recentes"></footer>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================================
+   1. Utilidades e relógio simulado
+   ===================================================================================== */
+const $ = (s) => document.querySelector(s);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const clone = (o) => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const BASE = new Date(2026, 11, 31, 15, 0, 0).getTime();
+let T = 0, speed = 1, playing = true;
+const now = () => BASE + T;
+const iso = (ms = now()) => new Date(ms).toISOString();
+const hhmm = (v) => new Date(v).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const hms = (v) => new Date(v).toLocaleTimeString('pt-BR', { hour12: false });
+const timers = [];
+const after = (ms, fn) => timers.push({ at: T + ms, fn });
+function advance(dt) {
+  T += dt;
+  const due = [];
+  for (let i = timers.length - 1; i >= 0; i--) if (timers[i].at <= T) due.push(timers.splice(i, 1)[0]);
+  due.sort((a, b) => a.at - b.at).forEach((d) => { try { d.fn(); } catch (e) { console.error(e); } });
+}
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* =====================================================================================
+   2. Dados de exemplo, no formato dos tipos de src/shared (automations.ts, atendimento.ts,
+      agentes-ao-vivo.ts, chat.ts). Nomes e conteúdo inventados.
+   ===================================================================================== */
+const mkAgent = (o) => ({ id: '', name: '', description: '', icon: 'bot', color: 'blue', instructions: '…', profile: 'claude', model: 'sonnet', thinkMore: false, scope: { kind: 'all' }, web: false, funil: false, tarefas: false, mcpServers: [], output: { kind: 'chat' }, character: null, tone: 'Direto.', createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-20T12:00:00.000Z', ...o });
+const AGENTS = [
+  mkAgent({ id: 'ag-resumo', name: 'Resumo da semana', description: 'Decisões e tarefas dos últimos 7 dias.', icon: 'calendar', scope: { kind: '7d' }, tarefas: true, character: 'reunioes' }),
+  mkAgent({ id: 'ag-ata', name: 'Ata da reunião', description: 'Escreve a ata depois de cada reunião.', icon: 'file-text', model: 'opus', scope: { kind: 'meetings' }, output: { kind: 'note' }, character: 'redacao' }),
+  mkAgent({ id: 'ag-triagem', name: 'Triagem do WhatsApp', description: 'Etiqueta o que é urgente.', icon: 'bell', model: 'haiku', scope: { kind: 'none' }, output: { kind: 'notification' }, character: 'triagem' }),
+  mkAgent({ id: 'ag-followup', name: 'Follow-up por email', description: 'Cobra propostas sem resposta.', icon: 'list-checks', funil: true, scope: { kind: 'none' }, output: { kind: 'notification' }, character: 'suporte' }),
+  mkAgent({ id: 'ag-funil', name: 'Radar do funil', description: 'Aponta oportunidades paradas.', icon: 'search', funil: true, scope: { kind: '30d' }, character: 'vendas' }),
+  mkAgent({ id: 'ag-pesquisa', name: 'Pesquisa de concorrentes', description: 'Lê as novidades dos concorrentes.', icon: 'sparkles', model: 'opus', web: true, scope: { kind: 'none' }, output: { kind: 'file' }, character: 'pesquisa' }),
+  mkAgent({ id: 'ag-proposta', name: 'Rascunho de proposta', description: 'Monta a proposta a partir da reunião.', icon: 'file-text', scope: { kind: 'meetings' }, output: { kind: 'file' }, character: 'vendas' }),
+];
+const mkTask = (o) => ({ id: '', name: '', agentId: '', message: '', schedule: { kind: 'daily', time: '09:00' }, timezone: 'America/Sao_Paulo', enabled: true, runOnce: false, runOnceAction: 'disable', timeoutS: 300, notify: 'on-error', output: null, lastRunAt: null, nextRunAt: null, lastStatus: 'ok', lastResultPreview: null, lastError: null, consecutiveFailures: 0, autoPaused: false, reminder: null, email: null, createdAt: '2026-12-01T12:00:00.000Z', updatedAt: '2026-12-25T20:00:41.000Z', ...o });
+const TASKS = [
+  mkTask({ id: 'tk-resumo', name: 'Resumo de sexta', agentId: 'ag-resumo', message: 'Faça o resumo da semana.', schedule: { kind: 'weekly', days: [5], time: '17:00' }, nextRunAt: iso(BASE + 2 * 3600e3) }),
+  mkTask({ id: 'tk-ata', name: 'Ata depois da reunião', agentId: 'ag-ata', message: 'Escreva a ata.', schedule: { kind: 'after-meeting', delayMin: 2 } }),
+  mkTask({ id: 'tk-triagem', name: 'Triagem', agentId: 'ag-triagem', message: 'Etiquete a conversa.', schedule: { kind: 'whatsapp-message', esperaSeg: 20, grupos: false }, notify: 'never' }),
+  mkTask({ id: 'tk-followup', name: 'Follow-up das 9h', agentId: 'ag-followup', message: 'Cobre as propostas paradas.', schedule: { kind: 'daily', time: '09:00' }, nextRunAt: iso(BASE + 18 * 3600e3), email: { accountId: 'conta-1', allow: ['cliente@exemplo.com'], maxPerRun: 3, grantedAt: '2026-12-10T12:00:00.000Z' } }),
+  mkTask({ id: 'tk-funil', name: 'Radar a cada 2 horas', agentId: 'ag-funil', message: 'Olhe o funil.', schedule: { kind: 'every', minutes: 120 }, nextRunAt: iso(BASE + 40 * 60e3) }),
+  mkTask({ id: 'tk-pesquisa', name: 'Pesquisa de segunda', agentId: 'ag-pesquisa', message: 'Pesquise os concorrentes.', schedule: { kind: 'weekly', days: [1], time: '08:00' }, enabled: false }),
+];
+const AT_AGENTS = [
+  { id: 'at-recados', name: 'Recados', instructions: 'Anote o recado e diga que retorno hoje.', tone: 'Acolhedor.', never: 'Nunca prometa prazo.', model: 'haiku', character: 'atendente', createdAt: '2026-12-10T12:00:00.000Z', updatedAt: '2026-12-16T12:00:00.000Z' },
+  { id: 'at-suporte', name: 'Suporte', instructions: 'Tire dúvidas de uso do produto.', tone: 'Objetivo.', never: 'Nunca fale de preço.', model: 'sonnet', character: 'suporte', createdAt: '2026-12-12T12:00:00.000Z', updatedAt: '2026-12-12T12:00:00.000Z' },
+];
+const chat = (n) => '55000000000' + n + '@s.whatsapp.net';
+const mkBind = (o) => ({ chatId: '', agentId: '', enabled: true, mode: 'auto', ritmo: 'padrao', delayMinSeconds: 120, delayMaxSeconds: 300, typing: true, identify: false, about: '', hours: null, maxPerHour: 6, pauseOnMyReplyMinutes: 60, media: false, pausedUntil: null, updatedAt: '2026-12-10T12:00:00.000Z', ligadoEm: '2026-12-10T12:00:00.000Z', ...o });
+const BINDINGS = [
+  mkBind({ chatId: chat(1), agentId: 'at-recados', about: 'Cliente fictícia' }),
+  mkBind({ chatId: chat(2), agentId: 'at-recados' }),
+  mkBind({ chatId: chat(3), agentId: 'at-recados', mode: 'draft' }),
+  mkBind({ chatId: chat(4), agentId: 'at-suporte' }),
+  mkBind({ chatId: chat(5), agentId: 'at-suporte', hours: { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' } }),
+];
+/* Só para o desenho: o app não guarda nome de conversa nem domínio do agente nestes registros. */
+const CHAT_NAME = { [chat(1)]: 'Bruna', [chat(2)]: 'Caio', [chat(3)]: 'Dora', [chat(4)]: 'Elias', [chat(5)]: 'Flora' };
+const DOMINIO = { 'ag-resumo': 'reunioes', 'ag-ata': 'reunioes', 'ag-proposta': 'vendas', 'ag-triagem': 'whatsapp', 'ag-followup': 'email', 'ag-funil': 'vendas', 'ag-pesquisa': 'vendas', 'at-recados': 'whatsapp', 'at-suporte': 'whatsapp', 'ex-resumo': 'reunioes', 'ex-painel': 'email' };
+const DOMINIOS = { reunioes: { nome: 'reuniões', x: -360, y: -150 }, vendas: { nome: 'vendas', x: 370, y: -170 }, email: { nome: 'email', x: -370, y: 190 }, whatsapp: { nome: 'whatsapp', x: 340, y: 180 } };
+const ROTEIRO = {
+  'ag-resumo': [['think', 'Preciso das reuniões dos últimos 7 dias e das tarefas abertas.'], ['Read', 'Lendo o índice das reuniões'], ['Grep', 'Procurando "prazo"'], ['Read', 'Abrindo «Planejamento do trimestre»'], ['think', 'Três decisões e duas tarefas sem dono.'], ['answer', 'Três decisões na semana e duas tarefas sem dono.']],
+  'ag-ata': [['think', 'Vou ler a transcrição e as anotações da reunião.'], ['Read', 'Abrindo a transcrição'], ['Read', 'Lendo as anotações'], ['answer', 'Ata com participantes, decisões e próximos passos.']],
+  'ag-followup': [['think', 'Quais propostas estão sem resposta há mais de 5 dias?'], ['Grep', 'Procurando propostas sem resposta'], ['Read', 'Abrindo o funil'], ['answer', 'Dois follow-ups enviados.']],
+  'ag-funil': [['Read', 'Lendo o funil de vendas'], ['Grep', 'Procurando oportunidades paradas'], ['think', 'Quatro oportunidades sem contato há 10 dias.'], ['answer', 'Quatro oportunidades paradas, em ordem de valor.']],
+  'ag-pesquisa': [['WebSearch', 'Buscando lançamentos dos concorrentes'], ['WebFetch', 'Lendo a página de preços'], ['WebSearch', 'Buscando notícias do setor'], ['answer', 'Um concorrente mudou o plano inicial.']],
+  'ag-proposta': [['Read', 'Abrindo a reunião'], ['think', 'Escopo, prazo e valor citados na conversa.'], ['answer', 'Rascunho da proposta salvo.']],
+  assistente: [['think', 'A pessoa quer saber por que o Recados não respondeu ontem.'], ['Grep', 'Consultando os atendimentos dos últimos 7 dias'], ['Read', 'Lendo as regras do agente Recados'], ['answer', 'O Recados estava pausado: você respondeu às 18:02.']],
+};
+const TEMAS = ['horário de entrega', 'segunda via do boleto', 'dúvida sobre o acesso', 'remarcar a visita', 'status do pedido'];
+const TRIGGER_LABEL = { schedule: 'No horário', missed: 'Horário perdido', meeting: 'Depois da reunião', manual: 'Rodar agora', ask: 'Pedir agora', rerun: 'Rodar de novo', test: 'Testar agora', whatsapp: 'WhatsApp' };
+const RUN_LABEL = { ok: 'Concluída', error: 'Erro', timeout: 'Tempo esgotado', skipped: 'Pulada', running: 'Rodando' };
+const DESFECHO_LABEL = { respondeu: 'Respondeu', propos: 'Propôs', passou: 'Passou para você', 'nao-respondeu': 'Não respondeu', cancelou: 'Cancelou', falhou: 'Falhou' };
+
+/* =====================================================================================
+   3. "Processo principal" simulado: muda o mundo e emite os eventos de IPC do app
+   ===================================================================================== */
+const listeners = {};
+const api = {
+  on(ch, fn) { (listeners[ch] ||= []).push(fn); return () => { listeners[ch] = listeners[ch].filter((f) => f !== fn); }; },
+  invoke(ch) { return clone(HANDLERS[ch]()); },
+};
+function emit(ch, payload) { tapePush(ch, payload); (listeners[ch] || []).forEach((f) => f(clone(payload))); }
+
+let seq = 40;
+const W = {
+  paused: false, runsToday: 14, dailyLimit: 50,
+  running: new Map(), fila: [],
+  auto: Object.fromEntries(AGENTS.map((a) => [a.id, { ultimaFalhouEm: null, ultimaExecucaoEm: null, hoje: { execucoes: 0, falhas: 0 } }])),
+  runs: [], runtime: {}, log: [], atendimentos: [],
+  at: Object.fromEntries(AT_AGENTS.map((a) => [a.id, { respondendo: [], passadas: [], ultimaRespostaEm: null, hoje: { respostas: 0, passadas: 0 } }])),
+  triagem: { ativo: true, motivo: null, agenteNome: 'Triagem do WhatsApp', tarefaId: 'tk-triagem', hoje: 27, teto: 300 },
+  painel: { running: false, lastRun: { at: iso(BASE - 40 * 60e3), model: 'sonnet', analyzed: 38, costUsd: 0.04, error: null } },
+  resumo: { state: 'ready' },
+  chatBusy: false,
+};
+function status() {
+  return { paused: W.paused, pauseReason: W.paused ? 'person' : null, runsToday: W.runsToday, dailyLimit: W.dailyLimit, running: [...W.running.keys()],
+    next: TASKS.filter((t) => t.enabled && t.nextRunAt).map((t) => ({ taskId: t.id, name: t.name, at: t.nextRunAt })).sort((a, b) => a.at.localeCompare(b.at)).slice(0, 3),
+    fila: W.fila.map((f) => f.agentId) /* não existe hoje no AutomationsStatus: só para o protótipo */ };
+}
+function fatos() {
+  const gat = { 'after-meeting': 'reuniao', 'whatsapp-message': 'mensagem' };
+  return {
+    geradoEm: iso(),
+    automacoes: AGENTS.map((a) => {
+      const ts = TASKS.filter((t) => t.agentId === a.id); const st = W.auto[a.id];
+      const r = [...W.running.values()].find((c) => c.run.agentId === a.id);
+      const t0 = ts.find((t) => t.enabled) || ts[0];
+      return { agentId: a.id, rodandoDesde: r ? r.run.startedAt : null, ultimaFalhouEm: st.ultimaFalhouEm, ultimaExecucaoEm: st.ultimaExecucaoEm,
+        proximaEm: t0 && t0.enabled ? t0.nextRunAt : null, gatilho: t0 ? (gat[t0.schedule.kind] || 'horario') : null,
+        agendamentos: { total: ts.length, ligados: ts.filter((t) => t.enabled).length }, pausaGeral: W.paused, hoje: clone(st.hoje) };
+    }),
+    atendimento: AT_AGENTS.map((a) => {
+      const bs = BINDINGS.filter((b) => b.agentId === a.id && b.enabled); const st = W.at[a.id];
+      const pausas = bs.map((b) => b.pausedUntil).filter((p) => p && Date.parse(p) > now());
+      return { agentId: a.id, respondendo: [...st.respondendo], passadas: clone(st.passadas), conversas: { ligadas: bs.length, ativas: bs.length - pausas.length, pausadoAte: pausas.sort()[0] || null },
+        pausaGeral: false, ultimaRespostaEm: st.ultimaRespostaEm, hoje: clone(st.hoje) };
+    }),
+  };
+}
+const HANDLERS = {
+  'scribe:agents-live': fatos,
+  'scribe:automations-status': status,
+  'scribe:runs-list': () => [...[...W.running.values()].map((c) => c.run), ...W.runs].slice(0, 40),
+  'scribe:atendimento-runtime': () => W.runtime,
+  'scribe:atendimento-state': () => ({ agents: AT_AGENTS, bindings: BINDINGS, pausedAll: false, riskAcceptedAt: '2026-12-10T12:00:00.000Z' }),
+  'scribe:atendimento-log-list': () => W.log.slice(0, 60),
+  'scribe:atendimentos-list': () => W.atendimentos.slice(0, 60),
+};
+const live = () => emit('scribe:agents-live-changed', fatos());
+
+function startRun(agentId, trigger, forceFail) {
+  if ([...W.running.values()].some((c) => c.run.agentId === agentId) || W.fila.some((f) => f.agentId === agentId)) return;
+  if (W.running.size >= 2) { W.fila.push({ agentId, trigger, forceFail }); emit('scribe:automations-changed', status()); return; }
+  const a = AGENTS.find((x) => x.id === agentId); const task = TASKS.find((t) => t.agentId === agentId) || null;
+  const run = { id: 'run-' + (++seq), taskId: task ? task.id : null, taskName: task ? task.name : null, agentId, agentName: a.name, trigger, status: 'running', startedAt: iso(), endedAt: null, durationMs: 0, model: a.model, costUsd: 0, error: null, meetingId: null, outputResult: null };
+  const ctx = { run, t0: T };
+  W.running.set(run.id, ctx); W.runsToday++;
+  emit('scribe:automations-changed', status()); live();
+  play(ROTEIRO[agentId], (ev) => emit('scribe:automation-event', { runId: run.id, ...ev }), () => {
+    const fail = forceFail || Math.random() < 0.1;
+    const dur = Math.round((T - ctx.t0) * 21);  /* tempo comprimido no protótipo */
+    const cost = { haiku: 0.01, sonnet: 0.06, opus: 0.31 }[a.model] * rnd(0.7, 1.4);
+    Object.assign(run, { status: fail ? pick(['error', 'timeout']) : 'ok', endedAt: iso(), durationMs: dur, costUsd: +cost.toFixed(3), error: fail ? 'O modelo não respondeu a tempo.' : null,
+      outputResult: fail ? null : { chat: 'Conversa criada', note: 'Anotação salva na reunião', file: 'Arquivo salvo', notification: 'Notificação enviada' }[a.output.kind] });
+    const st = W.auto[agentId]; st.ultimaExecucaoEm = run.startedAt; st.hoje.execucoes++; if (fail) { st.ultimaFalhouEm = run.startedAt; st.hoje.falhas++; } else st.ultimaFalhouEm = null;
+    if (!fail) emit('scribe:automation-event', { runId: run.id, type: 'meta', meta: { model: 'claude-' + a.model, durationMs: dur, inputTokens: Math.round(rnd(3000, 7000)), outputTokens: Math.round(rnd(400, 1100)), cacheReadTokens: Math.round(rnd(9000, 22000)), costUsd: run.costUsd, turns: ROTEIRO[agentId].length - 1, consulted: [] } });
+    W.running.delete(run.id); W.runs.unshift(run);
+    emit('scribe:automation-event', { type: 'done', runId: run.id, run });
+    const nx = W.fila.shift();
+    emit('scribe:automations-changed', status()); live();
+    if (nx) after(500, () => startRun(nx.agentId, nx.trigger, nx.forceFail));
+  });
+}
+/* Toca um roteiro emitindo ChatDetail e a resposta, como o app faz por execução e por conversa. */
+function play(script, send, done) {
+  let i = 0, stepN = 0;
+  (function next() {
+    if (i >= script.length) return done();
+    const [k, text] = script[i++];
+    if (k === 'think') { send({ type: 'thinking', delta: text }); after(rnd(1400, 2200), next); }
+    else if (k === 'answer') { send({ type: 'answer', text, reading: false }); after(1700, next); }
+    else {
+      const step = { tool: k, label: text, meetingId: null, id: 't' + (++stepN), status: 'in_progress' };
+      send({ type: 'step', step });
+      after(rnd(1200, 2400), () => { send({ type: 'step', step: { ...step, status: 'completed' } }); after(300, next); });
+    }
+  })();
+}
+function logAt(chatId, agentId, action, extra) { const e = { at: iso(), chatId, agentId, action, ...extra }; W.log.unshift(e); return e; }
+function mensagem(chatId) {
+  const b = BINDINGS.find((x) => x.chatId === chatId); if (!b) return;
+  const rt = (W.runtime[chatId] ||= { dueAt: null, draft: null, handedOffAt: null });
+  if (W.triagem.ativo) after(1300, () => { W.triagem.hoje++; emit('scribe:triagem-done', { chatId, ok: true }); emit('scribe:triagem-status-changed', W.triagem); });
+  if (rt.handedOffAt || rt.draft || (b.pausedUntil && Date.parse(b.pausedUntil) > now())) return;
+  if (rt.aguardando) { rt.aguardando.mensagens++; emit('scribe:atendimento-changed', { chatId }); return; }
+  const wait = rnd(4200, 7500);  /* 2 a 5 minutos no app; segundos aqui */
+  rt.aguardando = { desde: iso(), mensagens: 1 }; rt.dueAt = iso(now() + wait);
+  emit('scribe:atendimento-changed', { chatId });
+  after(wait, () => {
+    const st = W.at[b.agentId];
+    st.respondendo.push(chatId); rt.dueAt = null;
+    emit('scribe:atendimento-changed', { chatId }); live();
+    after(rnd(2200, 3200), () => {
+      st.respondendo = st.respondendo.filter((c) => c !== chatId);
+      const chegou = rt.aguardando.desde, n = rt.aguardando.mensagens; delete rt.aguardando;
+      const reg = { id: 'MSG' + (++seq), chatId, agentId: b.agentId, desfecho: 'respondeu', chegouEm: chegou, mensagens: n, registradoEm: iso(), tema: pick(TEMAS) };
+      const r = Math.random();
+      if (b.mode === 'draft') {
+        rt.draft = { text: '(texto da proposta)', at: iso(), agentId: b.agentId }; reg.desfecho = 'propos'; logAt(chatId, b.agentId, 'drafted');
+        after(9000, () => { rt.draft = null; reg.proposta = 'enviada'; reg.respondidoEm = iso(); st.ultimaRespostaEm = iso(); st.hoje.respostas++; logAt(chatId, b.agentId, 'draft-sent'); emit('scribe:atendimento-changed', { chatId }); live(); });
+      } else if (r < 0.2) {
+        rt.handedOffAt = iso(); reg.desfecho = 'passou'; reg.detalhe = 'pediu para falar com uma pessoa';
+        st.passadas.push({ chatId, em: iso(), motivo: reg.detalhe }); st.hoje.passadas++; logAt(chatId, b.agentId, 'handed-off', { reason: reg.detalhe });
+        after(13000, () => {  /* a pessoa respondeu: sai a passagem e entra a pausa */
+          rt.handedOffAt = null; st.passadas = st.passadas.filter((p) => p.chatId !== chatId);
+          b.pausedUntil = iso(now() + 60 * 60e3); logAt(chatId, b.agentId, 'paused', { reason: 'dono-respondeu' });
+          emit('scribe:atendimento-changed', { chatId }); emit('scribe:atendimento-state-changed'); live();
+          after(11000, () => { b.pausedUntil = null; logAt(chatId, b.agentId, 'resumed'); emit('scribe:atendimento-state-changed'); live(); });
+        });
+      } else if (r < 0.28) { reg.desfecho = 'falhou'; logAt(chatId, b.agentId, 'failed', { reason: 'sem resposta do modelo' }); }
+      else { reg.respondidoEm = iso(); st.ultimaRespostaEm = iso(); st.hoje.respostas++; logAt(chatId, b.agentId, 'sent', { messageId: 'MSG' + (++seq) }); }
+      W.atendimentos.unshift(reg);
+      emit('scribe:atendimento-changed', { chatId }); live();
+    });
+  });
+}
+function assistente() {
+  if (W.chatBusy) return; W.chatBusy = true;
+  const chatId = 'chat-' + (++seq); const comMcp = Math.random() < 0.5;
+  const script = comMcp ? [...ROTEIRO.assistente.slice(0, 3), ['Mcp', 'agenda · criar_evento'], ROTEIRO.assistente[3]] : ROTEIRO.assistente;
+  const send = (ev) => {
+    if (ev.type === 'step' && ev.step.tool === 'Mcp' && ev.step.status === 'in_progress') {
+      const approval = { id: 'ap-' + seq, server: 'agenda', tool: 'criar_evento', args: '{"titulo":"Retorno","quando":"amanhã 10:00"}' };
+      emit('scribe:chat-event', { chatId, type: 'approval', approval });
+      after(900, () => emit('scribe:chat-event', { chatId, type: 'approval-done', id: approval.id, decision: 'once' }));
+    }
+    emit('scribe:chat-event', { chatId, ...ev });
+  };
+  play(script, send, () => {
+    const action = { id: 'card-' + seq, kind: 'atendimento-agente-editar', status: 'proposed', agentId: 'at-recados' };
+    const c = { id: chatId, meetingId: null, title: 'Por que o Recados não respondeu?', createdAt: iso(), scope: { kind: 'all' }, model: 'sonnet', thinkMore: false,
+      messages: [{ role: 'assistant', text: script[script.length - 1][1], at: iso(), model: 'sonnet', actions: [action], meta: { model: 'claude-sonnet', durationMs: 9200, inputTokens: 6100, outputTokens: 540, cacheReadTokens: 21000, costUsd: 0.07, turns: 4, consulted: [] } }] };
+    emit('scribe:chat-event', { type: 'done', chatId, chat: c });
+    after(3200, () => { action.status = 'done'; emit('scribe:chat-event', { type: 'done', chatId, chat: c }); W.chatBusy = false; });
+  });
+}
+function reuniao() {
+  W.resumo = { state: 'generating' }; emit('scribe:summary-state', { meetingId: 'reuniao-a', status: W.resumo });
+  after(4200, () => { W.resumo = { state: 'ready' }; emit('scribe:summary-state', { meetingId: 'reuniao-a', status: W.resumo }); });
+  after(1800, () => startRun('ag-ata', 'meeting'));
+}
+function painel() {
+  if (W.painel.running) return;
+  W.painel.running = true; emit('scribe:email-dashboard-changed', clone(W.painel));
+  after(5200, () => { W.painel.running = false; W.painel.lastRun = { at: iso(), model: 'sonnet', analyzed: Math.round(rnd(20, 60)), costUsd: 0.05, error: null }; emit('scribe:email-dashboard-changed', clone(W.painel)); });
+}
+const livres = () => ['ag-resumo', 'ag-followup', 'ag-funil', 'ag-proposta'];
+function acaso() {
+  const r = Math.random();
+  if (r < 0.46) mensagem(pick(BINDINGS).chatId);
+  else if (r < 0.72) startRun(pick(livres()), pick(['schedule', 'schedule', 'manual']));
+  else if (r < 0.83) assistente();
+  else if (r < 0.92) reuniao();
+  else painel();
+  after(rnd(2400, 5200), acaso);
+}
+
+/* =====================================================================================
+   4. Lado do renderer: uma store que só conhece os eventos, como as stores zustand do app
+   ===================================================================================== */
+const S = { live: null, status: null, runs: [], runtime: {}, bindings: [], logs: [], atendimentos: [], runAgent: {}, fase: {}, passos: {}, meta: {}, pensando: {}, triagem: null, painel: null, resumo: null, chat: { fase: null, passos: [], pensando: '', approval: null, cards: [], meta: null }, flash: {} };
+const pushPasso = (key, p) => { (S.passos[key] ||= []).unshift({ at: now(), ...p }); S.passos[key].length = Math.min(S.passos[key].length, 12); };
+function detail(key, ev, nodeId) {
+  if (ev.type === 'thinking') { S.fase[key] = { k: 'think' }; S.pensando[key] = ev.delta; }
+  else if (ev.type === 'step') {
+    const sid = nodeId + ':' + ev.step.id;
+    if (ev.step.status === 'in_progress') { S.fase[key] = { k: 'tool', tool: ev.step.tool, label: ev.step.label }; pushPasso(key, { tool: ev.step.tool, label: ev.step.label, status: 'in_progress', id: ev.step.id }); G.addTool(sid, nodeId, ev.step.tool, ev.step.label); G.pulse(nodeId, sid, 'tool'); }
+    else { S.fase[key] = { k: 'think' }; const p = (S.passos[key] || []).find((x) => x.id === ev.step.id); if (p) p.status = ev.step.status; G.pulse(sid, nodeId, ev.step.status === 'failed' ? 'error' : 'write'); G.endTool(sid); }
+  } else if (ev.type === 'answer') { S.fase[key] = { k: 'write', text: ev.text }; }
+  else if (ev.type === 'meta') S.meta[key] = ev.meta;
+}
+api.on('scribe:agents-live-changed', (p) => { S.live = p; changed(); });
+api.on('scribe:automations-changed', (p) => {
+  const antes = new Set(Object.keys(S.runAgent)); S.status = p; S.runs = api.invoke('scribe:runs-list');
+  S.runs.filter((r) => r.status === 'running').forEach((r) => { S.runAgent[r.id] = r.agentId; if (!antes.has(r.id)) { S.passos[r.agentId] = []; G.pulse('agendador', r.agentId, 'think'); } });
+  changed();
+});
+api.on('scribe:automation-event', (ev) => {
+  const agentId = S.runAgent[ev.runId] || (ev.run && ev.run.agentId); if (!agentId) return;
+  if (ev.type === 'done') {
+    delete S.fase[agentId]; delete S.runAgent[ev.runId]; G.clearTools(agentId);
+    const a = AGENTS.find((x) => x.id === agentId), ok = ev.run.status === 'ok';
+    if (!ok) G.pulse(agentId, 'agendador', 'error');
+    else if (a.output.kind === 'chat') G.pulse(agentId, 'assistente', 'write');
+    else if (a.output.kind === 'notification') G.pulse(agentId, 'voce', 'you');
+    S.flash[agentId] = T;
+  } else detail(agentId, ev, agentId);
+  changed();
+});
+api.on('scribe:atendimento-changed', ({ chatId }) => {
+  const antes = S.runtime[chatId] || {}; S.runtime = api.invoke('scribe:atendimento-runtime'); S.logs = api.invoke('scribe:atendimento-log-list'); S.atendimentos = api.invoke('scribe:atendimentos-list');
+  const rt = S.runtime[chatId] || {}, b = S.bindings.find((x) => x.chatId === chatId); if (!b) return changed();
+  const nAntes = antes.aguardando ? antes.aguardando.mensagens : 0, nAgora = rt.aguardando ? rt.aguardando.mensagens : 0;
+  if (nAgora > nAntes) G.pulse(chatId, b.agentId, 'think');
+  if (rt.handedOffAt && !antes.handedOffAt) G.pulse(b.agentId, 'voce', 'you');
+  if (rt.draft && !antes.draft) G.pulse(b.agentId, 'voce', 'wait');
+  if (!rt.draft && antes.draft) G.pulse('voce', chatId, 'write');
+  const ult = S.logs[0];
+  if (ult && ult.chatId === chatId && Date.parse(ult.at) >= now() - 50) { if (ult.action === 'sent') G.pulse(b.agentId, chatId, 'write'); if (ult.action === 'failed') G.pulse(b.agentId, chatId, 'error'); }
+  changed();
+});
+api.on('scribe:atendimento-state-changed', () => { S.bindings = api.invoke('scribe:atendimento-state').bindings; S.logs = api.invoke('scribe:atendimento-log-list'); changed(); });
+api.on('scribe:triagem-done', ({ chatId }) => { G.pulse(chatId, 'ag-triagem', 'tool'); S.flash['ag-triagem'] = T; changed(); });
+api.on('scribe:triagem-status-changed', (p) => { S.triagem = p; changed(); });
+api.on('scribe:email-dashboard-changed', (p) => { S.painel = p; changed(); });
+api.on('scribe:summary-state', (p) => { S.resumo = p.status; changed(); });
+api.on('scribe:chat-event', (ev) => {
+  const c = S.chat;
+  if (ev.type === 'done') {
+    const acts = ev.chat.messages[0].actions || []; c.fase = null; c.approval = null; c.meta = ev.chat.messages[0].meta; G.clearTools('assistente');
+    acts.forEach((a) => { const old = c.cards.find((x) => x.id === a.id); if (!old) { c.cards.unshift({ ...a, at: now() }); G.pulse('assistente', 'voce', 'wait'); } else if (old.status !== a.status) { old.status = a.status; G.pulse('voce', 'assistente', 'write'); G.pulse('assistente', a.agentId, 'think'); } });
+    c.cards.length = Math.min(c.cards.length, 5);
+  } else if (ev.type === 'approval') { c.approval = ev.approval; G.pulse('assistente', 'voce', 'wait'); }
+  else if (ev.type === 'approval-done') { c.approval = null; G.pulse('voce', 'assistente', 'write'); }
+  else { if (ev.type === 'thinking' && !S.fase.assistente) S.passos.assistente = []; detail('assistente', ev, 'assistente'); c.fase = S.fase.assistente; }
+  if (ev.type === 'done') delete S.fase.assistente;
+  changed();
+});
+
+/* Visão de cada nó: estado real do app (rótulos de CartaoAgente e status.ts) mais a fase fina dos eventos. */
+const KEYS = { off: 'Parado', paused: 'Pausado', idle: 'Ligado', wait: 'Esperando', think: 'Pensando', tool: 'Usando ferramenta', write: 'Respondendo', error: 'Falhou', you: 'Precisa de você' };
+const ACTIVE = new Set(['wait', 'think', 'tool', 'write', 'error', 'you']);
+function faseVis(f) {
+  if (f.k === 'tool') return { key: 'tool', label: 'Trabalhando · ' + f.tool, detail: f.label };
+  if (f.k === 'write') return { key: 'write', label: 'Trabalhando · escrevendo', detail: f.text };
+  return { key: 'think', label: 'Trabalhando · pensando', detail: '' };
+}
+function visAuto(id) {
+  const f = S.live && S.live.automacoes.find((x) => x.agentId === id); if (!f) return { key: 'off', label: 'Parado', detail: '' };
+  if (f.rodandoDesde) { const v = faseVis(S.fase[id] || { k: 'think' }); if (v.key === 'think') v.detail = S.pensando[id] || 'rodando agora'; return v; }
+  if (S.status && (S.status.fila || []).includes(id)) return { key: 'wait', label: 'Na fila', detail: 'esperando vaga: 2 execuções ao mesmo tempo' };
+  if (f.ultimaFalhouEm) return { key: 'error', label: 'Chamando', detail: 'a última execução falhou' };
+  if (f.agendamentos.total === 0) return { key: 'off', label: 'Parado', detail: 'sem agendamento' };
+  if (f.pausaGeral || f.agendamentos.ligados === 0) return { key: 'paused', label: 'Pausado', detail: f.pausaGeral ? 'agendamentos pausados' : 'agendamento desligado' };
+  return { key: 'idle', label: 'Ligado', detail: f.gatilho === 'mensagem' ? 'a cada mensagem' : f.gatilho === 'reuniao' ? 'depois de cada reunião' : 'próxima execução às ' + hhmm(f.proximaEm) };
+}
+function visAt(id) {
+  const f = S.live && S.live.atendimento.find((x) => x.agentId === id); if (!f) return { key: 'off', label: 'Parado', detail: '' };
+  if (f.respondendo.length) return { key: 'write', label: 'Respondendo', detail: 'atendendo ' + f.respondendo.length + (f.respondendo.length > 1 ? ' conversas' : ' conversa') };
+  if (f.passadas.length) return { key: 'you', label: 'Passou para você', detail: f.passadas[0].motivo || '' };
+  if (f.conversas.ligadas === 0) return { key: 'off', label: 'Parado', detail: 'nenhuma conversa' };
+  if (f.conversas.ativas === 0) return { key: 'paused', label: 'Pausado até ' + hhmm(f.conversas.pausadoAte), detail: '' };
+  return { key: 'idle', label: 'Ligado', detail: f.conversas.ativas + ' de ' + f.conversas.ligadas + ' conversas ativas' };
+}
+function visChat(chatId) {
+  const b = S.bindings.find((x) => x.chatId === chatId), rt = S.runtime[chatId] || {};
+  const f = S.live && S.live.atendimento.find((x) => x.agentId === b.agentId);
+  if (!b.enabled) return { key: 'off', label: 'desligado', detail: '' };
+  if (f && f.respondendo.includes(chatId)) return { key: 'write', label: 'respondendo', detail: '' };
+  if (rt.handedOffAt) return { key: 'you', label: 'passou para você', detail: 'desde ' + hhmm(rt.handedOffAt) };
+  if (rt.draft) return { key: 'wait', label: 'propôs uma resposta', detail: 'esperando o seu envio' };
+  if (rt.dueAt) return { key: 'wait', label: 'responde em instantes', detail: rt.aguardando.mensagens + (rt.aguardando.mensagens > 1 ? ' mensagens' : ' mensagem') + ' esperando', due: [Date.parse(rt.aguardando.desde), Date.parse(rt.dueAt)] };
+  if (b.pausedUntil && Date.parse(b.pausedUntil) > now()) return { key: 'paused', label: 'pausado até ' + hhmm(b.pausedUntil), detail: 'você respondeu' };
+  if (b.hours && (new Date(now()).getHours() >= 18)) return { key: 'paused', label: 'fora do horário', detail: '' };
+  return { key: 'idle', label: 'atendendo', detail: b.mode === 'draft' ? 'modo rascunho' : 'responde sozinho' };
+}
+function visNode(n) {
+  if (n.kind === 'auto') return visAuto(n.id);
+  if (n.kind === 'at') return visAt(n.id);
+  if (n.kind === 'chat') return visChat(n.id);
+  if (n.kind === 'tool') return n.done ? { key: 'idle', label: n.name, detail: n.title } : { key: 'tool', label: n.name, detail: n.title };
+  if (n.id === 'assistente') { const c = S.chat; if (c.approval) return { key: 'wait', label: 'Esperando você', detail: 'aprovar ' + c.approval.server + ' · ' + c.approval.tool }; if (c.fase) { const v = faseVis(c.fase); if (v.key === 'think') v.detail = S.pensando.assistente || ''; v.label = v.label.replace('Trabalhando', 'Respondendo'); return v; } return { key: 'idle', label: 'Pronto', detail: 'nenhuma resposta em curso' }; }
+  if (n.id === 'agendador') { const s = S.status || { running: [], fila: [], runsToday: 0, dailyLimit: 50 }; if (s.paused) return { key: 'paused', label: 'Pausado', detail: 'agendamentos pausados' }; return { key: s.running.length ? 'think' : 'idle', label: s.running.length + '/2 rodando', detail: (s.fila.length ? s.fila.length + ' na fila · ' : '') + s.runsToday + ' de ' + s.dailyLimit + ' hoje' }; }
+  if (n.id === 'voce') { const p = pendencias(); return p.length ? { key: 'you', label: p.length + (p.length > 1 ? ' esperando você' : ' esperando você'), detail: p[0].texto } : { key: 'idle', label: 'Nada pendente', detail: '' }; }
+  if (n.id === 'ex-painel') { const p = S.painel || W.painel; return p.running ? { key: 'think', label: 'Analisando', detail: 'lendo a caixa de entrada' } : { key: 'idle', label: 'Pronto', detail: 'última análise às ' + hhmm(p.lastRun.at) }; }
+  if (n.id === 'ex-resumo') { const r = S.resumo || W.resumo; return r.state === 'generating' ? { key: 'write', label: 'Gerando', detail: 'resumo da reunião' } : { key: 'idle', label: 'Pronto', detail: '' }; }
+  return { key: 'off', label: '', detail: '' };
+}
+function pendencias() {
+  const out = [];
+  (S.live ? S.live.atendimento : []).forEach((f) => f.passadas.forEach((p) => out.push({ node: p.chatId, texto: CHAT_NAME[p.chatId] + ': ' + (p.motivo || 'passou para você') })));
+  Object.entries(S.runtime).forEach(([c, rt]) => { if (rt.draft) out.push({ node: c, texto: CHAT_NAME[c] + ': proposta esperando envio' }); });
+  if (S.chat.approval) out.push({ node: 'assistente', texto: 'Assistente: aprovar ' + S.chat.approval.tool });
+  S.chat.cards.filter((c) => c.status === 'proposed').forEach(() => out.push({ node: 'assistente', texto: 'Assistente: cartão esperando o seu clique' }));
+  return out;
+}
+
+/* =====================================================================================
+   5. Grafo: nós, ligações, forças e desenho em canvas
+   ===================================================================================== */
+const G = (() => {
+  const cv = $('#graph'), ctx = cv.getContext('2d');
+  const nodes = [], edges = [], parts = [], byId = {};
+  let Wd = 0, Hd = 0, dpr = 1, view = { x: 0, y: 0, k: 1 }, touched = false, hover = null, selected = null, PAL = {};
+  const add = (n) => { n.vx = 0; n.vy = 0; n.x ??= rnd(-40, 40); n.y ??= rnd(-40, 40); nodes.push(n); byId[n.id] = n; return n; };
+  const link = (a, b, type, o = {}) => { const e = { a, b, type, heat: 0, color: null, ...o }; edges.push(e); return e; };
+  const findEdge = (a, b) => edges.find((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+
+  add({ id: 'assistente', kind: 'hub', name: 'Assistente', r: 15, ax: 0, ay: -80, x: 0, y: -80 });
+  add({ id: 'agendador', kind: 'hub', name: 'Agendador', r: 15, ax: -95, ay: 60, x: -95, y: 60 });
+  add({ id: 'voce', kind: 'hub', name: 'Você', r: 15, ax: 100, ay: 55, x: 100, y: 55 });
+  link('assistente', 'voce', 'saida');
+  AGENTS.forEach((a) => {
+    const d = DOMINIOS[DOMINIO[a.id]]; add({ id: a.id, kind: 'auto', name: a.name, r: 10, dom: DOMINIO[a.id], x: d.x + rnd(-50, 50), y: d.y + rnd(-50, 50) });
+    if (TASKS.some((t) => t.agentId === a.id)) link('agendador', a.id, 'gatilho');
+    if (a.output.kind === 'chat') link(a.id, 'assistente', 'saida');
+    if (a.output.kind === 'notification') link(a.id, 'voce', 'saida');
+  });
+  AT_AGENTS.forEach((a) => { const d = DOMINIOS.whatsapp; add({ id: a.id, kind: 'at', name: a.name, r: 11, dom: 'whatsapp', x: d.x + rnd(-50, 50), y: d.y + rnd(-50, 50) }); link(a.id, 'voce', 'saida'); });
+  BINDINGS.forEach((b) => { const p = byId[b.agentId]; add({ id: b.chatId, kind: 'chat', name: CHAT_NAME[b.chatId], r: 4.5, parent: b.agentId, dom: 'whatsapp', x: p.x + rnd(-40, 40), y: p.y + rnd(-40, 40) }); link(b.agentId, b.chatId, 'vinculo'); });
+  add({ id: 'ex-resumo', kind: 'exec', name: 'Resumo de reunião', r: 7, dom: 'reunioes', x: DOMINIOS.reunioes.x, y: DOMINIOS.reunioes.y + 60 });
+  add({ id: 'ex-painel', kind: 'exec', name: 'Painel de email', r: 7, dom: 'email', x: DOMINIOS.email.x + 40, y: DOMINIOS.email.y + 30 });
+
+  function step() {
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i]; const ca = a.kind === 'chat' || a.kind === 'tool' ? 0.35 : 1;
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j]; const cb = b.kind === 'chat' || b.kind === 'tool' ? 0.35 : 1;
+        let dx = b.x - a.x, dy = b.y - a.y; if (dx * dx + dy * dy < 1) { dx = rnd(-1, 1); dy = rnd(-1, 1); }
+        const d2 = Math.max(dx * dx * 0.3 + dy * dy, 2), f = Math.min(8200 * ca * cb / d2, 7), d = Math.hypot(dx, dy); dx /= d; dy /= d;
+        a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+      }
+    }
+    edges.forEach((e) => {
+      const a = byId[e.a], b = byId[e.b]; if (!a || !b) return;
+      const [L, k] = e.type === 'vinculo' ? [56, 0.06] : e.type === 'tool' ? [38, 0.09] : e.type === 'gatilho' ? [250, 0.0035] : [270, 0.0015];
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, f = (d - L) * k;
+      a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+    });
+    nodes.forEach((n) => {
+      if (n.kind === 'hub') { n.vx += (n.ax - n.x) * 0.06; n.vy += (n.ay - n.y) * 0.06; }
+      else if (n.dom && !n.parent) { const d = DOMINIOS[n.dom]; n.vx += (d.x - n.x) * 0.028; n.vy += (d.y - n.y) * 0.028; }
+      else if (n.kind === 'tool' && byId[n.parent]) n.vy += (byId[n.parent].y - 34 - n.y) * 0.03;  /* ferramenta fica acima do rótulo */
+      if (n.fixed) { n.vx = n.vy = 0; return; }
+      n.vx *= 0.8; n.vy *= 0.8; n.x += n.vx; n.y += n.vy;
+    });
+  }
+  for (let i = 0; i < 320; i++) step();
+
+  function palette() {
+    const cs = getComputedStyle(document.documentElement), g = (v) => cs.getPropertyValue(v).trim();
+    PAL = { bg: g('--bg'), text: g('--text'), muted: g('--muted'), faint: g('--faint'), haze: g('--haze'), sans: g('--sans'), mono: g('--mono') };
+    Object.keys(KEYS).forEach((k) => { PAL[k] = g('--s-' + k); });
+    $('#legend').innerHTML = ['idle', 'wait', 'think', 'tool', 'write', 'you', 'error', 'paused'].map((k) => `<span><i style="background:${PAL[k]}"></i>${KEYS[k].toLowerCase()}</span>`).join('');
+  }
+  function resize() {
+    const r = cv.parentElement.getBoundingClientRect(); dpr = Math.min(devicePixelRatio || 1, 2); Wd = r.width; Hd = r.height;
+    cv.width = Math.round(Wd * dpr); cv.height = Math.round(Hd * dpr); if (!touched) fit();
+  }
+  function fit() {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; nodes.forEach((n) => { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); });
+    view.k = Math.max(0.42, Math.min(1.5, Math.min(Wd / (x1 - x0 + 240), Hd / (y1 - y0 + 330)))); view.x = (x0 + x1) / 2; view.y = (y0 + y1) / 2 + 6 / view.k;
+  }
+  const sx = (x) => Wd / 2 + (x - view.x) * view.k, sy = (y) => Hd / 2 + (y - view.y) * view.k;
+  const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+  const ctrlPt = (a, b) => { const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y; return [mx - dy * 0.09, my + dx * 0.09]; };
+  const along = (a, b, c, p) => { const q = 1 - p; return [q * q * a.x + 2 * q * p * c[0] + p * p * b.x, q * q * a.y + 2 * q * p * c[1] + p * p * b.y]; };
+
+  function shape(n, x, y, r) {
+    ctx.beginPath();
+    if (n.kind === 'hub') { for (let i = 0; i < 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; ctx[i ? 'lineTo' : 'moveTo'](x + r * Math.cos(a), y + r * Math.sin(a)); } ctx.closePath(); }
+    else if (n.kind === 'at') { ctx.moveTo(x, y - r * 1.12); ctx.lineTo(x + r * 1.12, y); ctx.lineTo(x, y + r * 1.12); ctx.lineTo(x - r * 1.12, y); ctx.closePath(); }
+    else if (n.kind === 'exec' || n.kind === 'tool') ctx.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
+    else ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+  function draw(tms) {
+    const t = tms / 1000; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, Wd, Hd);
+    const k = view.k;
+    /* campos de domínio: névoa suave, sem borda */
+    Object.entries(DOMINIOS).forEach(([id, d]) => {
+      const ms = nodes.filter((n) => n.dom === id); if (!ms.length) return;
+      const cx = ms.reduce((s, n) => s + n.x, 0) / ms.length, cy = ms.reduce((s, n) => s + n.y, 0) / ms.length;
+      const R = Math.max(...ms.map((n) => Math.hypot(n.x - cx, n.y - cy))) + 78;
+      d.cx = d.cx == null ? cx : d.cx + (cx - d.cx) * 0.08; d.cy = d.cy == null ? cy : d.cy + (cy - d.cy) * 0.08; d.R = d.R == null ? R : d.R + (R - d.R) * 0.08;
+      const quente = ms.some((n) => ACTIVE.has(n.vis.key)); d.glow = (d.glow || 0) + ((quente ? 1 : 0) - (d.glow || 0)) * 0.04;
+      const g = ctx.createRadialGradient(sx(d.cx), sy(d.cy), 0, sx(d.cx), sy(d.cy), d.R * k);
+      g.addColorStop(0, `rgba(${PAL.haze},${0.05 + 0.035 * d.glow})`); g.addColorStop(0.7, `rgba(${PAL.haze},${0.022 + 0.012 * d.glow})`); g.addColorStop(1, `rgba(${PAL.haze},0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx(d.cx), sy(d.cy), d.R * k, 0, Math.PI * 2); ctx.fill();
+      ctx.font = `500 ${10.5}px ${PAL.mono}`; ctx.textAlign = 'center'; ctx.fillStyle = rgba(PAL.muted, 0.55 + 0.3 * d.glow);
+      const na = ms.filter((n) => n.kind === 'auto' || n.kind === 'at').length;
+      ctx.fillText(d.nome + ' · ' + na + (na === 1 ? ' agente' : ' agentes'), sx(d.cx), sy(d.cy - d.R * 0.8));
+    });
+    /* ligações */
+    for (let i = edges.length - 1; i >= 0; i--) {
+      const e = edges[i], a = byId[e.a], b = byId[e.b]; if (!a || !b) { edges.splice(i, 1); continue; }
+      e.heat *= 0.972; if (e.temp && e.heat < 0.02 && !parts.some((p) => p.e === e)) { edges.splice(i, 1); continue; }
+      const c = ctrlPt(a, b), base = e.type === 'vinculo' ? 0.2 : e.type === 'tool' ? 0.26 : e.temp ? 0 : 0.1;
+      const sel = selected && (e.a === selected || e.b === selected) ? 0.22 : 0;
+      ctx.beginPath(); ctx.moveTo(sx(a.x), sy(a.y)); ctx.quadraticCurveTo(sx(c[0]), sy(c[1]), sx(b.x), sy(b.y));
+      ctx.strokeStyle = e.heat > 0.05 && e.color ? rgba(PAL[e.color], Math.min(0.75, base + e.heat * 0.6)) : rgba(PAL.muted, base + sel);
+      ctx.lineWidth = 0.8 + e.heat * 0.9; ctx.setLineDash(e.temp ? [3, 4] : []); ctx.stroke(); ctx.setLineDash([]);
+    }
+    /* pulsos */
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i]; if (playing) p.p += p.v * speed; if (p.p < 0) continue;
+      const a = byId[p.from], b = byId[p.to]; if (p.p >= 1 || !a || !b) { parts.splice(i, 1); if (b) b.hit = { t: tms, c: p.c }; continue; }
+      const c = ctrlPt(a, b); const col = PAL[p.c];
+      for (let s = 7; s >= 0; s--) { const q = p.p - s * 0.022; if (q < 0) continue; const [x, y] = along(a, b, c, q); ctx.beginPath(); ctx.arc(sx(x), sy(y), (s ? 1.5 : 2.3), 0, 7); ctx.fillStyle = rgba(col, s ? 0.5 * (1 - s / 8) : 1); if (!s) { ctx.shadowColor = col; ctx.shadowBlur = 10; } ctx.fill(); ctx.shadowBlur = 0; }
+    }
+    /* nós */
+    nodes.forEach((n) => {
+      const v = n.vis, col = PAL[v.key], on = ACTIVE.has(v.key), x = sx(n.x), y = sy(n.y), r = n.r * Math.max(0.75, Math.min(1.25, k));
+      const rip = (period, max, alpha) => { if (REDUCED) return; const q = (((t / period + n.x * 0.01) % 1) + 1) % 1; ctx.beginPath(); ctx.arc(x, y, r + 3 + q * max, 0, 7); ctx.strokeStyle = rgba(col, alpha * (1 - q)); ctx.lineWidth = 1; ctx.stroke(); };
+      if (v.key === 'think') { ctx.beginPath(); ctx.arc(x, y, r + 5 + (REDUCED ? 0 : 2 * Math.sin(t * 3 + n.x)), 0, 7); ctx.strokeStyle = rgba(col, 0.35); ctx.lineWidth = 1; ctx.stroke(); }
+      if (v.key === 'tool' && n.kind !== 'tool') { const a0 = REDUCED ? 0 : t * 4; ctx.beginPath(); ctx.arc(x, y, r + 5, a0, a0 + 1.1); ctx.strokeStyle = rgba(col, 0.9); ctx.lineWidth = 1.2; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, r + 5, a0 + Math.PI, a0 + Math.PI + 1.1); ctx.stroke(); }
+      if (v.key === 'write') rip(1.1, 11, 0.55);
+      if (v.key === 'you') rip(1.9, 18, 0.6);
+      if (v.key === 'error') rip(2.6, 14, 0.45);
+      if (v.key === 'wait') { if (v.due) { const q = Math.max(0, Math.min(1, (now() - v.due[0]) / (v.due[1] - v.due[0]))); ctx.beginPath(); ctx.arc(x, y, r + 5, -Math.PI / 2, -Math.PI / 2 + q * Math.PI * 2); ctx.strokeStyle = rgba(col, 0.9); ctx.lineWidth = 1.4; ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.strokeStyle = rgba(col, 0.18); ctx.lineWidth = 1; ctx.stroke(); } else { ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.setLineDash([2, 4]); ctx.strokeStyle = rgba(col, REDUCED ? 0.6 : 0.35 + 0.3 * Math.sin(t * 2.2)); ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]); } }
+      const fl = S.flash[n.id]; if (fl != null && T - fl < 900 && !REDUCED) { const q = (T - fl) / 900; ctx.beginPath(); ctx.arc(x, y, r + 4 + q * 16, 0, 7); ctx.strokeStyle = rgba(PAL.tool, 0.6 * (1 - q)); ctx.lineWidth = 1; ctx.stroke(); }
+      if (n.hit && tms - n.hit.t < 420) { const q = (tms - n.hit.t) / 420; ctx.beginPath(); ctx.arc(x, y, r + 2 + q * 9, 0, 7); ctx.strokeStyle = rgba(PAL[n.hit.c], 0.7 * (1 - q)); ctx.lineWidth = 1; ctx.stroke(); }
+      /* anel e núcleo */
+      shape(n, x, y, r); ctx.fillStyle = PAL.bg; ctx.fill();
+      if (on) { ctx.shadowColor = col; ctx.shadowBlur = 14; }
+      ctx.strokeStyle = rgba(col, on ? 0.95 : v.key === 'idle' ? 0.6 : 0.5); ctx.lineWidth = on ? 1.4 : 1; if (v.key === 'paused' || v.key === 'off') ctx.setLineDash(v.key === 'off' ? [1.5, 3] : [4, 3]); ctx.stroke(); ctx.setLineDash([]);
+      shape(n, x, y, n.kind === 'chat' || n.kind === 'tool' ? r * 0.55 : r * 0.42); ctx.fillStyle = rgba(col, on ? 1 : v.key === 'idle' ? 0.75 : 0.3); ctx.fill(); ctx.shadowBlur = 0;
+      if (n.id === selected) { ctx.beginPath(); ctx.arc(x, y, r + 10, 0, 7); ctx.strokeStyle = rgba(PAL.text, 0.55); ctx.lineWidth = 1; ctx.stroke(); }
+      /* rótulos */
+      const foco = n.id === selected || n === hover; ctx.textAlign = 'center';
+      if (n.kind === 'chat' || n.kind === 'tool') {
+        if (on || foco) { ctx.font = `10px ${PAL.mono}`; ctx.fillStyle = foco ? PAL.text : rgba(on ? col : PAL.muted, 0.9); ctx.fillText(n.name, x, y + r + 13); }
+      } else {
+        const compacto = k < 0.8 && !on && !foco;  /* de longe, quem está quieto mostra só o nome */
+        if (!(compacto && n.kind === 'exec')) { ctx.font = `${n.kind === 'hub' ? 600 : 500} 11.5px ${PAL.sans}`; ctx.fillStyle = foco || on ? PAL.text : rgba(PAL.text, compacto ? 0.55 : 0.72); ctx.fillText(n.name, x, y + r + (on ? 21 : 16)); }
+        if (!compacto) { ctx.font = `10px ${PAL.mono}`; ctx.fillStyle = on ? col : PAL.faint; ctx.fillText(v.label.toLowerCase(), x, y + r + (on ? 34 : 29)); }
+      }
+    });
+  }
+  const pt = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  const hit = (px, py) => { let best = null, bd = 1e9; nodes.forEach((n) => { const d = Math.hypot(sx(n.x) - px, sy(n.y) - py); const lim = Math.max(n.r * view.k + 8, 14); if (d < lim && d < bd) { bd = d; best = n; } }); return best; };
+  let drag = null;
+  cv.addEventListener('pointerdown', (ev) => { const [px, py] = pt(ev), n = hit(px, py); drag = { n, px, py, vx: view.x, vy: view.y, moved: false }; cv.setPointerCapture(ev.pointerId); });
+  cv.addEventListener('pointermove', (ev) => {
+    const [px, py] = pt(ev);
+    if (drag) {
+      if (Math.hypot(px - drag.px, py - drag.py) > 4) drag.moved = true;
+      if (drag.moved) { touched = true; if (drag.n) { drag.n.fixed = true; drag.n.x = view.x + (px - Wd / 2) / view.k; drag.n.y = view.y + (py - Hd / 2) / view.k; if (drag.n.kind === 'hub') { drag.n.ax = drag.n.x; drag.n.ay = drag.n.y; } } else { view.x = drag.vx - (px - drag.px) / view.k; view.y = drag.vy - (py - drag.py) / view.k; } }
+      return;
+    }
+    hover = hit(px, py); cv.classList.toggle('over', !!hover); const tip = $('#tip');
+    if (hover) { const v = hover.vis; tip.innerHTML = `<b>${esc(hover.name)}</b><div class="st" style="color:${PAL[v.key]}">${esc(v.label)}</div>${v.detail ? `<div class="dt">${esc(v.detail)}</div>` : ''}`; tip.style.left = Math.min(px + 14, Wd - 270) + 'px'; tip.style.top = Math.max(8, py - 10) + 'px'; tip.classList.add('on'); } else tip.classList.remove('on');
+  });
+  cv.addEventListener('pointerup', () => { if (drag) { if (drag.n) drag.n.fixed = false; if (!drag.moved) select(drag.n ? drag.n.id : null); drag = null; } });
+  cv.addEventListener('pointerleave', () => { hover = null; $('#tip').classList.remove('on'); });
+  cv.addEventListener('wheel', (ev) => { ev.preventDefault(); touched = true; const [px, py] = pt(ev), wx = view.x + (px - Wd / 2) / view.k, wy = view.y + (py - Hd / 2) / view.k; view.k = Math.max(0.35, Math.min(2.4, view.k * Math.exp(-ev.deltaY * 0.0014))); view.x = wx - (px - Wd / 2) / view.k; view.y = wy - (py - Hd / 2) / view.k; }, { passive: false });
+  new ResizeObserver(resize).observe(cv.parentElement);
+
+  return {
+    nodes, byId, step, draw, palette, get selected() { return selected; }, set selected(v) { selected = v; },
+    pulse(from, to, c) {
+      const a = byId[from], b = byId[to]; if (!a || !b) return;
+      let e = findEdge(from, to); if (!e) e = link(from, to, 'temp', { temp: true });
+      e.heat = 1; e.color = c; if (REDUCED) { b.hit = { t: performance.now(), c }; return; }
+      for (let i = 0; i < 3; i++) parts.push({ e, from, to, c, p: -i * 0.13, v: 0.017 });
+    },
+    addTool(id, parent, tool, title) { if (byId[id]) return; const p = byId[parent], a = rnd(3.5, 5.9); add({ id, kind: 'tool', name: tool, title, r: 4, parent, dom: p.dom, x: p.x + Math.cos(a) * 30, y: p.y + Math.sin(a) * 30 }); link(parent, id, 'tool'); },
+    endTool(id) { if (byId[id]) byId[id].done = true; },
+    clearTools(parent) { after(1400, () => { for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].kind === 'tool' && nodes[i].parent === parent) { delete byId[nodes[i].id]; if (selected === nodes[i].id) select(null); nodes.splice(i, 1); } }); },
+  };
+})();
+
+/* =====================================================================================
+   6. Interface: contadores, inspeção, fita de eventos, controles
+   ===================================================================================== */
+let dirty = true, detOpen = false, hold = false;
+function changed() { G.nodes.forEach((n) => { n.vis = visNode(n); }); dirty = true; }
+function select(id) { G.selected = id; dirty = true; renderInsp(); }
+const dot = (k) => `<i style="background:var(--s-${k})"></i>`;
+const dl = (rows) => `<dl class="grid">${rows.map(([a, b, c]) => `<div><dt>${a}</dt><dd>${b}${c ? ` <small>${c}</small>` : ''}</dd></div>`).join('')}</dl>`;
+const usd = (v) => 'US$ ' + v.toFixed(2).replace('.', ',');
+const dur = (ms) => ms >= 60000 ? Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s' : Math.round(ms / 1000) + ' s';
+const stepCls = { in_progress: 'wt', completed: 'ok', failed: 'bad', pending: '' };
+const stepTxt = { in_progress: 'em andamento', completed: 'feito', failed: 'falhou', pending: 'pendente' };
+const passosHtml = (key) => { const ps = S.passos[key] || []; return ps.length ? `<ul class="log">${ps.map((p) => `<li><time>${hms(p.at)}</time><span><b>${esc(p.tool)}</b> ${esc(p.label)} <span class="${stepCls[p.status]}">· ${stepTxt[p.status]}</span></span></li>`).join('')}</ul>` : '<p class="empty">Nenhum passo nesta sessão.</p>'; };
+const logCls = { sent: 'ok', 'draft-sent': 'ok', resumed: 'ok', failed: 'bad', 'handed-off': 'yo', drafted: 'wt', paused: 'wt' };
+const logHtml = (ls) => ls.length ? `<ul class="log">${ls.slice(0, 8).map((l) => `<li><time>${hms(l.at)}</time><span><b class="${logCls[l.action] || ''}">${l.action}</b> ${esc(CHAT_NAME[l.chatId])}${l.reason ? ' · ' + esc(l.reason) : ''}</span></li>`).join('')}</ul>` : '<p class="empty">Nenhum registro nesta sessão.</p>';
+const json = (titulo, o) => `<details ${detOpen ? 'open' : ''}><summary>${titulo}</summary><pre>${esc(JSON.stringify(o, null, 2))}</pre></details>`;
+
+function renderInsp() {
+  const el = $('#insp'), keep = el.scrollTop, id = G.selected, n = id && G.byId[id];
+  if (!n) {
+    const grupos = [['núcleo', (x) => x.kind === 'hub'], ...Object.entries(DOMINIOS).map(([k, d]) => [d.nome, (x) => x.dom === k && x.kind !== 'tool' && x.kind !== 'chat'])];
+    el.innerHTML = `<h2>Visão geral</h2><div class="kind">clique num nó para inspecionar · arraste para mover · role para aproximar</div>
+      <p class="note">Hexágono é o núcleo (Assistente, Agendador, Você). Círculo é agente de Automações, losango é agente de atendimento, ponto é conversa atendida e quadrado é ferramenta em uso ou executor sem cadastro.</p>
+      ${grupos.map(([nome, f]) => `<h3>${nome}</h3><ul class="list">${G.nodes.filter(f).map((x) => `<li><button data-sel="${esc(x.id)}">${dot(x.vis.key)}<span class="nm">${esc(x.name)}</span><span class="lb">${esc(x.vis.label.toLowerCase())}</span></button></li>`).join('')}</ul>`).join('')}
+      <h3>conversas atendidas</h3><ul class="list">${G.nodes.filter((x) => x.kind === 'chat').map((x) => `<li><button data-sel="${esc(x.id)}">${dot(x.vis.key)}<span class="nm">${esc(x.name)} <span class="mono" style="color:var(--faint)">· ${esc(G.byId[x.parent].name)}</span></span><span class="lb">${esc(x.vis.label)}</span></button></li>`).join('')}</ul>`;
+    el.scrollTop = keep; return;
+  }
+  const v = n.vis; let kind = '', body = '';
+  if (n.kind === 'auto') {
+    const a = AGENTS.find((x) => x.id === id), f = S.live.automacoes.find((x) => x.agentId === id), t = TASKS.find((x) => x.agentId === id);
+    const rs = S.runs.filter((r) => r.agentId === id && r.status !== 'running'), custo = rs.reduce((s, r) => s + r.costUsd, 0), m = S.meta[id];
+    const sch = t ? ({ weekly: 'semanal às ' + t.schedule.time, daily: 'todo dia às ' + t.schedule.time, every: 'a cada ' + t.schedule.minutes + ' min', 'after-meeting': t.schedule.delayMin + ' min depois da reunião', 'whatsapp-message': 'a cada mensagem' }[t.schedule.kind]) : 'sem agendamento';
+    kind = `agente de automações · ${a.model} · ${id}`;
+    body = `<h3>hoje</h3>${dl([['execuções', id === 'ag-triagem' ? (S.triagem || W.triagem).hoje : f.hoje.execucoes, id === 'ag-triagem' ? 'de ' + W.triagem.teto : ''], ['falhas', f.hoje.falhas], ['custo', rs.length ? usd(custo) : '—', rs.length ? 'somado das execuções' : ''], ['duração média', rs.length ? dur(rs.reduce((s, r) => s + r.durationMs, 0) / rs.length) : '—'], ['última execução', f.ultimaExecucaoEm ? hhmm(f.ultimaExecucaoEm) : '—'], ['agendamento', sch]])}
+      ${m ? `<h3>última resposta</h3>${dl([['tokens de entrada', m.inputTokens.toLocaleString('pt-BR')], ['tokens de saída', m.outputTokens.toLocaleString('pt-BR')], ['lidos do cache', m.cacheReadTokens.toLocaleString('pt-BR')], ['turnos', m.turns]])}` : ''}
+      <h3>passos</h3>${id === 'ag-triagem' ? '<p class="empty">A triagem é uma chamada só ao modelo, sem ferramentas.</p>' : passosHtml(id)}
+      <h3>execuções</h3>${rs.length ? `<ul class="log">${rs.slice(0, 5).map((r) => `<li><time>${hhmm(r.startedAt)}</time><span><b class="${r.status === 'ok' ? 'ok' : 'bad'}">${RUN_LABEL[r.status]}</b> ${TRIGGER_LABEL[r.trigger]} · ${dur(r.durationMs)} · ${usd(r.costUsd)}</span></li>`).join('')}</ul>` : '<p class="empty">Nenhuma execução nesta sessão.</p>'}
+      ${json('FatosAutomacao (scribe:agents-live)', f)}`;
+  } else if (n.kind === 'at') {
+    const a = AT_AGENTS.find((x) => x.id === id), f = S.live.atendimento.find((x) => x.agentId === id);
+    const resp = S.atendimentos.filter((x) => x.agentId === id && x.respondidoEm), espera = resp.length ? resp.reduce((s, x) => s + (Date.parse(x.respondidoEm) - Date.parse(x.chegouEm)), 0) / resp.length : null;
+    kind = `agente de atendimento · ${a.model} · ${id}`;
+    body = `<h3>hoje</h3>${dl([['respostas', f.hoje.respostas], ['passadas para você', f.hoje.passadas], ['conversas ativas', f.conversas.ativas, 'de ' + f.conversas.ligadas], ['espera média', espera == null ? '—' : dur(espera * 30)], ['última resposta', f.ultimaRespostaEm ? hhmm(f.ultimaRespostaEm) : '—'], ['custo', '—', 'o app não registra']])}
+      <h3>registro</h3>${logHtml(S.logs.filter((l) => l.agentId === id))}
+      ${json('FatosAtendimento (scribe:agents-live)', f)}`;
+  } else if (n.kind === 'chat') {
+    const b = S.bindings.find((x) => x.chatId === id), ats = S.atendimentos.filter((x) => x.chatId === id);
+    kind = `conversa atendida por ${G.byId[b.agentId].name} · ${b.mode === 'draft' ? 'rascunho' : 'responde sozinho'}`;
+    body = `<h3>atendimentos</h3>${ats.length ? `<ul class="log">${ats.slice(0, 6).map((x) => `<li><time>${hhmm(x.chegouEm)}</time><span><b>${DESFECHO_LABEL[x.desfecho]}</b> ${esc(x.tema || '')}${x.detalhe ? ' · ' + esc(x.detalhe) : ''}</span></li>`).join('')}</ul>` : '<p class="empty">Nenhum atendimento nesta sessão.</p>'}
+      <h3>registro</h3>${logHtml(S.logs.filter((l) => l.chatId === id))}
+      ${json('AtendimentoBinding + runtime', { binding: b, runtime: S.runtime[id] || null })}`;
+  } else if (n.kind === 'tool') {
+    kind = `ferramenta em uso por ${G.byId[n.parent] ? G.byId[n.parent].name : ''}`; body = `<p class="note">${esc(n.title)}</p>`;
+  } else if (id === 'assistente') {
+    const c = S.chat; kind = 'conversa do Assistente · motor claude (ACP)';
+    body = `${c.meta ? `<h3>última resposta</h3>${dl([['custo', usd(c.meta.costUsd)], ['duração', dur(c.meta.durationMs)], ['tokens de entrada', c.meta.inputTokens.toLocaleString('pt-BR')], ['tokens de saída', c.meta.outputTokens.toLocaleString('pt-BR')]])}` : ''}
+      <h3>passos</h3>${passosHtml('assistente')}
+      <h3>cartões de ação</h3>${c.cards.length ? `<ul class="log">${c.cards.map((k) => `<li><time>${hms(k.at)}</time><span><b>${k.kind}</b> <span class="${k.status === 'done' ? 'ok' : 'wt'}">· ${k.status === 'done' ? 'aplicado com o seu clique' : 'esperando o seu clique'}</span></span></li>`).join('')}</ul>` : '<p class="empty">Nenhum cartão nesta sessão.</p>'}
+      <p class="note">O Assistente não aciona agente sozinho: ele propõe um cartão e a mudança só vale com o clique.</p>`;
+  } else if (id === 'agendador') {
+    const s = S.status; kind = 'serviço de agendamentos · confere a cada 30 s';
+    body = `<h3>agora</h3>${dl([['rodando', s.running.length, 'de 2'], ['na fila', s.fila.length], ['execuções hoje', s.runsToday, 'de ' + s.dailyLimit], ['pausa geral', s.paused ? 'sim' : 'não']])}
+      <h3>próximas</h3><ul class="log">${s.next.map((x) => `<li><time>${hhmm(x.at)}</time><span>${esc(x.name)}</span></li>`).join('')}</ul>
+      ${json('AutomationsStatus (scribe:automations-changed)', s)}`;
+  } else if (id === 'voce') {
+    const p = pendencias(); kind = 'quem usa o app';
+    body = `<h3>esperando você</h3>${p.length ? `<ul class="list">${p.map((x) => `<li><button data-sel="${esc(x.node)}">${dot('you')}<span class="nm">${esc(x.texto)}</span><span class="lb">abrir</span></button></li>`).join('')}</ul>` : '<p class="empty">Nada pendente.</p>'}`;
+  } else {
+    kind = 'executor sem cadastro de agente';
+    body = id === 'ex-painel' ? json('EmailDashboardView (parte)', S.painel || W.painel) : json('SummaryStatus', S.resumo || W.resumo);
+  }
+  el.innerHTML = `<button class="back" data-sel="">← visão geral</button><h2>${esc(n.name)}</h2><div class="kind">${esc(kind)}</div>
+    <div class="state">${dot(v.key)}<span style="color:var(--s-${v.key})">${esc(v.label)}</span></div>${v.detail ? `<div class="now">${esc(v.detail)}</div>` : ''}${body}`;
+  el.scrollTop = keep;
+}
+$('#insp').addEventListener('pointerdown', () => { hold = true; });
+addEventListener('pointerup', () => setTimeout(() => { hold = false; }, 0));
+addEventListener('pointercancel', () => { hold = false; });
+$('#insp').addEventListener('click', (ev) => { const b = ev.target.closest('[data-sel]'); if (b) select(b.dataset.sel || null); });
+$('#insp').addEventListener('toggle', (ev) => { if (ev.target.tagName === 'DETAILS') detOpen = ev.target.open; }, true);
+
+function counters() {
+  const s = S.status || { running: [], fila: [], runsToday: 0, dailyLimit: 50 }, at = S.live ? S.live.atendimento : [], p = pendencias().length;
+  $('#counters').innerHTML = `<span>rodando <b>${s.running.length}/2</b></span><span>fila <b>${s.fila.length}</b></span><span>hoje <b>${s.runsToday}/${s.dailyLimit}</b></span><span>respondendo <b>${at.reduce((n, f) => n + f.respondendo.length, 0)}</b></span><span class="${p ? 'hot' : ''}">esperando você <b>${p}</b></span><span>${hms(now())}</span>`;
+}
+const tapeRows = [];
+function tapePush(ch, p) {
+  let t = '';
+  if (!p) t = '';
+  else if (ch === 'scribe:automation-event' || ch === 'scribe:chat-event') t = p.type === 'step' ? `step  ${p.step.tool}  "${p.step.label}"  ${p.step.status}` : p.type === 'thinking' ? `thinking  "${p.delta}"` : p.type === 'answer' ? `answer  "${p.text}"` : p.type === 'done' ? (p.run ? `done  ${p.run.agentName}  ${p.run.status}  ${p.run.durationMs} ms` : `done  "${p.chat.title}"`) : p.type === 'meta' ? `meta  ${p.meta.inputTokens}+${p.meta.outputTokens} tokens  US$ ${p.meta.costUsd}` : p.type === 'approval' ? `approval  ${p.approval.server}.${p.approval.tool}` : `${p.type}  ${p.decision || ''}`;
+  else if (ch === 'scribe:agents-live-changed') t = `AgentesAoVivo  ${p.automacoes.filter((f) => f.rodandoDesde).length} rodando · ${p.atendimento.reduce((n, f) => n + f.respondendo.length, 0)} respondendo · ${p.atendimento.reduce((n, f) => n + f.passadas.length, 0)} passadas`;
+  else if (ch === 'scribe:automations-changed') t = `running ${p.running.length}  fila ${p.fila.length}  runsToday ${p.runsToday}/${p.dailyLimit}`;
+  else if (ch === 'scribe:atendimento-changed') t = `{ chatId: ${CHAT_NAME[p.chatId]} }  → relê o runtime`;
+  else if (ch === 'scribe:triagem-done') t = `{ chatId: ${CHAT_NAME[p.chatId]}, ok: ${p.ok} }`;
+  else if (ch === 'scribe:triagem-status-changed') t = `hoje ${p.hoje}/${p.teto}`;
+  else if (ch === 'scribe:email-dashboard-changed') t = `running ${p.running}`;
+  else if (ch === 'scribe:summary-state') t = `state ${p.status.state}`;
+  tapeRows.unshift(`<div><time>${hms(now())}</time><span class="ch">${ch}</span><span>${esc(t)}</span></div>`); tapeRows.length = Math.min(tapeRows.length, 50); dirty = true;
+}
+$('#bPause').addEventListener('click', (ev) => { playing = !playing; ev.currentTarget.textContent = playing ? 'Pausar eventos' : 'Continuar'; ev.currentTarget.setAttribute('aria-pressed', String(!playing)); });
+const seg = (sel, fn) => $(sel).addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (!b) return; $(sel).querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); fn(b.dataset.v); });
+seg('#segSpeed', (v) => { speed = +v; });
+seg('#segPal', (v) => { if (v === 'app') document.documentElement.dataset.paleta = 'app'; else delete document.documentElement.dataset.paleta; G.palette(); });
+document.querySelector('.provoke').addEventListener('click', (ev) => {
+  const g = ev.target.closest('[data-go]'); if (!g) return;
+  ({ msg: () => mensagem(pick(BINDINGS).chatId), run: () => startRun(pick(livres().concat('ag-pesquisa')), 'manual'), meet: reuniao, chat: assistente, fail: () => startRun(pick(livres()), 'manual', true) })[g.dataset.go]();
+});
+
+/* =====================================================================================
+   7. Partida: estado inicial já em atividade, depois o laço de animação
+   ===================================================================================== */
+S.bindings = api.invoke('scribe:atendimento-state').bindings; S.triagem = clone(W.triagem);
+W.runs.push({ id: 'run-31', taskId: 'tk-funil', taskName: 'Radar a cada 2 horas', agentId: 'ag-funil', agentName: 'Radar do funil', trigger: 'schedule', status: 'ok', startedAt: iso(BASE - 80 * 60e3), endedAt: iso(BASE - 79 * 60e3), durationMs: 38000, model: 'sonnet', costUsd: 0.05, error: null, meetingId: null, outputResult: 'Conversa criada' });
+W.auto['ag-funil'] = { ultimaFalhouEm: null, ultimaExecucaoEm: iso(BASE - 80 * 60e3), hoje: { execucoes: 6, falhas: 0 } };
+W.auto['ag-followup'] = { ultimaFalhouEm: iso(BASE - 6 * 3600e3), ultimaExecucaoEm: iso(BASE - 6 * 3600e3), hoje: { execucoes: 1, falhas: 1 } };
+W.at['at-recados'].hoje = { respostas: 4, passadas: 1 }; W.at['at-suporte'].hoje = { respostas: 2, passadas: 0 };
+emit('scribe:automations-changed', status()); live();
+G.palette(); changed();
+startRun('ag-resumo', 'schedule'); mensagem(chat(2)); mensagem(chat(4));
+after(900, assistente); after(3000, acaso);
+for (let i = 0; i < 30; i++) advance(100);
+renderInsp();
+
+let last = performance.now(), lastUi = 0;
+function frame(t) {
+  const dt = Math.min(t - last, 100); last = t;
+  if (playing) advance(dt * speed);
+  G.step(); G.draw(t);
+  if (t - lastUi > 240) { lastUi = t; counters(); if (dirty && !hold) { dirty = false; $('#tape').innerHTML = tapeRows.join(''); renderInsp(); } }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
