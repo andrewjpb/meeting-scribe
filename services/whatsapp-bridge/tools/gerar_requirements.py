@@ -2,7 +2,9 @@
 # PyPI, só para macOS em Apple Silicon. Usar ao trocar a versão do neonize (passo a passo no README), dentro de
 # `services/whatsapp-bridge/`:
 #
-#   python3 tools/gerar_requirements.py 0.15.0 > requirements.txt
+#   python3 tools/gerar_requirements.py 0.15.0 > requirements.novo.txt && mv requirements.novo.txt requirements.txt
+#
+# Num arquivo temporário porque o redirecionamento direto zera a lista se o script falhar.
 #
 # Não instala nada: o `pip` só resolve (`--dry-run`), uma vez para cada Python. Se ele falhar em algum Python, ou se um
 # pacote sair em versões diferentes entre Pythons, o motivo vai para stderr, nada sai no stdout e o código é 1.
@@ -12,7 +14,7 @@ import subprocess
 import sys
 from datetime import date
 
-USO = 'uso: python3 tools/gerar_requirements.py x.y.z > requirements.txt'
+USO = 'uso: python3 tools/gerar_requirements.py x.y.z > requirements.novo.txt && mv requirements.novo.txt requirements.txt'
 INDICE = 'https://pypi.org/simple/'
 # 3.11.5 é o mínimo do neonize; o app pede 3.12 ou mais novo.
 PYTHONS = ['3.11.5', '3.12', '3.13', '3.14', '3.15']

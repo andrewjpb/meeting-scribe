@@ -30,6 +30,8 @@ import { UPDATES_ANCHOR } from './updatesStore'
 export const WHATSAPP_PHONE_INPUT = 'whatsapp-phone'
 /** Id do erro do código, para o `aria-describedby` do campo do número. */
 const WHATSAPP_CODE_ERROR = 'whatsapp-code-error'
+/** Contrato 257: o quadro do QR, que fica no lugar enquanto o conteúdo troca. */
+const WHATSAPP_QR_FRAME = 'whatsapp-qr-frame'
 
 export type Panel = 'risk-install' | 'risk-pair' | 'pairing' | 'remove' | null
 
@@ -105,30 +107,32 @@ export function PareamentoView({ estado, phone, onPhone, onPedirCodigo, onTentar
         </Note>
       ) : (
         <div className="flex flex-wrap items-start gap-6">
-          {quadro === 'qr' && qr && <QrCode text={qr} />}
-          {quadro === 'esperando' && (
-            <div className={`${QUADRO_CLASS} justify-between`}>
-              <svg data-whatsapp-qr-loading aria-hidden="true" width={192} height={164} viewBox="0 0 192 164">
-                {ESQUELETO.map(([x, y, width, height]) => (
-                  <rect key={`${x} ${y}`} x={x} y={y} width={width} height={height} fill="var(--bg-sunken)" />
-                ))}
-              </svg>
-              <p role="status" className="text-12 text-text-muted">
-                {QR_ESPERA_TEXT}
-              </p>
-            </div>
-          )}
-          {quadro === 'sem-qr' && (
-            <div className={`${QUADRO_CLASS} items-start justify-center gap-3`}>
-              <Icon icon={TriangleAlert} className="shrink-0 text-text-muted" />
-              <p role="alert" className="text-13 text-pretty text-text">
-                {WHATSAPP_NO_QR_TEXT}
-              </p>
-              <Button action="whatsapp-qr-retry" variant="secondary" onClick={onTentarDeNovo}>
-                Tentar de novo
-              </Button>
-            </div>
-          )}
+          <div id={WHATSAPP_QR_FRAME} tabIndex={-1} className="flex shrink-0 rounded-[var(--radius-control)]">
+            {quadro === 'qr' && qr && <QrCode text={qr} />}
+            {quadro === 'esperando' && (
+              <div className={`${QUADRO_CLASS} justify-between`}>
+                <svg data-whatsapp-qr-loading aria-hidden="true" width={192} height={164} viewBox="0 0 192 164">
+                  {ESQUELETO.map(([x, y, width, height]) => (
+                    <rect key={`${x} ${y}`} x={x} y={y} width={width} height={height} fill="var(--bg-sunken)" />
+                  ))}
+                </svg>
+                <p role="status" className="text-12 text-text-muted">
+                  {QR_ESPERA_TEXT}
+                </p>
+              </div>
+            )}
+            {quadro === 'sem-qr' && (
+              <div className={`${QUADRO_CLASS} items-start justify-center gap-3`}>
+                <Icon icon={TriangleAlert} className="shrink-0 text-text-muted" />
+                <p role="alert" className="text-13 text-pretty text-text">
+                  {WHATSAPP_NO_QR_TEXT}
+                </p>
+                <Button action="whatsapp-qr-retry" variant="secondary" onClick={onTentarDeNovo}>
+                  Tentar de novo
+                </Button>
+              </div>
+            )}
+          </div>
           <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-3">
             <p data-whatsapp-pair-hint className="text-13 font-medium text-text">
               {WHATSAPP_PAIR_HINT}
@@ -206,6 +210,12 @@ function PairingPanel({ onClose }: { onClose: () => void }) {
     return () => iniciado.parar()
   }, [])
 
+  /** Contrato 257: o botão some com o clique; o foco vai para o quadro, que mostra "Gerando o QR…". */
+  const tentarDeNovo = (): void => {
+    pareamento.current?.tentarDeNovo()
+    document.getElementById(WHATSAPP_QR_FRAME)?.focus()
+  }
+
   const askCode = (): void => {
     const digits = phone.replace(/\D/g, '')
     if (digits.length < 8) {
@@ -224,8 +234,12 @@ function PairingPanel({ onClose }: { onClose: () => void }) {
         pareamento.current?.numeroMudou()
       }}
       onPedirCodigo={askCode}
-      onTentarDeNovo={() => pareamento.current?.tentarDeNovo()}
-      onAbrirAtualizacoes={() => whatsappAcoes.abrirAtualizacoes(navigate)}
+      onTentarDeNovo={tentarDeNovo}
+      onAbrirAtualizacoes={() => {
+        // Contrato 257: a aba escondida continua montada; o painel fecha como em "Cancelar", para não seguir consultando.
+        onClose()
+        whatsappAcoes.abrirAtualizacoes(navigate)
+      }}
       onCancelar={onClose}
     />
   )

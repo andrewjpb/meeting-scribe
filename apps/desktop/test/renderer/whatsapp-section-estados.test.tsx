@@ -198,7 +198,8 @@ describe('o painel de pareamento (contrato 256)', () => {
     const view = PareamentoView({ estado: { ...ESPERANDO, quadro: 'recusado' }, phone: '', ...acoesDaView, onAbrirAtualizacoes: () => whatsappAcoes.abrirAtualizacoes(navigate) })
     expect(clicar(view, 'whatsapp-open-updates')).toBe(true)
     expect(navigate.mock.calls).toEqual([[DESTINO]])
-    expect(sectionSource).toContain('onAbrirAtualizacoes={() => whatsappAcoes.abrirAtualizacoes(navigate)}')
+    // Contrato 257: o botão do painel fecha o pareamento, como "Cancelar", antes de sair da aba.
+    expect(sectionSource).toMatch(/onAbrirAtualizacoes=\{\(\) => \{[^}]*\n\s*onClose\(\)\n\s*whatsappAcoes\.abrirAtualizacoes\(navigate\)\n\s*\}\}/)
     expect(tag(secao(RECUSA_COM_CONTA), 'data-action="whatsapp-open-updates"')).toContain(`href="${DESTINO}"`)
     expect(tag(tela(RECUSA_COM_CONTA), 'data-action="whatsapp-open-updates"')).toContain(`href="${DESTINO}"`)
   })

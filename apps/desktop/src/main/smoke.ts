@@ -172,6 +172,11 @@
 // com "Retomar agora" numa conversa pausada pela minha resposta, o `retomar`, o "Pausar quando eu responder" em "Não pausar"
 // e a resposta pelo cartão do Assistente que não pausa (a do campo de resposta pausa). Termina sem agente nem atendimento. No
 // histórico detalhado, o `abrir` e o `abrirPeloTeclado` conferem também que a janela não se desloca (contrato 243).
+//
+// Contrato 257: dentro do `whatsappChecks`, os estados do ambiente refeito e do pareamento, com o serviço e o índice de pacotes
+// falsos: a atualização dos componentes que falha (sem o wheel) e a que dá certo pelo "Tentar de novo", o QR que não chega em
+// 15 s, a versão recusada sem conta (o painel) e com conta (Configurações e a tela), o "Abrir Atualizações" que fecha o painel, o
+// erro do código por número e o log gravado com o serviço no ar. Termina conectado e com as rotas falsas desligadas.
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawn as spawnChild } from 'node:child_process'
@@ -180,7 +185,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, session, type MenuItem, type MenuItemConstructorOptions, type WebContents } from 'electron'
 import { DRIVE_ROOT_FOLDER_NAME } from '../shared/accounts'
-import { WHATSAPP_EXPORT_PREFIX, WHATSAPP_FIXED_WARNING, WHATSAPP_PAIR_HINT, WHATSAPP_RISK_CHECKBOX, WHATSAPP_RISK_TEXT, WHATSAPP_RISK_TITLE } from '../shared/whatsapp'
+import { WHATSAPP_EXPORT_PREFIX, WHATSAPP_FIXED_WARNING, WHATSAPP_NO_QR_TEXT, WHATSAPP_PAIR_HINT, WHATSAPP_RISK_CHECKBOX, WHATSAPP_RISK_TEXT, WHATSAPP_RISK_TITLE, WHATSAPP_UPDATE_FAILED_TEXT, WHATSAPP_UPDATING_TEXT } from '../shared/whatsapp'
 import { INSIGHTS_MOOD_NOTE } from '../shared/whatsapp-insights'
 import { ASSEMBLYAI_DASHBOARD_URL } from '../shared/assemblyai'
 import { formatRunAt, type Agent, type AgentInput, type AgentsList, type AutomationRun, type AutomationRunListItem, type ScheduledTask, type TaskInput, type TaskSaveResult } from '../shared/automations'
@@ -403,8 +408,11 @@ export interface SmokeContext {
   outDir: string
   /** Gateway, Chaveiro e permissão de microfone substitutos (`smoke-fixtures.ts`). */
   fixtures: SmokeFixtures
-  /** Contrato 24: o serviço do WhatsApp do app, para o smoke fazer o papel do celular no serviço falso. */
-  whatsapp: Pick<WhatsAppService, 'fake' | 'status'>
+  /**
+   * Contrato 24: o serviço do WhatsApp do app, para o smoke fazer o papel do celular no serviço falso. Contrato 257: e contar os
+   * pedidos de ligar e de parear que chegam da tela.
+   */
+  whatsapp: Pick<WhatsAppService, 'fake' | 'status' | 'start' | 'pair' | 'acceptRisk'>
   openWindow: (query: Record<string, string>) => BrowserWindow
   /** Contrato 23: o agendador (o smoke "avança o relógio" e confere) e o ícone da barra de menus substituto. */
   automations: Pick<AutomationsService, 'tick' | 'meetingEnded' | 'settled' | 'snapshot' | 'resume' | 'listTasks'>
@@ -6406,6 +6414,399 @@ async function stopPending(contents: WebContents): Promise<PendingLog> {
   return evaluate<PendingLog>(contents, `(() => { window.__waPendingStop?.(); window.__waPendingStop = undefined; return window.__waPendingLog })()`)
 }
 
+/** Contrato 257: os textos dos estados novos, como a tela os mostra. */
+const WA_RECUSA_PAREAR = 'O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para parear de novo.'
+const WA_RECUSA_CONECTAR = 'O WhatsApp recusou esta versão do app. Atualize o LAP Reuniões para conectar de novo.'
+const WA_CODIGO_FALHOU = 'Não foi possível pedir o código. Confira o número e tente de novo.'
+/** O número fictício da conta do serviço falso. */
+const WA_NUMERO_FICTICIO = '+55 11 90000-0000'
+const WA_BLOCO = '[data-whatsapp-state]'
+const WA_PAINEL = `document.querySelector('[data-whatsapp-pairing]')`
+const WA_QUADRO = `(${WA_PAINEL}?.dataset.whatsappQrState ?? '')`
+const WA_ESTADOS_CHECKS = ['updateFailed', 'updating', 'bridgeLog', 'noQr', 'qrRetryFocus', 'outdated', 'openUpdates', 'codeErrorClears', 'codeError', 'refusedPaired', 'refusedPanelOpen'] as const
+
+/** Contrato 257: o que chegou da tela ao serviço do app desde que a contagem começou. */
+interface WaPedidos {
+  ligar: number
+  parear: number
+  cancelar: number
+  /** Volta o serviço ao que era. */
+  parar: () => void
+}
+
+function contarPedidosDoWhatsApp(ctx: SmokeContext): WaPedidos {
+  const service = ctx.whatsapp
+  const { start, pair } = service
+  const cancelou = (): void => void pedidos.cancelar++
+  const pedidos: WaPedidos = {
+    ligar: 0,
+    parear: 0,
+    cancelar: 0,
+    parar: () => {
+      service.start = start
+      service.pair = pair
+      ipcMain.removeListener('scribe:whatsapp-pair-cancel', cancelou)
+    },
+  }
+  service.start = () => {
+    pedidos.ligar++
+    return start()
+  }
+  service.pair = (request) => {
+    pedidos.parear++
+    return pair(request)
+  }
+  ipcMain.on('scribe:whatsapp-pair-cancel', cancelou)
+  return pedidos
+}
+
+/** Contrato 257: nenhum pedido de pareamento nos 4 s seguintes (a tela pede o QR a cada 3 s com o painel aberto). */
+async function semPedidosNovos(pedidos: WaPedidos): Promise<boolean> {
+  const antes = pedidos.parear
+  await wait(4000)
+  return pedidos.parear === antes
+}
+
+/** As linhas `início` e `saída` do `bridge.log`. */
+function marcasDoBridgeLog(root: string): { inicios: number; saidas: number } {
+  const file = join(root, 'bridge.log')
+  const linhas = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []
+  return { inicios: linhas.filter((linha) => linha.endsWith('] início')).length, saidas: linhas.filter((linha) => linha.includes('] saída ')).length }
+}
+
+/** O print do bloco do WhatsApp em Configurações › Contas, rolado até ele; `escuro` troca o tema no lugar e volta. */
+async function capturarBlocoWhatsApp(ctx: SmokeContext, win: BrowserWindow, name: string, escuro = false): Promise<Screenshot> {
+  const contents = win.webContents
+  await evaluate(contents, `document.querySelector('[data-settings-panel="contas"] section[aria-label="WhatsApp"]')?.scrollIntoView({ block: 'start' }), true`)
+  if (escuro) await evaluate(contents, `document.documentElement.dataset.theme = 'dark', true`)
+  await settle(contents)
+  const shot = await capture(win, ctx.outDir, name)
+  if (escuro) await evaluate(contents, `document.documentElement.dataset.theme = 'light', true`)
+  return shot
+}
+
+/** "Parear", o aviso de risco e "Mostrar QR code": o painel de pareamento aberto. */
+async function abrirPareamento(contents: WebContents): Promise<boolean> {
+  await clickSelector(contents, '[data-action="whatsapp-pair"]')
+  await waitFor(contents, `document.querySelector('[data-whatsapp-risk-check]')`)
+  await clickSelector(contents, '[data-whatsapp-risk-check]')
+  await waitFor(contents, `document.querySelector('[data-action="whatsapp-show-qr"]')?.disabled === false`)
+  await clickSelector(contents, '[data-action="whatsapp-show-qr"]')
+  return waitFor(contents, WA_PAINEL)
+}
+
+/** De volta ao topo da aba depois dos prints do bloco, com a barra de rolagem do macOS já apagada: os prints seguintes não mudam. */
+async function voltarAoTopo(contents: WebContents): Promise<void> {
+  await evaluate(contents, `document.querySelector('[data-settings-scroll]')?.scrollTo(0, 0), true`)
+  await wait(1500)
+}
+
+const fecharPareamento = async (contents: WebContents): Promise<boolean> => {
+  await clickSelector(contents, '[data-action="whatsapp-pair-close"]')
+  return waitFor(contents, `!${WA_PAINEL}`)
+}
+
+/**
+ * Contrato 257 (R5 e R6), com o WhatsApp instalado e parado: a marca da instalação sem a identidade da lista (como a de quem
+ * vem da versão anterior) e o índice falso sem o wheel, "Ligar" não atualiza e nada do que havia sai do lugar; com o wheel de
+ * volta, "Tentar de novo" refaz o ambiente e o serviço sobe. Termina ligado, aguardando pareamento. Devolve se ligou.
+ */
+async function whatsappAtualizarChecks(ctx: SmokeContext, win: BrowserWindow, root: string, checks: Record<string, Check>, shots: Screenshot[]): Promise<boolean> {
+  const contents = win.webContents
+  const marca = join(root, 'installed.json')
+  const lerMarca = (): Record<string, unknown> => JSON.parse(readFileSync(marca, 'utf8')) as Record<string, unknown>
+  const venv = join(root, 'venv')
+  const indice = ctx.fixtures.whatsapp.indexDir
+  const wheel = readdirSync(indice).find((name) => name.endsWith('.whl')) ?? ''
+  const plantado = join(root, 'session', 'plantado-pelo-smoke')
+  const bytes = Buffer.from(Array.from({ length: 512 }, (_, index) => index % 256))
+  const pedidos = contarPedidosDoWhatsApp(ctx)
+  try {
+    const { requirements: identidade, ...semIdentidade } = lerMarca()
+    writeFileSync(marca, `${JSON.stringify(semIdentidade)}\n`, { mode: 0o600 })
+    renameSync(join(indice, wheel), join(indice, `${wheel}.fora`))
+    mkdirSync(plantado, { recursive: true, mode: 0o700 })
+    writeFileSync(join(plantado, 'bytes.bin'), bytes, { mode: 0o600 })
+    const venvAntes = statSync(venv).ino
+    // Os prints saem com o nível Configurações na barra lateral, como nos quadros.
+    await openSettingsTab(contents, 'contas')
+
+    await clickSelector(contents, '[data-action="whatsapp-start"]')
+    const falhou = await waitFor(contents, `document.querySelector('[data-notice="whatsapp-update-failed"]')`, 180_000)
+    const nota = await text(contents, '[data-notice="whatsapp-update-failed"] p')
+    const acao = await text(contents, '[data-action="whatsapp-update-retry"]')
+    const linhaParada = await text(contents, '[data-whatsapp-line]')
+    const semBotoes = await evaluate<boolean>(contents, `!document.querySelector('${WA_BLOCO} [data-action="whatsapp-start"]') && !document.querySelector('${WA_BLOCO} [data-action="whatsapp-remove"]')`)
+    const venvNoLugar = existsSync(join(venv, 'bin', 'python')) && statSync(venv).ino === venvAntes
+    const semSobra = !existsSync(join(root, 'venv.novo'))
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-atualizar-falhou-light'))
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-atualizar-falhou-dark', true))
+    checks['updateFailed'] = {
+      ok: falhou && nota === WHATSAPP_UPDATE_FAILED_TEXT && acao === 'Tentar de novo' && linhaParada === 'Parado' && semBotoes && venvNoLugar && semSobra && marcasDoBridgeLog(root).inicios === 0,
+      detail: `aviso=${falhou} "${nota}" com "${acao}"; linha "${linhaParada}"; sem "Ligar" nem "Remover"=${semBotoes}; ambiente de antes no lugar=${venvNoLugar}, sem sobra do novo=${semSobra}; serviço não subiu=${marcasDoBridgeLog(root).inicios === 0}`,
+    }
+
+    renameSync(join(indice, `${wheel}.fora`), join(indice, wheel))
+    const ligarAntes = pedidos.ligar
+    await clickSelector(contents, '[data-action="whatsapp-update-retry"]')
+    const atualizando = await waitFor(contents, `document.querySelector('[data-whatsapp-line]')?.textContent.startsWith(${JSON.stringify(WHATSAPP_UPDATING_TEXT)})`)
+    const naTela = await evaluate<{ botoes: number; nota: boolean }>(contents, `({ botoes: document.querySelectorAll('${WA_BLOCO} button, ${WA_BLOCO} a').length, nota: Boolean(document.querySelector('[data-notice="whatsapp-update-failed"]')) })`)
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-atualizando-light'))
+    await showRoot(contents)
+    const naBarra = await evaluate<boolean>(contents, `Boolean(document.querySelector('${SIDEBAR_ROOT} [data-nav="whatsapp"]'))`)
+    const aindaAtualizando = ctx.whatsapp.status().busy === 'updating'
+    const ligado = await waitFor(contents, `${WA_STATE} === 'pairing'`, 180_000)
+    const nova = lerMarca()['requirements']
+    const identificada = typeof nova === 'string' && /^[0-9a-f]{64}$/.test(nova) && nova === identidade
+    const intacta = existsSync(join(plantado, 'bytes.bin')) && readFileSync(join(plantado, 'bytes.bin')).equals(bytes)
+    const log = marcasDoBridgeLog(root)
+    checks['updating'] = {
+      ok: atualizando && naTela.botoes === 0 && !naTela.nota && naBarra && aindaAtualizando && ligado && identificada && intacta && pedidos.ligar - ligarAntes === 1 && log.inicios === 1,
+      detail: `"Tentar de novo": pedidos de ligar=${pedidos.ligar - ligarAntes}, subidas do serviço=${log.inicios}; atualizando=${atualizando} com ${naTela.botoes} botões no bloco e a nota da falha=${naTela.nota}; item na barra=${naBarra} durante a atualização=${aindaAtualizando}; aguardando pareamento no fim=${ligado}; identidade de 64 hexadecimais=${identificada}; pasta da sessão com os mesmos bytes=${intacta}`,
+    }
+    checks['bridgeLog'] = {
+      ok: ligado && log.inicios === 1 && log.saidas === 0,
+      detail: `com o serviço no ar: ${log.inicios} linha(s) "início" e ${log.saidas} "saída"`,
+    }
+    return ligado
+  } finally {
+    pedidos.parar()
+    rmSync(plantado, { recursive: true, force: true })
+    await voltarAoTopo(contents)
+  }
+}
+
+/**
+ * Contrato 257 (R7, R8 e R9), aguardando pareamento e com o painel aberto: o QR que não chega em 15 s e o "Tentar de novo" (pelo
+ * teclado, com o foco no quadro, e pelo clique, com o QR de volta); a versão recusada no painel e o "Abrir Atualizações", que
+ * fecha o pareamento; e o erro do código por número, que sai ao digitar, na recusa e no pedido que dá certo. Termina com o QR à
+ * mostra, as rotas falsas desligadas e a barra lateral na raiz.
+ */
+async function whatsappPareamentoChecks(ctx: SmokeContext, win: BrowserWindow, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const contents = win.webContents
+  const pedidos = contarPedidosDoWhatsApp(ctx)
+  const fake = (action: 'outdated' | 'no-qr' | 'pair-fail', on: boolean): Promise<unknown> => ctx.whatsapp.fake(action, { on })
+  const comQr = `${WA_QUADRO} === 'qr' && ${WA_PAINEL}?.querySelector('[data-whatsapp-qr]')`
+  try {
+    await fecharPareamento(contents)
+    await openSettingsTab(contents, 'contas')
+
+    // CA3: sem QR nenhum, a espera e, aos 15 s, o aviso.
+    await fake('no-qr', true)
+    const abertoEm = Date.now()
+    await abrirPareamento(contents)
+    const espera = await evaluate<{ quadro: string; esqueleto: boolean; legenda: string }>(
+      contents,
+      `({ quadro: ${WA_QUADRO}, esqueleto: Boolean(${WA_PAINEL}?.querySelector('[data-whatsapp-qr-loading]')), legenda: ${WA_PAINEL}?.querySelector('[role="status"]')?.textContent ?? '' })`,
+    )
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-gerando-qr-light'))
+    const semQr = await waitFor(contents, `${WA_QUADRO} === 'sem-qr'`, 25_000)
+    const segundos = (Date.now() - abertoEm) / 1000
+    const aviso = await evaluate<{ texto: string; botao: string }>(
+      contents,
+      `({ texto: ${WA_PAINEL}?.querySelector('[role="alert"]')?.textContent ?? '', botao: ${WA_PAINEL}?.querySelector('[data-action="whatsapp-qr-retry"]')?.textContent ?? '' })`,
+    )
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-sem-qr-light'))
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-sem-qr-dark', true))
+
+    // CA-F: Enter em "Tentar de novo", ainda sem QR: o botão some e o foco fica no quadro.
+    await evaluate(contents, `document.querySelector('[data-action="whatsapp-qr-retry"]').focus(), true`)
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' })
+    contents.sendInputEvent({ type: 'char', keyCode: 'Return' })
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' })
+    const esperandoDeNovo = await waitFor(contents, `${WA_QUADRO} === 'esperando'`)
+    const foco = await evaluate<{ quadro: boolean; corpo: boolean; legenda: string }>(
+      contents,
+      `({ quadro: document.activeElement?.id === 'whatsapp-qr-frame', corpo: document.activeElement === document.body, legenda: document.activeElement?.textContent ?? '' })`,
+    )
+    checks['qrRetryFocus'] = {
+      ok: esperandoDeNovo && foco.quadro && !foco.corpo && foco.legenda === 'Gerando o QR…',
+      detail: `Enter em "Tentar de novo": esperando de novo=${esperandoDeNovo}; foco no quadro=${foco.quadro} ("${foco.legenda}"), no body=${foco.corpo}`,
+    }
+
+    // Outros 15 s, e o QR de volta com o clique. Logo depois de um pedido da tela: o próximo, sozinho, só sai em 3 s.
+    const semQrDeNovo = await waitFor(contents, `${WA_QUADRO} === 'sem-qr'`, 25_000)
+    const pedidosAntes = pedidos.parear
+    for (let i = 0; i < 80 && pedidos.parear === pedidosAntes; i++) await wait(50)
+    await fake('no-qr', false)
+    await clickSelector(contents, '[data-action="whatsapp-qr-retry"]')
+    const qrVoltou = await waitFor(contents, comQr, 8000)
+    checks['noQr'] = {
+      ok: espera.quadro === 'esperando' && espera.esqueleto && espera.legenda === 'Gerando o QR…' && semQr && segundos >= 15 && segundos <= 20 && aviso.texto === WHATSAPP_NO_QR_TEXT && aviso.botao === 'Tentar de novo' && semQrDeNovo && qrVoltou,
+      detail: `ao abrir "${espera.quadro}" com o esqueleto=${espera.esqueleto} e "${espera.legenda}"; sem QR=${semQr} em ${segundos.toFixed(1)} s: "${aviso.texto}" com "${aviso.botao}"; "Tentar de novo" com o QR de volta=${qrVoltou}`,
+    }
+
+    // CA4: a versão recusada com o painel aberto, sem conta.
+    await fake('outdated', true)
+    const recusado = await waitFor(contents, `${WA_QUADRO} === 'recusado'`, 8000)
+    const recusa = await evaluate<{ nota: string; botoes: string[]; linha: string; resto: boolean }>(
+      contents,
+      `({
+        nota: ${WA_PAINEL}?.querySelector('[data-notice="whatsapp-outdated"] p')?.textContent ?? '',
+        botoes: [...(${WA_PAINEL}?.querySelectorAll('button') ?? [])].map((el) => el.textContent),
+        linha: document.querySelector('[data-whatsapp-line]')?.textContent ?? '',
+        resto: Boolean(${WA_PAINEL}?.querySelector('[data-whatsapp-qr], [data-whatsapp-pair-hint], #whatsapp-phone')),
+      })`,
+    )
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-versao-recusada-light'))
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-versao-recusada-dark', true))
+    // CA-C e CA-E: "Abrir Atualizações" leva ao bloco e fecha o pareamento, com um cancelamento só.
+    const cancelarAntes = pedidos.cancelar
+    await clickSelector(contents, '[data-whatsapp-pairing] [data-action="whatsapp-open-updates"]')
+    const naGeral = await waitFor(contents, settingsTabIs('geral'))
+    const caminho = await ritmoRouterPath(contents)
+    const aVista = await waitFor(
+      contents,
+      `(() => { const s = document.querySelector('[data-settings-scroll]')?.getBoundingClientRect(); const b = document.querySelector('[data-settings-panel="geral"] section[aria-label="Atualizações"]')?.getBoundingClientRect(); return s && b && b.height > 0 && b.top >= s.top - 1 && b.bottom <= s.bottom + 1 })()`,
+    )
+    await wait(300)
+    const semPedidos = await semPedidosNovos(pedidos)
+    const cancelamentos = pedidos.cancelar - cancelarAntes
+    await fake('outdated', false)
+    await openSettingsTab(contents, 'contas')
+    const fechado = await waitFor(contents, `!${WA_PAINEL} && ${settingsTabIs('contas')}`)
+    checks['openUpdates'] = {
+      ok: naGeral && caminho === '/configuracoes/geral#atualizacoes' && aVista && cancelamentos === 1 && semPedidos && fechado,
+      detail: `Geral=${naGeral} em "${caminho}", bloco Atualizações à vista=${aVista}; cancelamentos=${cancelamentos}; sem pedido de pareamento nos 4 s seguintes=${semPedidos}; de volta a Contas, painel fechado=${fechado}`,
+    }
+    await abrirPareamento(contents)
+    const qrDepois = await waitFor(contents, comQr, 8000)
+    checks['outdated'] = {
+      ok: recusado && recusa.nota === WA_RECUSA_PAREAR && recusa.botoes.join('|') === 'Abrir Atualizações|Cancelar' && recusa.linha === 'Aguardando pareamento' && !recusa.resto && caminho === '/configuracoes/geral#atualizacoes' && qrDepois,
+      detail: `recusado=${recusado} "${recusa.nota}" com ${JSON.stringify(recusa.botoes)}; linha "${recusa.linha}"; QR, dica ou campo do número à mostra=${recusa.resto}; reaberto com a recusa desligada, QR=${qrDepois}`,
+    }
+
+    // CA-D: digitar tira o erro do código, e o painel fechado não pede mais nada.
+    await fake('pair-fail', true)
+    const erroNaTela = `document.querySelector('[data-whatsapp-code-error]')`
+    const pedirCodigo = async (): Promise<void> => {
+      await setValue(contents, '#whatsapp-phone', WA_NUMERO_FICTICIO)
+      await clickSelector(contents, '[data-action="whatsapp-pair-code"]')
+    }
+    await pedirCodigo()
+    const errou = await waitFor(contents, erroNaTela, 8000)
+    await setValue(contents, '#whatsapp-phone', WA_NUMERO_FICTICIO.slice(0, -1))
+    const saiuAoDigitar = await waitFor(contents, `${WA_PAINEL} && !${erroNaTela}`)
+    const fechou = await fecharPareamento(contents)
+    await wait(300)
+    const quieto = await semPedidosNovos(pedidos)
+    checks['codeErrorClears'] = {
+      ok: errou && saiuAoDigitar && fechou && quieto,
+      detail: `erro à mostra=${errou}; saiu ao digitar=${saiuAoDigitar}; painel fechado=${fechou}, sem pedido de pareamento nos 4 s seguintes=${quieto}`,
+    }
+
+    // CA5: o erro abaixo do campo, com o número no lugar; a recusa o tira; e o código, quando o pedido dá certo.
+    await abrirPareamento(contents)
+    await waitFor(contents, comQr, 8000)
+    await pedirCodigo()
+    await waitFor(contents, erroNaTela, 8000)
+    const erro = await evaluate<{ texto: string; abaixo: boolean; numero: boolean }>(
+      contents,
+      `(() => {
+        const campo = document.querySelector('#whatsapp-phone')
+        const aviso = ${erroNaTela}
+        return { texto: aviso?.textContent ?? '', abaixo: Boolean(campo && aviso) && aviso.getBoundingClientRect().top >= campo.getBoundingClientRect().bottom, numero: campo?.value === ${JSON.stringify(WA_NUMERO_FICTICIO)} }
+      })()`,
+    )
+    shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-codigo-falhou-light'))
+    await fake('outdated', true)
+    const recusaTirou = await waitFor(contents, `${WA_QUADRO} === 'recusado' && !${erroNaTela} && !document.querySelector('#whatsapp-phone')`, 8000)
+    await fake('outdated', false)
+    await fake('pair-fail', false)
+    const painelDeVolta = await waitFor(contents, `${comQr} && document.querySelector('#whatsapp-phone')`, 8000)
+    await pedirCodigo()
+    const codigo = await waitFor(contents, `document.querySelector('[data-whatsapp-pair-code]')?.textContent === 'SMKE-1234' && !${erroNaTela}`, 8000)
+    checks['codeError'] = {
+      ok: erro.texto === WA_CODIGO_FALHOU && erro.abaixo && erro.numero && recusaTirou && painelDeVolta && codigo,
+      detail: `"${erro.texto}" abaixo do campo=${erro.abaixo}, número no campo=${erro.numero}; a recusa tira o campo e o erro=${recusaTirou}; sem a recusa, o painel volta=${painelDeVolta} e o código aparece sem erro=${codigo}`,
+    }
+    await showRoot(contents)
+    await voltarAoTopo(contents)
+  } finally {
+    pedidos.parar()
+  }
+}
+
+/**
+ * Contrato 257 (R10), com a conta conectada: a versão recusada em Configurações e na tela do WhatsApp, e a conexão de volta; e a
+ * recusa com o painel de pareamento aberto, que fecha sozinho com um cancelamento só. Termina conectado, em Configurações ›
+ * Contas.
+ */
+async function whatsappRecusaComContaChecks(ctx: SmokeContext, win: BrowserWindow, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
+  const contents = win.webContents
+  const conectado = async (): Promise<boolean> => {
+    for (let i = 0; i < 100 && ctx.whatsapp.status().state !== 'connected'; i++) await wait(50)
+    return ctx.whatsapp.status().state === 'connected'
+  }
+  const nota = '[data-notice="whatsapp-outdated"]'
+  const semParear = `!document.querySelector('${WA_BLOCO} [data-action="whatsapp-pair"]')`
+
+  await openSettingsTab(contents, 'contas')
+  await ctx.whatsapp.fake('outdated', { on: true })
+  const desconectou = await waitFor(contents, `${WA_STATE} === 'disconnected' && document.querySelector('${nota}')`, 8000)
+  const config = await evaluate<{ linha: string; nota: string; acao: string; semParear: boolean }>(
+    contents,
+    `({ linha: document.querySelector('[data-whatsapp-line]')?.textContent ?? '', nota: document.querySelector('${nota} p')?.textContent ?? '', acao: document.querySelector('${nota} [data-action="whatsapp-open-updates"]')?.textContent ?? '', semParear: ${semParear} })`,
+  )
+  shots.push(await capturarBlocoWhatsApp(ctx, win, 'whatsapp-recusado-config-light'))
+  await clickNav(contents, 'whatsapp')
+  const naTela = await waitFor(contents, `${routeIs('whatsapp')} && document.querySelector('[data-notice="whatsapp-not-connected"]')`, 8000)
+  const tela = await evaluate<{ nota: string; acoes: string[] }>(
+    contents,
+    `({ nota: document.querySelector('[data-notice="whatsapp-not-connected"] p')?.textContent ?? '', acoes: [...document.querySelectorAll('[data-notice="whatsapp-not-connected"] a, [data-notice="whatsapp-not-connected"] button')].map((el) => el.textContent) })`,
+  )
+  await settle(contents)
+  shots.push(await capture(win, ctx.outDir, 'whatsapp-recusado-tela-light'))
+  await ctx.whatsapp.fake('outdated', { on: false })
+  const voltou = await conectado()
+  const conversas = await waitFor(contents, `document.querySelectorAll('[data-whatsapp-chat]').length === 3 && !document.querySelector('[data-notice="whatsapp-not-connected"]')`, 8000)
+  checks['refusedPaired'] = {
+    ok:
+      desconectou &&
+      config.linha === 'Desconectado' &&
+      config.nota === WA_RECUSA_CONECTAR &&
+      config.acao === 'Abrir Atualizações' &&
+      config.semParear &&
+      naTela &&
+      tela.nota === WA_RECUSA_CONECTAR &&
+      tela.acoes.join('|') === 'Abrir Atualizações' &&
+      voltou &&
+      conversas,
+    detail: `Configurações: recusado=${desconectou}, linha "${config.linha}", "${config.nota}" com "${config.acao}", sem "Parear"=${config.semParear}; tela do WhatsApp=${naTela}: "${tela.nota}" com ${JSON.stringify(tela.acoes)}; sem a recusa, conectado=${voltou} com as 3 conversas=${conversas}`,
+  }
+
+  // CA-B. O serviço falso não tem a queda da conexão sem motivo, a única em que a conta já pareada oferece "Parear": o smoke
+  // conta essa queda à janela (o aviso de estado e a resposta do aceite do risco). A recusa que fecha o painel é a do serviço.
+  await openSettingsTab(contents, 'contas')
+  await waitFor(contents, `${WA_STATE} === 'connected'`)
+  const { acceptRisk } = ctx.whatsapp
+  const caida = (): ReturnType<typeof ctx.whatsapp.status> => ({ ...ctx.whatsapp.status(), state: 'disconnected', me: null })
+  const pedidos = contarPedidosDoWhatsApp(ctx)
+  try {
+    ctx.whatsapp.acceptRisk = async (request) => {
+      await acceptRisk(request)
+      return caida()
+    }
+    contents.send('scribe:whatsapp-state', caida())
+    await waitFor(contents, `document.querySelector('[data-action="whatsapp-pair"]')`)
+    const aberto = await abrirPareamento(contents)
+    const cancelarAntes = pedidos.cancelar
+    await ctx.whatsapp.fake('outdated', { on: true })
+    const fechou = await waitFor(contents, `!${WA_PAINEL} && document.querySelector('${nota} p')?.textContent === ${JSON.stringify(WA_RECUSA_CONECTAR)} && ${semParear}`, 8000)
+    await wait(500)
+    const cancelamentos = pedidos.cancelar - cancelarAntes
+    await ctx.whatsapp.fake('outdated', { on: false })
+    const deVolta = (await conectado()) && (await waitFor(contents, `${WA_STATE} === 'connected' && !${WA_PAINEL} && !document.querySelector('${nota}')`, 8000))
+    checks['refusedPanelOpen'] = {
+      ok: aberto && fechou && cancelamentos === 1 && deVolta,
+      detail: `painel aberto com a conta pareada=${aberto}; a recusa fecha o painel e mostra "conectar de novo"=${fechou}; cancelamentos=${cancelamentos}; sem a recusa, conectado=${deVolta}`,
+    }
+  } finally {
+    ctx.whatsapp.acceptRisk = acceptRisk
+    pedidos.parar()
+  }
+}
+
 async function whatsappChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => void, checks: Record<string, Check>, shots: Screenshot[]): Promise<void> {
   const win = ctx.openWindow({ theme: 'light' })
   watch(win)
@@ -6449,9 +6850,8 @@ async function whatsappChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => 
     detail: `tela de risco antes (botão desabilitado)=${installRisk}; instalando=${installing}; instalado=${installed} "${installedLine}"; venv=${venvOk}; aceite.json ${mode(join(root, 'aceite.json'))} ${JSON.stringify(afterInstall.map((item) => item.purpose))}; erro=${ctx.whatsapp.status().error ?? 'nenhum'}`,
   }
 
-  // Ligar: o serviço falso sobe como processo filho e fica aguardando o pareamento.
-  await clickSelector(contents, '[data-action="whatsapp-start"]')
-  const started = await waitFor(contents, `${WA_STATE} === 'pairing'`, 30_000)
+  // Ligar: o serviço falso sobe como processo filho e fica aguardando o pareamento. Contrato 257: antes, o ambiente refeito.
+  const started = await whatsappAtualizarChecks(ctx, win, root, checks, shots)
   await showRoot(contents)
   const navShown = await waitFor(contents, `document.querySelector('${SIDEBAR_ROOT} [data-nav="whatsapp"]')`)
   const tokenGone = !existsSync(join(root, 'token'))
@@ -6502,6 +6902,9 @@ async function whatsappChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => 
     detail: `ligado=${started}, item na barra=${navShown}, token em texto apagado=${tokenGone}, service.bin ${serviceBin}; risco antes do QR=${riskShown} "${riskTitle}" (texto igual=${riskText === WHATSAPP_RISK_TEXT}, caixa "${riskCheckbox}"), QR antes do aceite=${qrBeforeAccept}, botão desabilitado=${disabledBefore}, /pair sem aceite=${JSON.stringify(pairWithoutRisk)}; "Cancelar" sem QR=${cancelled}; habilitado com a caixa=${enabledAfter}; QR=${qrShown} com ${qrModules} módulos (esperado ${encodeQr(WA_FAKE_QR).length}); "${pairHint}"; aceites de pareamento=${acceptances().filter((item) => item.purpose === 'pair').length}`,
   }
 
+  // Contrato 257: a espera do QR, o QR que não chega, a versão recusada e o erro do código, antes da leitura do QR.
+  await whatsappPareamentoChecks(ctx, win, checks, shots)
+
   // O celular falso lê o QR: conectado, o painel fecha e o próximo pareamento pede o aviso de novo.
   await ctx.whatsapp.fake('scan')
   const connected = await waitFor(contents, `${WA_STATE} === 'connected' && !document.querySelector('[data-whatsapp-pairing]')`, 8000)
@@ -6515,6 +6918,9 @@ async function whatsappChecks(ctx: SmokeContext, watch: (win: BrowserWindow) => 
     ok: connected && connectedLine === 'Conectado como Andrea Teste (+55 11 90000-0000)' && JSON.stringify(pairAgain) === JSON.stringify({ error: 'risk' }),
     detail: `conectado=${connected} "${connectedLine}"; /pair depois (aceite gasto)=${JSON.stringify(pairAgain)}`,
   }
+
+  // Contrato 257: a versão recusada com a conta já pareada.
+  await whatsappRecusaComContaChecks(ctx, win, checks, shots)
 
   // A tela "WhatsApp": conversas (grupo marcado, não lidas), a conversa aberta e a mensagem nova pelo SSE.
   await clickNav(contents, 'whatsapp')
@@ -24653,7 +25059,7 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   for (const [name, check] of Object.entries(calendar)) if (!check.ok) failures.push(`agenda ${name}: ${check.detail}`)
   for (const name of ['microsoft', 'googleCalendar', 'notices', 'settings', 'banner', 'recordFromBanner', 'recordFromNotice', 'upcoming', 'signOut']) if (!calendar[name]) failures.push(`agenda ${name}: não executado`)
   for (const [name, check] of Object.entries(whatsapp)) if (!check.ok) failures.push(`whatsapp ${name}: ${check.detail}`)
-  for (const name of ['detect', 'install', 'risk', 'paired', 'screen', 'draft', 'send', 'correct', 'ask', 'dark', 'locked', 'notify']) if (!whatsapp[name]) failures.push(`whatsapp ${name}: não executado`)
+  for (const name of ['detect', 'install', ...WA_ESTADOS_CHECKS, 'risk', 'paired', 'screen', 'draft', 'send', 'correct', 'ask', 'dark', 'locked', 'notify']) if (!whatsapp[name]) failures.push(`whatsapp ${name}: não executado`)
   for (const [name, check] of Object.entries(atendimento)) if (!check.ok) failures.push(`atendimento ${name}: ${check.detail}`)
   for (const name of ATENDIMENTO_CHECKS) if (!atendimento[name]) failures.push(`atendimento ${name}: não executado`)
   for (const [name, check] of Object.entries(triagem)) if (!check.ok) failures.push(`triagem ${name}: ${check.detail}`)
@@ -24831,7 +25237,10 @@ export async function runSmoke(ctx: SmokeContext): Promise<number> {
   // Histórico claro e escuro e o Histórico filtrado)
   // Contrato 242: +6 (o Assistente editando o atendimento: o cartão de editar claro e escuro e o salvo, o ligar com a
   // conversa pausada, o retomar e o ajuste da pausa por resposta, no claro)
-  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3 + 6 + 6
+  // Contrato 257: +11 (o WhatsApp: a atualização dos componentes que falhou e o QR que não chegou, claro e escuro, a versão
+  // recusada no pareamento, claro e escuro, e, no claro, os componentes atualizando, o QR sendo gerado, o erro do código e a
+  // recusa com a conta pareada em Configurações e na tela)
+  const expectedShots = SCREENS.length * THEMES.length + 272 + 8 + 8 + 13 + 3 + 6 + 6 + 11
   if (screenshots.length !== expectedShots) failures.push(`${screenshots.length} PNGs em vez de ${expectedShots}`)
   for (const shot of screenshots) {
     if (shot.name === MEETING_PROMPT_SHOT) {
