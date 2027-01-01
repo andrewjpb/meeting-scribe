@@ -12,29 +12,34 @@ WhatsApp e as mensagens ficam em `~/Library/Application Support/Meeting Scribe/w
 
 - **Instalar** (Configurações › Contas › WhatsApp, depois de aceitar o aviso): o app cria um ambiente Python
   isolado em `userData/whatsapp/venv` com o `python3` do sistema (3.12 ou mais novo) e instala
-  `requirements.txt` com `pip install --require-hashes`, só do PyPI. É o único momento em que há rede para isso.
+  `requirements.txt` com `pip install --require-hashes`, só do PyPI. A rede do PyPI só é usada aqui e ao refazer o ambiente (abaixo).
 - **Ligar**: o app sobe `server.py` como processo filho (morre junto com o app), em `127.0.0.1` e numa porta
   livre. Toda rota exige `Authorization: Bearer <token>`; o token fica num arquivo 0600 que o app cria.
+  Contrato 255: antes de subir, o app encerra um serviço desta instalação que tenha sobrado de outra execução e, se a lista
+  `requirements.txt` do app é outra que a instalada (o SHA-256 dela fica em `installed.json`), refaz o ambiente: monta o novo em
+  `venv.novo`, confere as versões e só então troca as pastas. Precisa de internet; se falhar, o ambiente de antes continua no
+  lugar, o serviço não sobe e a tela oferece "Tentar de novo". A pasta `session/` (a sessão e as mensagens) nunca é tocada.
+- **Desligar** (ou fechar o app): SIGTERM, e o serviço sai em até 3 s, mesmo com o neonize travado; passou disso, SIGKILL.
 - **Parear**: o app mostra o aviso de risco de novo e só depois desenha o QR code que vem de `GET /pair`.
   Contrato 179: o WhatsApp desiste do QR depois de uns minutos; quando o QR sumiu ou venceu (o primeiro código com mais de
   65 s, os seguintes com mais de 25 s) e a conta não está conectada, `GET /pair` recria o cliente do WhatsApp dentro do
   processo (porta, token e `/events` continuam; a sessão e as mensagens ficam) e um QR novo sai em poucos segundos. No
   máximo uma vez a cada 30 s, e nunca nos 90 s depois de o celular ler o QR.
-- **Log**: o app grava o fim do stderr do serviço (até 4000 caracteres), com a data e o código de saída, em
-  `userData/whatsapp/bridge.log` a cada vez que o processo sai; o arquivo fica em até 200 KB, e toda sequência de 8 ou mais
-  dígitos sai mascarada (`…`). O log do neonize e do whatsmeow fica em WARNING (em INFO ele imprime os números).
+- **Log**: o app grava o stderr do serviço em `userData/whatsapp/bridge.log`, linha a linha, enquanto ele roda, entre
+  `[data] início` e `[data] saída <código>`; o arquivo fica em até 200 KB, e toda sequência de 8 ou mais dígitos sai mascarada
+  (`…`). O log do neonize e do whatsmeow fica em WARNING (em INFO ele imprime os números).
 - **Sair da conta** (`POST /logout`) apaga a sessão e as mensagens guardadas. **Remover** apaga também o ambiente.
 
 ## Rotas
 
 | Rota | O que faz |
 |---|---|
-| `GET /health` | versão e estado: `pairing`, `connected`, `disconnected` ou `banned` |
-| `GET /pair` | QR code em texto (renova o QR vencido, contrato 179); com `?phone=5511…`, o código de pareamento por número |
+| `GET /health` | versão e estado: `pairing`, `connected`, `disconnected` ou `banned`; contrato 253: com `reason: "outdated"` quando o WhatsApp recusou a versão deste cliente (sem `reason`, não houve recusa) |
+| `GET /pair` | QR code em texto (renova o QR vencido, contrato 179); com `?phone=5511…`, o código de pareamento por número. Contrato 253: com a versão recusada, vem `reason: "outdated"` e nenhum QR, e o pedido por número responde 502 `{"error": "pair", "reason": "outdated"}`; outra falha do pedido por número, 502 `{"error": "pair"}` |
 | `POST /logout` | sai da conta e apaga a sessão |
 | `GET /chats` | conversas: id, nome, pessoa ou grupo, última mensagem, não lidas |
 | `GET /chats/:id/messages?before&limit` | mensagens (texto, autor, hora, tipo; mídia como metadado, com `downloadable` e, no áudio, `seconds`; contrato 34: `replyToId` e `replyPreview` na resposta, `reactions: [{emoji, count, mine}]` na reagida) |
-| `GET /chats/:id/messages/:msg/media` | os bytes da imagem, do vídeo, do áudio, do documento (com o mime que a mensagem declara) ou da figurinha (`image/webp`), contrato 148 para os dois últimos (até 64 MB, guardados 7 dias em `media/`); 404 sem as chaves do download, 410 quando o WhatsApp não tem mais o arquivo, 413 acima do limite |
+| `GET /chats/:id/messages/:msg/media` | os bytes da imagem, do vídeo, do áudio, do documento (com o mime que a mensagem declara) ou da figurinha (`image/webp`), contrato 148 para os dois últimos (até 64 MB, guardados 7 dias em `media/`); 404 sem as chaves do download, 410 quando o WhatsApp não tem mais o arquivo, 413 acima do limite. Sem a conta conectada, 409 `{"error": "state"}` (a mídia já guardada em `media/` continua saindo); por isso uma mídia que já expirou no WhatsApp aparece como indisponível, e não como expirada, até a conta conectar |
 | `GET /chats/:id/photo` | foto de perfil como data URL (até 512 KB, guardada 7 dias em `photos/`), ou `null` |
 | `GET /search?q` | busca no texto das mensagens guardadas |
 | `POST /chats/:id/send` | envia um texto; responde com o id da mensagem. Contrato 34: com `replyToId`, sai como resposta citando a mensagem guardada (id que não está guardado, ou de grupo sem quem mandou, sai sem citação) |
@@ -75,11 +80,19 @@ O WhatsApp recusa versões antigas do cliente com o erro 405 ("Client outdated")
 ser atualizado. Ao gerar uma versão, o `release.sh` avisa quando a biblioteca fixada passa de 60 dias.
 
 1. Ver a versão nova e a data dela em `https://pypi.org/project/neonize/`.
-2. Dentro de `services/whatsapp-bridge/`, gerar a lista com os hashes:
+2. Dentro de `services/whatsapp-bridge/`, gerar a lista com os hashes num arquivo temporário e só trocar se der certo (o
+   redirecionamento direto para a lista a zera se o script falhar):
 
    ```bash
-   python3 tools/gerar_requirements.py <versão> > requirements.txt
+   python3 tools/gerar_requirements.py <versão> > requirements.novo.txt && mv requirements.novo.txt requirements.txt
    ```
+
+   Antes de gerar, conferir que o `pip` da máquina não tem repositório extra: `python3 -m pip config list` não mostra
+   `index-url`, `extra-index-url` nem `find-links`, e a variável `PIP_CONFIG_FILE` não está definida.
+
+   Uma dependência exclusiva de Python antigo pode ficar de fora da lista: o `pip` avalia os marcadores pelo Python que roda o
+   script, e não pelo `--python-version`. Rodar o script com o Python mais antigo aceito (3.12) e conferir a lista instalando nos
+   dois extremos (o 3.12 e o mais novo da lista), em ambientes descartáveis.
 
 3. Conferir os hashes sem instalar, num ambiente descartável:
 
